@@ -137,7 +137,9 @@ class SystemConfig:
         return self["public_url"].lower().startswith("https://")
 
     def cookie_attrs(self, request_is_https: bool | None = None) -> dict[str, Any]:
-        https = self.is_https if self["public_url"] else bool(request_is_https)
+        # Secure cookies only for requests that really arrived over HTTPS (behind the proxy the
+        # scheme comes from X-Forwarded-Proto); a direct http:// test access still works.
+        https = bool(request_is_https) if request_is_https is not None else self.is_https
         samesite = self["cookie_samesite"]
         if samesite == "auto":
             # SameSite=None (+Partitioned) keeps the session working when the app is embedded

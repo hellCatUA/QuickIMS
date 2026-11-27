@@ -1,1 +1,118 @@
 # QuickIMS
+
+Lightweight, self-hosted inventory for equipment and consumables, built around scanning:
+QR labels you print yourself, manufacturer barcodes, serial numbers and parcel tracking numbers.
+Runs as one Docker container (FastAPI + SQLite + a Vue web app), signs in with Nextcloud and can be
+shown inside Nextcloud.
+
+## What it does
+
+- **Everything is data, not code.** Statuses, categories (with sub-categories), item types,
+  location types, custom fields (on types, categories and location types, inherited down the
+  category tree, plus ad-hoc fields per item), workflows and label templates are edited in the app.
+- **Locations as a tree:** site → room → rack → shelf → box, any depth. Boxes can be moved with
+  everything in them.
+- **Items** per unit (serial numbers) or by quantity (consumables with low-stock threshold),
+  hand-over to people (check out / check in), photos and documents, full history of every change.
+- **Scanning everywhere**
+  - keyboard-mode (HID) scanners such as the Honeywell Xenon Ultra 1960g - also while a
+    Ukrainian/Russian keyboard layout is active (keys are mapped back by position);
+  - phone/tablet camera (native BarcodeDetector or ZXing-C++ WebAssembly, served locally) with
+    duplicate-read protection, two-read confirmation for 1D codes, torch, camera switch, sound;
+  - USB-serial (COM port) scanners via Web Serial in Chrome/Edge.
+- **Lookup by anything:** our QR code (it encodes the item/location code), serial number, MAC,
+  EAN/UPC/GTIN (UPC-A = EAN-13), GS1 (AI 01/21…), asset tags, part numbers. A product barcode
+  can belong to an item *type*, so scanning the box picks the type while receiving.
+- **Carrier tracking numbers** (USPS, UPS, FedEx, DHL, UPU S10) are recognised with their
+  check digits - also inside UPS MaxiCode / FedEx PDF417 payloads - and get an *Open tracking* link.
+  Store them on items (e.g. while shipping) and scan the parcel later to see what was in it.
+- **Workflows** (configurable buttons): Receive, Install, RMA, Ship, Move, Check out/in, Audit
+  (what is missing / what does not belong here), Consume. Each can ask extra questions (RMA number,
+  tracking number…) and store answers as fields, searchable codes or history notes.
+- **Free mode**: scan anything, see each code once with a counter, known/new, type, category,
+  status and location; export CSV or act on the list (move, status, labels, audit).
+- **Offline queue**: workflow actions are stored on the device when the server is unreachable and
+  sent later; scanning still resolves codes from a local copy. Every action has an id, so a retry
+  never applies twice.
+- **Labels**: templates in millimetres (QR, Code 128, text with auto-shrink, lines, boxes),
+  rendered by the server - any language, no printer fonts needed. Network printers get ZPL over
+  TCP 9100 (BIXOLON BPL-Z emulation); USB printers print a PDF sized to the label. Pre-printed
+  blank labels reserve their codes.
+- **Import / export:** CSV or XLSX import with column mapping and a test run; CSV export;
+  one-click backup (database + files).
+- **Single sign-on** with Nextcloud (OIDC app or built-in OAuth2) or any OIDC provider, roles from
+  groups, local accounts as fallback. First Setup wizard; all of it editable later in the app.
+- Light and dark theme, works on phones (installable as an app).
+
+## Quick start
+
+```bash
+git clone <this repository> quickims && cd quickims
+```
+
+```bash
+docker compose up -d --build
+```
+
+```bash
+docker compose logs quickims | grep -A1 "setup token"
+```
+
+Point a proxy host in Nginx Proxy Manager at `http://127.0.0.1:8000` (see
+[docs/deployment.md](docs/deployment.md)), open it over HTTPS and follow the wizard: it asks for the
+setup token, creates the administrator, then the Nextcloud address, single sign-on and the label
+printer.
+
+Data lives in `./data` (SQLite database, attachments, `secret_key`). Back it up, or use
+Administration → Backup.
+
+## Documentation
+
+- [Deployment: Docker, Nginx Proxy Manager, Tailscale](docs/deployment.md)
+- [Nextcloud: sign-in and showing QuickIMS inside Nextcloud](docs/nextcloud.md)
+- [Scanners: keyboard mode vs. COM port, Honeywell settings, camera](docs/scanners.md)
+- [Labels and BIXOLON printers](docs/printing.md)
+
+## Development
+
+Backend (Python 3.12+):
+
+```bash
+cd backend && pip install -r requirements.txt pytest zxing-cpp
+```
+
+```bash
+DATA_DIR=./data uvicorn app.main:get_app --factory --reload
+```
+
+```bash
+python -m pytest tests
+```
+
+Frontend (Node 22):
+
+```bash
+cd frontend && npm ci && npm run dev
+```
+
+```bash
+node scripts/test-tracking.mjs
+```
+
+End-to-end test against a running, freshly set up instance (setup wizard, Ukrainian-layout
+scanner input, tracking numbers, offline queue, Free mode, camera via a fake video):
+
+```bash
+BASE=http://127.0.0.1:8000 TOKEN=$(cat data/setup_token) QR_VIDEO=/tmp node e2e/smoke.cjs
+```
+
+Database changes: edit `backend/app/models.py`, then
+`alembic -c alembic.ini revision --autogenerate -m "…"` in `backend/`. Migrations run at start-up.
+
+## Licences
+
+Carrier tracking definitions in `backend/app/data/couriers` are from
+[jkeen/tracking_number_data](https://github.com/jkeen/tracking_number_data) (MIT).
+Icons: [Material Design Icons](https://pictogrammers.com/library/mdi/) (Apache 2.0).
+Camera decoding: [barcode-detector](https://github.com/Sec-ant/barcode-detector) /
+[zxing-wasm](https://github.com/Sec-ant/zxing-wasm) (MIT, ZXing-C++ Apache 2.0).

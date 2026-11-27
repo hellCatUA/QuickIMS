@@ -74,7 +74,10 @@ def test_system_config_and_frame_ancestors(admin):
     body = r.json()
     assert body["settings"]["public_url"]["value"] == "https://inv.example.com"
     assert body["derived"]["redirect_uri"] == "https://inv.example.com/auth/callback"
-    assert body["derived"]["cookie"] == {"samesite": "none", "secure": True, "partitioned": True}
+    assert body["derived"]["cookie"] == {"samesite": "lax", "secure": False, "partitioned": False}  # test client uses http
+    cfg = admin.app.state.config.get()
+    assert cfg.cookie_attrs(True) == {"samesite": "none", "secure": True, "partitioned": True}
+    assert cfg.cookie_attrs(None) == {"samesite": "none", "secure": True, "partitioned": True}
     csp = admin.get("/api/auth/config").headers["content-security-policy"]
     assert "frame-ancestors 'self' https://cloud.example.com https://other.example.org" in csp
     assert admin.put("/api/admin/system", json={"changes": {"public_url": "not a url"}}).status_code == 400

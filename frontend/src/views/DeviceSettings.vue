@@ -1,0 +1,163 @@
+<script setup>
+// Settings that belong to this device/browser: scanners, camera, sounds, default printer.
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import Icon from '@/components/Icon.vue'
+import { post } from '@/lib/api'
+import { codeIndex, refreshIndex } from '@/lib/offline/codeindex'
+import { onScan, scanLog } from '@/lib/scanner/bus'
+import { connectSerial, disconnectSerial, serial, serialAllowedHere } from '@/lib/scanner/serial'
+import { ALL_FORMATS, resetScanSettings, scanSettings } from '@/lib/scanner/settings'
+import { device, saveDevice, store } from '@/lib/store'
+import { detectTracking } from '@/lib/tracking'
+import { applyTheme, feedback, feedbackSettings, fmtDate, theme, toast, toastError } from '@/lib/ui'
+
+const fb = reactive(feedbackSettings())
+watch(fb, (v) => localStorage.setItem('qims.feedback', JSON.stringify(v)), { deep: true })
+const pw = reactive({ current: '', next: '' })
+const serialOk = computed(() => serial.supported && serialAllowedHere())
+
+// Show raw scans here instead of opening the scan page.
+let off = null
+onMounted(() => (off = onScan(() => feedback.read(), { allowRepeat: true })))
+onBeforeUnmount(() => off?.())
+
+function visible(s) {
+  // eslint-disable-next-line no-control-regex
+  return s.replace(/[\x00-\x1f]/g, (c) => ({ '\x1d': '⟨GS⟩', '\x1e': '⟨RS⟩', '\x04': '⟨EOT⟩', '\t': '⟨TAB⟩' })[c] || `⟨${c.charCodeAt(0)}⟩`)
+}
+function toggleFormat(f) {
+  const set = new Set(scanSettings.cameraFormats)
+  set.has(f) ? set.delete(f) : set.add(f)
+  scanSettings.cameraFormats = ALL_FORMATS.filter((x) => set.has(x))
+}
+async function changePassword() {
+  try {
+    await post('/api/me/password', { current_password: pw.current, new_password: pw.next })
+    toast('Password changed', 'ok')
+    pw.current = pw.next = ''
+  } catch (e) {
+    toastError(e)
+  }
+}
+const testSound = ref('ok')
+</script>
+
+<template>
+  <div class="page narrow">
+    <div class="page-head"><h1>This device</h1></div>
+
+    <div class="card">
+      <h2>Appearance</h2>
+      <div class="pill-toggle">
+        <button v-for="m in ['auto', 'light', 'dark']" :key="m" type="button" :class="{ on: theme.mode === m }" @click="applyTheme(m)">{{ m }}</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Printing</h2>
+      <div class="form-grid two">
+        <div class="field">
+          <label>Default printer on this device</label>
+          <select v-model="device.printerId" @change="saveDevice">
+            <option :value="null">Server default</option>
+            <option v-for="p in store.printers" :key="p.id" :value="p.id">{{ p.name }}</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Barcode scanner (keyboard mode / HID)</h2>
+      <p class="small muted">Honeywell and most scanners type like a keyboard. QuickIMS recognises their fast typing anywhere on the page, also with a Ukrainian/Russian keyboard layout active.</p>
+      <label class="check mb"><input v-model="scanSettings.wedge" type="checkbox" /> Listen for scanner input</label>
+      <div class="form-grid two">
+        <div class="field">
+          <label>Scanner keyboard layout</label>
+          <select v-model="scanSettings.wedgeLayout">
+            <option value="auto">Auto (recommended)</option>
+            <option value="us">Always US (scanner programmed for US layout)</option>
+          </select>
+        </div>
+        <div class="field"><label>Minimum code length</label><input v-model.number="scanSettings.wedgeMinLength" type="number" min="1" max="20" /></div>
+        <div class="field"><label>Max pause between keys (ms)</label><input v-model.number="scanSettings.wedgeMaxGapMs" type="number" min="10" max="200" /><span class="help">Raise it if long codes get split; lower it if your typing is mistaken for a scan.</span></div>
+        <div class="field"><label>Ignore the same code again within (ms)</label><input v-model.number="scanSettings.wedgeDedupeMs" type="number" min="0" max="5000" /></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Scanner over USB serial (COM port)</h2>
+      <template v-if="serialOk">
+        <p class="small muted">For a scanner set to "USB Serial / COM port emulation". Chrome or Edge on a computer; not inside the Nextcloud frame.</p>
+        <div class="row">
+          <span class="chip" :class="serial.connected ? 'ok' : ''"><Icon name="serial-port" size="sm" /> {{ serial.connected ? `Connected · ${serial.info}` : 'Not connected' }}</span>
+          <button v-if="!serial.connected" class="btn small" type="button" :disabled="serial.connecting" @click="connectSerial()">Connect…</button>
+          <button v-else class="btn small" type="button" @click="disconnectSerial()">Disconnect</button>
+        </div>
+        <label class="check mt"><input v-model="scanSettings.serialAutoConnect" type="checkbox" /> Reconnect automatically</label>
+        <div v-if="serial.error" class="error small mt">{{ serial.error }}</div>
+      </template>
+      <p v-else class="small muted">Not available here ({{ serial.supported ? 'blocked inside the Nextcloud frame - open QuickIMS in its own tab' : 'this browser has no Web Serial - use Chrome or Edge on a computer' }}). Keyboard mode works everywhere.</p>
+    </div>
+
+    <div class="card">
+      <h2>Camera</h2>
+      <div class="form-grid two">
+        <div class="field"><label>Same code again only after it was out of view for (ms)</label><input v-model.number="scanSettings.cameraDedupeMs" type="number" min="200" max="10000" step="100" /></div>
+        <div class="field" style="justify-content: flex-end"><label class="check"><input v-model="scanSettings.cameraConfirm1D" type="checkbox" /> Read 1D barcodes twice before accepting</label></div>
+      </div>
+      <div class="field">
+        <label>Formats</label>
+        <div class="row wrap">
+          <label v-for="f in ALL_FORMATS" :key="f" class="check small"><input type="checkbox" :checked="scanSettings.cameraFormats.includes(f)" @change="toggleFormat(f)" /> {{ f }}</label>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Feedback</h2>
+      <div class="form-grid two">
+        <div class="field">
+          <label>Sounds</label>
+          <select v-model="fb.sound"><option value="all">All</option><option value="errors">Errors only</option><option value="off">Off</option></select>
+        </div>
+        <div class="field" style="justify-content: flex-end"><label class="check"><input v-model="fb.vibrate" type="checkbox" /> Vibrate (Android; not iPhone, not inside frames)</label></div>
+      </div>
+      <div class="btn-row">
+        <select v-model="testSound" style="width: auto"><option value="ok">Success</option><option value="warn">Warning</option><option value="error">Error</option><option value="read">Read</option></select>
+        <button class="btn small" type="button" @click="feedback[testSound]()"><Icon name="volume-high" size="sm" /> Test</button>
+        <button class="btn small ghost" type="button" @click="resetScanSettings()">Reset scanner settings</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>Scan test</h2><span class="muted small">Scan anything - nothing is saved</span></div>
+      <div v-if="!scanLog.length" class="muted small">No scans yet.</div>
+      <div v-for="(s, i) in scanLog.slice(0, 12)" :key="i" class="result-row">
+        <span class="chip tiny">{{ s.source }}</span>
+        <div class="grow" style="min-width: 0">
+          <div class="mono small" style="overflow-wrap: anywhere">{{ visible(s.value) }}</div>
+          <div class="tiny muted">{{ s.value.length }} chars<template v-if="s.format"> · {{ s.format }}</template> · {{ fmtDate(s.at) }}
+            <template v-for="t in detectTracking(s.value).slice(0, 1)" :key="t.tracking_number"> · {{ t.carrier_name }} {{ t.tracking_number }}</template>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Offline data</h2>
+      <p class="small">This device knows {{ codeIndex.items }} items and {{ codeIndex.locations }} locations for scanning without a connection.</p>
+      <button class="btn small" type="button" @click="refreshIndex()"><Icon name="refresh" size="sm" /> Refresh now</button>
+    </div>
+
+    <div v-if="store.me?.is_local" class="card">
+      <h2>Password</h2>
+      <form @submit.prevent="changePassword">
+        <div class="form-grid two">
+          <div class="field"><label>Current password</label><input v-model="pw.current" type="password" autocomplete="current-password" /></div>
+          <div class="field"><label>New password</label><input v-model="pw.next" type="password" autocomplete="new-password" /></div>
+        </div>
+        <button class="btn" type="submit" :disabled="!pw.current || pw.next.length < 8">Change password</button>
+      </form>
+    </div>
+  </div>
+</template>

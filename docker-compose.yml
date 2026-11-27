@@ -1,0 +1,40 @@
+# QuickIMS - inventory with QR labels, scanners and Nextcloud single sign-on.
+#
+#   cp .env.example .env      (optional - everything can also be set in the app)
+#   docker compose up -d --build
+#   docker compose logs quickims | grep -A1 "setup token"
+#
+# Then open the address you configured in Nginx Proxy Manager (https://…) and follow the
+# First Setup wizard.
+services:
+  quickims:
+    build: .
+    image: quickims:latest
+    container_name: quickims
+    restart: unless-stopped
+    # 127.0.0.1: only the reverse proxy on this host (Nginx Proxy Manager in host network
+    # mode) can reach QuickIMS. Use 0.0.0.0 to reach it directly from the LAN / Tailscale.
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${PORT:-8000}:8000"
+    volumes:
+      - ./data:/data
+    environment:
+      TZ: ${TZ:-UTC}
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      # Optional: pin settings instead of editing them in the app (empty = set in the app).
+      PUBLIC_URL: ${PUBLIC_URL:-}
+      NEXTCLOUD_URL: ${NEXTCLOUD_URL:-}
+      SSO_PROVIDER: ${SSO_PROVIDER:-}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_DISCOVERY_URL: ${OIDC_DISCOVERY_URL:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      LOCAL_LOGIN: ${LOCAL_LOGIN:-}
+      # Recovery: creates/resets this local administrator at every start.
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+    # If the container cannot reach Nextcloud by its public name (hairpin NAT, Tailscale
+    # MagicDNS), point that name at the Docker host, where the reverse proxy listens:
+    # extra_hosts:
+    #   - "cloud.example.com:host-gateway"

@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..deps import require_admin, require_editor, require_viewer
-from ..models import Identifier, Item, Location, User
+from ..models import Identifier, Item, ItemType, Location, User
 from ..services.attachments import delete_entity_attachments
 from ..services.events import record
 from ..services.fields import FieldError, display_value
@@ -61,8 +61,13 @@ def _filtered(
     archived: bool,
     assigned: bool | None,
     no_location: bool = False,
+    low_stock: bool = False,
 ):
     stmt = select(Item)
+    if low_stock:
+        stmt = stmt.join(ItemType, ItemType.id == Item.item_type_id).where(
+            ItemType.tracking == "bulk", ItemType.min_quantity.is_not(None), Item.quantity < ItemType.min_quantity
+        )
     stmt = stmt.where(Item.is_archived.is_(archived))
     if q and q.strip():
         for term in q.lower().split():
@@ -106,6 +111,7 @@ def list_items(
     archived: bool = False,
     assigned: bool | None = None,
     no_location: bool = False,
+    low_stock: bool = False,
     sort: str = "updated",
     page: int = 1,
     per_page: int = 50,
@@ -113,7 +119,7 @@ def list_items(
     _u: User = Depends(require_viewer),
 ):
     refs = Refs(db)
-    stmt = _filtered(db, refs, q, type_id, category_id, status_id, location_id, recursive, include_closed, archived, assigned, no_location)
+    stmt = _filtered(db, refs, q, type_id, category_id, status_id, location_id, recursive, include_closed, archived, assigned, no_location, low_stock)
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     per_page = max(1, min(per_page, 500))
     page = max(1, page)

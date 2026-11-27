@@ -1,0 +1,180 @@
+// Toasts, confirm dialogs, theme, scan feedback (sound / vibration), formatting helpers.
+import { reactive } from 'vue'
+
+// ---- toasts ---------------------------------------------------------------------------
+export const toasts = reactive([])
+let toastSeq = 0
+export function toast(message, kind = '', opts = {}) {
+  const id = ++toastSeq
+  toasts.push({ id, message, kind, action: opts.action || null })
+  setTimeout(() => dismissToast(id), opts.duration || (kind === 'err' ? 6000 : 3200))
+  return id
+}
+export function dismissToast(id) {
+  const i = toasts.findIndex((t) => t.id === id)
+  if (i >= 0) toasts.splice(i, 1)
+}
+export const toastError = (e) => toast(e?.message || String(e), 'err')
+
+// ---- confirm dialog -------------------------------------------------------------------
+export const dialog = reactive({ open: false, title: '', message: '', confirmText: 'OK', danger: false, resolve: null })
+export function confirmDialog(title, message = '', { confirmText = 'OK', danger = false } = {}) {
+  return new Promise((resolve) => Object.assign(dialog, { open: true, title, message, confirmText, danger, resolve }))
+}
+export function closeDialog(result) {
+  const r = dialog.resolve
+  Object.assign(dialog, { open: false, resolve: null })
+  r?.(result)
+}
+
+// ---- theme ----------------------------------------------------------------------------
+export const theme = reactive({ mode: localStorage.getItem('qims.theme') || 'auto' })
+export function applyTheme(mode = theme.mode) {
+  theme.mode = mode
+  try {
+    localStorage.setItem('qims.theme', mode)
+  } catch {
+    /* private mode */
+  }
+  if (mode === 'auto') document.documentElement.removeAttribute('data-theme')
+  else document.documentElement.setAttribute('data-theme', mode)
+}
+
+// ---- scan feedback --------------------------------------------------------------------
+let audioCtx = null
+function ctx() {
+  if (!audioCtx) {
+    const AC = window.AudioContext || window.webkitAudioContext
+    if (!AC) return null
+    audioCtx = new AC()
+  }
+  if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {})
+  return audioCtx
+}
+// Browsers only allow audio after a user gesture; unlock on the first tap/keypress.
+const unlock = () => {
+  ctx()
+  window.removeEventListener('pointerdown', unlock)
+  window.removeEventListener('keydown', unlock)
+}
+window.addEventListener('pointerdown', unlock)
+window.addEventListener('keydown', unlock)
+
+function tone(freq, ms, when = 0, type = 'square', gain = 0.06) {
+  const c = ctx()
+  if (!c) return
+  const o = c.createOscillator()
+  const g = c.createGain()
+  o.type = type
+  o.frequency.value = freq
+  g.gain.value = gain
+  o.connect(g)
+  g.connect(c.destination)
+  const t = c.currentTime + when
+  o.start(t)
+  g.gain.setValueAtTime(gain, t)
+  g.gain.exponentialRampToValueAtTime(0.0001, t + ms / 1000)
+  o.stop(t + ms / 1000 + 0.02)
+}
+
+export function feedbackSettings() {
+  try {
+    return { sound: 'all', vibrate: true, ...JSON.parse(localStorage.getItem('qims.feedback') || '{}') }
+  } catch {
+    return { sound: 'all', vibrate: true }
+  }
+}
+function vibrate(pattern) {
+  if (feedbackSettings().vibrate && navigator.vibrate) {
+    try {
+      navigator.vibrate(pattern)
+    } catch {
+      /* not allowed (e.g. iframe) */
+    }
+  }
+}
+export const feedback = {
+  read() {
+    if (feedbackSettings().sound === 'all') tone(2600, 70, 0, 'square', 0.05)
+    vibrate(40)
+  },
+  ok() {
+    if (feedbackSettings().sound === 'all') {
+      tone(1760, 60)
+      tone(2349, 90, 0.07)
+    }
+    vibrate(40)
+  },
+  warn() {
+    if (feedbackSettings().sound !== 'off') tone(880, 160, 0, 'triangle', 0.09)
+    vibrate([60, 60, 60])
+  },
+  error() {
+    if (feedbackSettings().sound !== 'off') {
+      tone(220, 180, 0, 'sawtooth', 0.08)
+      tone(180, 260, 0.2, 'sawtooth', 0.08)
+    }
+    vibrate([150, 80, 150])
+  },
+  flash(el, ok = true) {
+    if (!el) return
+    const cls = ok ? 'scan-flash' : 'scan-flash-err'
+    el.classList.remove('scan-flash', 'scan-flash-err')
+    void el.offsetWidth
+    el.classList.add(cls)
+  },
+}
+
+// ---- formatting -----------------------------------------------------------------------
+export function fmtDate(iso, withTime = true) {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  return withTime
+    ? d.toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+    : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+}
+export function fmtRelative(iso) {
+  if (!iso) return ''
+  const diff = (Date.now() - new Date(iso).getTime()) / 1000
+  if (diff < 60) return 'just now'
+  if (diff < 3600) return `${Math.floor(diff / 60)} min ago`
+  if (diff < 86400) return `${Math.floor(diff / 3600)} h ago`
+  if (diff < 86400 * 7) return `${Math.floor(diff / 86400)} d ago`
+  return fmtDate(iso, false)
+}
+export function fmtQty(q) {
+  if (q === null || q === undefined) return ''
+  return Number.isInteger(q) ? String(q) : String(Math.round(q * 10000) / 10000)
+}
+export function fmtValue(v) {
+  if (v === true) return 'Yes'
+  if (v === false) return 'No'
+  if (Array.isArray(v)) return v.join(', ')
+  return v === null || v === undefined ? '' : String(v)
+}
+export function uuid() {
+  if (crypto.randomUUID) return crypto.randomUUID()
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (crypto.getRandomValues(new Uint8Array(1))[0] & 15) >> 0
+    return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16)
+  })
+}
+export async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text)
+    toast('Copied')
+  } catch {
+    toast('Copy failed - select and copy manually', 'warn')
+  }
+}
+export function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 5000)
+}

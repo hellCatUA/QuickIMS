@@ -44,6 +44,32 @@ def search(q: str = Query(min_length=1, max_length=200), db: Session = Depends(g
     return {"items": [item_dict(i, refs) for i in items], "locations": [location_dict(l, refs) for l in locs]}
 
 
+@router.get("/stats")
+def stats(db: Session = Depends(get_db), _u: User = Depends(require_viewer)):
+    from sqlalchemy import func
+
+    from ..models import ItemType
+
+    by_status = dict(
+        db.execute(select(Item.status_id, func.count()).where(Item.is_archived.is_(False)).group_by(Item.status_id)).all()
+    )
+    assigned = db.scalar(select(func.count()).select_from(Item).where(Item.is_archived.is_(False), Item.assignee_name.is_not(None))) or 0
+    low = db.scalar(
+        select(func.count())
+        .select_from(Item)
+        .join(ItemType, ItemType.id == Item.item_type_id)
+        .where(Item.is_archived.is_(False), ItemType.tracking == "bulk", ItemType.min_quantity.is_not(None),
+               Item.quantity < ItemType.min_quantity)
+    ) or 0
+    return {
+        "items": sum(by_status.values()),
+        "by_status": [{"status_id": k, "count": v} for k, v in by_status.items()],
+        "locations": db.scalar(select(func.count()).select_from(Location).where(Location.is_archived.is_(False))) or 0,
+        "assigned": assigned,
+        "low_stock": low,
+    }
+
+
 @router.get("/history")
 def history(
     entity_type: str | None = None,
