@@ -1,0 +1,102 @@
+from fastapi.testclient import TestClient
+
+from .conftest import PASSWORD
+
+
+def test_setup_requires_token(client, app):
+    st = client.get("/api/setup/status").json()
+    assert st["setup_completed"] is False and st["has_admin"] is False
+    r = client.post("/api/setup/admin", json={"token": "wrong", "username": "admin", "password": PASSWORD})
+    assert r.status_code == 403
+    r = client.post("/api/setup/admin", json={"token": app.state.boot.setup_token, "username": "admin", "password": "short"})
+    assert r.status_code == 400
+
+
+def test_setup_creates_admin_once(admin, app):
+    me = admin.get("/api/me").json()
+    assert me["role"] == "admin" and me["username"] == "admin"
+    r = admin.post("/api/setup/admin", json={"token": app.state.boot.setup_token, "username": "x2", "password": PASSWORD})
+    assert r.status_code == 409
+    assert admin.post("/api/setup/complete").status_code == 200
+    assert admin.get("/api/auth/config").json()["setup_completed"] is True
+
+
+def test_csrf_required_for_writes(admin):
+    token = admin.headers.pop("X-CSRF-Token")
+    r = admin.post("/api/statuses", json={"name": "Lost", "color": "#ff0000"})
+    assert r.status_code == 403
+    admin.headers["X-CSRF-Token"] = token
+    assert admin.post("/api/statuses", json={"name": "Lost", "color": "#ff0000"}).status_code == 200
+
+
+def test_cross_origin_write_blocked(admin):
+    r = admin.post("/api/statuses", json={"name": "Lost"}, headers={"Origin": "https://evil.example"})
+    assert r.status_code == 403
+
+
+def test_local_login_logout_and_throttle(app, admin):
+    with TestClient(app) as anon:
+        assert anon.get("/api/me").status_code == 401
+        assert anon.post("/api/auth/login", json={"username": "admin", "password": "nope"}).status_code == 401
+        r = anon.post("/api/auth/login", json={"username": "admin", "password": PASSWORD})
+        assert r.status_code == 200
+        me = anon.get("/api/me").json()
+        anon.headers["X-CSRF-Token"] = me["csrf_token"]
+        assert anon.post("/api/auth/logout").status_code == 200
+        assert anon.get("/api/me").status_code == 401
+        for _ in range(10):
+            anon.post("/api/auth/login", json={"username": "admin", "password": "bad"})
+        assert anon.post("/api/auth/login", json={"username": "admin", "password": PASSWORD}).status_code == 429
+
+
+def test_roles_enforced(app, admin):
+    r = admin.post("/api/admin/users", json={"username": "viewer1", "password": PASSWORD, "role": "viewer"})
+    assert r.status_code == 200
+    with TestClient(app) as v:
+        v.post("/api/auth/login", json={"username": "viewer1", "password": PASSWORD})
+        v.headers["X-CSRF-Token"] = v.get("/api/me").json()["csrf_token"]
+        assert v.get("/api/items").status_code == 200
+        assert v.post("/api/locations", json={"name": "X"}).status_code == 403
+        assert v.get("/api/admin/system").status_code == 403
+
+
+def test_last_admin_cannot_be_demoted(admin):
+    me = admin.get("/api/me").json()
+    r = admin.patch(f"/api/admin/users/{me['id']}", json={"role": "viewer"})
+    assert r.status_code == 400
+
+
+def test_system_config_and_frame_ancestors(admin):
+    r = admin.put("/api/admin/system", json={"changes": {
+        "public_url": "https://inv.example.com/", "nextcloud_url": "https://cloud.example.com",
+        "embed_origins": "https://other.example.org"}})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["settings"]["public_url"]["value"] == "https://inv.example.com"
+    assert body["derived"]["redirect_uri"] == "https://inv.example.com/auth/callback"
+    assert body["derived"]["cookie"] == {"samesite": "none", "secure": True, "partitioned": True}
+    csp = admin.get("/api/auth/config").headers["content-security-policy"]
+    assert "frame-ancestors 'self' https://cloud.example.com https://other.example.org" in csp
+    assert admin.put("/api/admin/system", json={"changes": {"public_url": "not a url"}}).status_code == 400
+
+
+def test_env_override_pins_value(make_app):
+    app = make_app({"NEXTCLOUD_URL": "https://nc.example.net", "OIDC_CLIENT_SECRET": "s3cret"})
+    with TestClient(app) as c:
+        from .conftest import login_admin
+
+        login_admin(c, app)
+        s = c.get("/api/admin/system").json()["settings"]
+        assert s["nextcloud_url"]["source"] == "env" and s["nextcloud_url"]["value"] == "https://nc.example.net"
+        assert s["oidc_client_secret"]["value"] == "" and s["oidc_client_secret"]["is_set"] is True
+        r = c.put("/api/admin/system", json={"changes": {"nextcloud_url": "https://changed.example.com"}})
+        assert "nextcloud_url" in r.json()["ignored"]
+
+
+def test_secret_never_returned(admin):
+    admin.put("/api/admin/system", json={"changes": {"oidc_client_secret": "topsecret"}})
+    s = admin.get("/api/admin/system").json()["settings"]["oidc_client_secret"]
+    assert s["value"] == "" and s["is_set"] is True
+    # empty value in a form keeps the stored secret
+    admin.put("/api/admin/system", json={"changes": {"oidc_client_secret": ""}})
+    assert admin.get("/api/admin/system").json()["settings"]["oidc_client_secret"]["is_set"] is True

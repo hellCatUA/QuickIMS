@@ -1,0 +1,24 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+*.db
+*.db-shm
+*.db-wal
+
+# runtime data (database, attachments, secret key, setup token)
+data/
+backend/data/
+
+# frontend build output / deps
+frontend/node_modules/
+frontend/dist/
+backend/static/
+
+# local configuration
+.env
+
+# test artefacts
+test-results/
+playwright-report/
