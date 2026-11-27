@@ -8,8 +8,8 @@ venv/
 *.db-wal
 
 # runtime data (database, attachments, secret key, setup token)
-data/
-backend/data/
+/data/
+/backend/data/
 
 # frontend build output / deps
 frontend/node_modules/
