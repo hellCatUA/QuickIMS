@@ -12,6 +12,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES
 
 from . import __version__
 from .config import BootSettings, load_boot_settings
@@ -169,7 +170,9 @@ def create_app(boot: BootSettings | None = None) -> FastAPI:
         log.warning("=" * 72)
 
     app.add_middleware(SecurityHeaders)
-    app.add_middleware(GZipMiddleware, minimum_size=1024)
+    # the backup is a .tar of photos and PDFs that are compressed already: gzip would only cost CPU time
+    app.add_middleware(GZipMiddleware, minimum_size=1024,
+                       exclude_content_types=(*DEFAULT_EXCLUDED_CONTENT_TYPES, "application/x-tar"))
     app.add_middleware(HeadAsGet)  # outermost
 
     protected = [Depends(csrf_protect)]
