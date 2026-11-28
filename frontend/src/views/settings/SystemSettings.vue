@@ -1,7 +1,8 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import Icon from '@/components/Icon.vue'
 import { get, post, put } from '@/lib/api'
+import { publicUrlProblems, sameSite } from '@/lib/site'
 import { loadBootstrap } from '@/lib/store'
 import { copyText, toast, toastError } from '@/lib/ui'
 
@@ -47,6 +48,25 @@ async function runTest() {
   }
 }
 const embedUrl = computed(() => `${form.public_url || location.origin}/?embedded=1`)
+
+// http://, an IP address or localhost, or not the address this browser has open (HS-3)
+const urlProblems = computed(() => (form.public_url ? publicUrlProblems(form.public_url) : []))
+// QuickIMS and Nextcloud on different sites (Public Suffix List and scheme): cookies inside the frame
+// are third-party (HE-11)
+const sitesDiffer = ref(false)
+let siteCheck = 0
+watch(() => [form.public_url, form.nextcloud_url], async ([a, b]) => {
+  const n = ++siteCheck
+  const same = a && b ? await sameSite(a, b).catch(() => null) : null
+  if (n === siteCheck) sitesDiffer.value = same === false
+})
+// Roles or the sign-in permission depend on groups, but the scopes do not ask for them (HE-3)
+const groupsScopeMissing = computed(() => form.sso_provider === 'oidc'
+  && (['role_admin_groups', 'role_editor_groups', 'role_viewer_groups', 'allowed_groups'].some((k) => String(form[k] || '').trim())
+    || form.default_role === 'none')
+  && !String(form.oidc_scopes || '').split(/\s+/).includes('groups'))
+const GROUPS_SCOPE_WARNING = 'Roles and "Only these groups may sign in" use groups from the identity provider, but Scopes has no "groups": '
+  + 'the Nextcloud OIDC app then sends no groups, so everyone gets the role under "Everyone else". Add "groups" to Scopes.'
 </script>
 
 <template>
@@ -59,11 +79,17 @@ const embedUrl = computed(() => `${form.public_url || location.origin}/?embedded
         <div class="field"><label>Organization name <span v-if="pinned('org_name')" class="chip tiny">env</span></label><input v-model="form.org_name" :disabled="pinned('org_name')" /></div>
         <div class="field">
           <label>QuickIMS address <span v-if="pinned('public_url')" class="chip tiny">env</span></label>
-          <input v-model="form.public_url" :disabled="pinned('public_url')" placeholder="https://inventory.example.com" />
+          <input v-model="form.public_url" :disabled="pinned('public_url')" placeholder="https://inventory.example.com" data-testid="system-public-url" />
           <span class="help">This browser opened: {{ data.derived.detected_url }}</span>
         </div>
         <div class="field"><label>Nextcloud address <span v-if="pinned('nextcloud_url')" class="chip tiny">env</span></label><input v-model="form.nextcloud_url" :disabled="pinned('nextcloud_url')" placeholder="https://cloud.example.com" /></div>
         <div class="field"><label>Other sites allowed to embed QuickIMS</label><input v-model="form.embed_origins" :disabled="pinned('embed_origins')" placeholder="https://other.example.com" /></div>
+      </div>
+      <div v-for="p in urlProblems" :key="p.code" class="notice warn small" :data-testid="`system-url-${p.code}`"><Icon name="alert-outline" size="sm" /><div>{{ p.text }}</div></div>
+      <div v-if="sitesDiffer" class="notice info small" data-testid="system-different-sites">
+        <Icon name="information-outline" size="sm" />
+        <div>QuickIMS and Nextcloud are different sites, so inside Nextcloud QuickIMS's cookies are third-party cookies: keep Cookie SameSite and
+          Partitioned cookie on Auto. Browsers that block them there need QuickIMS opened in its own tab.</div>
       </div>
       <p class="small">Allowed to embed now: <code>{{ data.derived.frame_ancestors.join(' ') }}</code></p>
       <p class="small">Nextcloud → External sites → URL: <code>{{ embedUrl }}</code> <button class="btn ghost small" type="button" @click="copyText(embedUrl)"><Icon name="content-copy" size="sm" /></button></p>
@@ -98,7 +124,7 @@ const embedUrl = computed(() => `${form.public_url || location.origin}/?embedded
           <div class="field"><label>Discovery URL (optional)</label><input v-model="form.oidc_discovery_url" :disabled="pinned('oidc_discovery_url')" class="mono" :placeholder="data.derived.nextcloud_oidc_discovery" /></div>
           <div class="field"><label>Client ID</label><input v-model="form.oidc_client_id" :disabled="pinned('oidc_client_id')" class="mono" /></div>
           <div class="field"><label>Client secret</label><input v-model="secrets.oidc_client_secret" type="password" class="mono" :placeholder="S('oidc_client_secret').is_set ? '•••••• (saved)' : ''" :disabled="pinned('oidc_client_secret')" /></div>
-          <div class="field"><label>Scopes</label><input v-model="form.oidc_scopes" class="mono" /></div>
+          <div class="field"><label>Scopes</label><input v-model="form.oidc_scopes" class="mono" data-testid="system-scopes" /></div>
           <div class="field"><label>Groups claim</label><input v-model="form.oidc_groups_claim" class="mono" /></div>
           <div class="field"><label>Username claim</label><input v-model="form.oidc_username_claim" class="mono" /></div>
         </div>
@@ -116,11 +142,13 @@ const embedUrl = computed(() => `${form.public_url || location.origin}/?embedded
           <label class="check"><input v-model="form.local_login" type="checkbox" :disabled="pinned('local_login')" /> Allow local accounts</label>
         </div>
       </div>
+      <div v-if="groupsScopeMissing" class="notice warn small" data-testid="system-groups-scope"><Icon name="alert-outline" size="sm" /><div>{{ GROUPS_SCOPE_WARNING }}</div></div>
       <div class="btn-row">
         <button class="btn small" type="button" @click="runTest">Test connection (save first)</button>
       </div>
-      <div v-if="test" class="notice small mt" :class="test.ok ? 'ok' : 'error'">
-        <div v-if="test.ok">OK - {{ test.issuer || 'Nextcloud ' + (test.nextcloud_version || '') }}<template v-if="test.scopes_supported">; scopes: {{ test.scopes_supported.join(', ') }}</template></div>
+      <div v-if="test" class="notice small mt" :class="test.ok ? (test.groups_mapping && test.groups_scope_requested === false ? 'warn' : 'ok') : 'error'" data-testid="system-sso-test">
+        <div v-if="test.ok">OK - {{ test.issuer || 'Nextcloud ' + (test.nextcloud_version || '') }}<template v-if="test.scopes_supported">; scopes: {{ test.scopes_supported.join(', ') }}</template>
+          <template v-if="test.scopes_requested">. Sign-in asks for: {{ test.scopes_requested }}</template><template v-if="test.groups_mapping && test.groups_scope_requested === false">. {{ GROUPS_SCOPE_WARNING }}</template></div>
         <div v-else>{{ test.error }}</div>
       </div>
     </div>

@@ -1,4 +1,4 @@
-import { createRouter, createWebHistory } from 'vue-router'
+import { createRouter, createWebHistory, stringifyQuery } from 'vue-router'
 import { loadBootstrap, store } from './lib/store'
 
 const routes = [
@@ -46,6 +46,10 @@ export const router = createRouter({
   history: createWebHistory(),
   routes,
   scrollBehavior: (to, from, saved) => saved || { top: 0 },
+  // vue-router leaves ':' and '/' as they are in query values: a scanned http://… code gives
+  // /scan?code=http://…, and Nginx Proxy Manager's "Block Common Exploits" answers 403 for any URL whose
+  // query holds "=http://" (on reload, in a new tab, after sign-in). The default parser decodes these.
+  stringifyQuery: (query) => stringifyQuery(query).replace(/:/g, '%3A').replace(/\//g, '%2F'),
 })
 
 router.beforeEach(async (to) => {

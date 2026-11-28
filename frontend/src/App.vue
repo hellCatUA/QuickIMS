@@ -5,6 +5,7 @@ import Icon from './components/Icon.vue'
 import ScanField from './components/ScanField.vue'
 import { net, post } from './lib/api'
 import { can, clearSession, store } from './lib/store'
+import { markSignedOut } from './lib/signin'
 import { closeDialog, dialog, dismissToast, theme, applyTheme, toastLift, toasts } from './lib/ui'
 import { queue } from './lib/offline/queue'
 import { codeIndex, refreshIndex } from './lib/offline/codeindex'
@@ -46,7 +47,9 @@ async function logout() {
     /* offline */
   }
   clearSession()
-  router.push({ name: 'login' })
+  // not straight back in through "Sign in automatically", and the local account form stays reachable
+  markSignedOut()
+  router.push({ name: 'login', query: { manual: '1' } })
 }
 function cycleTheme() {
   applyTheme({ auto: 'light', light: 'dark', dark: 'auto' }[theme.mode] || 'auto')

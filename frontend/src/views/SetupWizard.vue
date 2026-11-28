@@ -1,10 +1,11 @@
 <script setup>
-import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import Icon from '@/components/Icon.vue'
 import SrpSetupHelp from '@/components/printer/SrpSetupHelp.vue'
 import { del, get, post, put } from '@/lib/api'
 import { checkPrinter, errorText, printerAction, printerPlace } from '@/lib/printing'
+import { openedAtNote, publicUrlProblems, sameSite, suggestedPublicUrl } from '@/lib/site'
 import { loadBootstrap, store } from '@/lib/store'
 import { confirmDialog, copyText, toast, toastError } from '@/lib/ui'
 import { DEFAULT_SDK_URL, normalizeSdkUrl, sdkUrlError } from '@/lib/webprint'
@@ -53,7 +54,8 @@ const WHERE = ['Administration → Users', 'Administration → System', 'Adminis
 
 onMounted(async () => {
   status.value = await get('/api/setup/status').catch(() => null)
-  urls.public_url = location.origin
+  // the browser's address only when it is an https:// name, not http://<server-ip>:8000 (HS-3)
+  urls.public_url = suggestedPublicUrl()
   if (status.value?.signed_in_admin || store.me?.role === 'admin') {
     // /setup is a public route, so after a reload nothing has loaded the session yet: without its CSRF token
     // every save below would be refused (403)
@@ -61,22 +63,25 @@ onMounted(async () => {
     await loadSystem()
     step.value = 1
   } else if (status.value?.has_admin) {
-    router.replace({ name: 'login', query: { next: '/setup' } })
+    router.replace({ name: 'login', query: { next: '/setup', manual: '1' } })
   }
 })
 
+// Settings saved before (or pinned in docker compose) are shown as they are; the others keep this
+// wizard's defaults, which are meant for Nextcloud (Scopes with "groups", Admin groups "admin", ...).
+const SSO_FIELDS = {
+  scopes: 'oidc_scopes', admin_groups: 'role_admin_groups', editor_groups: 'role_editor_groups', default_role: 'default_role',
+  auto_login: 'sso_auto_login', button: 'sso_button_label', discovery: 'oidc_discovery_url', issuer: 'oidc_issuer',
+}
 async function loadSystem() {
   sys.value = await get('/api/admin/system')
   const s = sys.value.settings
   urls.org_name = s.org_name.value || 'QuickIMS'
-  urls.public_url = s.public_url.value || location.origin
+  urls.public_url = s.public_url.value || suggestedPublicUrl()
   urls.nextcloud_url = s.nextcloud_url.value
   if (s.sso_provider.value !== 'none') sso.provider = s.sso_provider.value
   sso.client_id = s.oidc_client_id.value || s.nc_client_id.value
-  sso.scopes = s.oidc_scopes.value || sso.scopes
-  sso.admin_groups = s.role_admin_groups.value || sso.admin_groups
-  sso.editor_groups = s.role_editor_groups.value
-  sso.default_role = s.default_role.value
+  for (const [field, key] of Object.entries(SSO_FIELDS)) if (s[key] && s[key].source !== 'default') sso[field] = s[key].value
 }
 
 async function createAdmin() {
@@ -89,21 +94,47 @@ async function createAdmin() {
     await loadSystem()
     step.value = 1
   } catch (e) {
-    err.value = e.message
+    if (!(await notADeadEnd(e))) err.value = e.message
   } finally {
     busy.value = false
   }
 }
 
-const sameSite = computed(() => {
-  try {
-    const a = new URL(urls.public_url).hostname.split('.').slice(-2).join('.')
-    const b = new URL(urls.nextcloud_url).hostname.split('.').slice(-2).join('.')
-    return a === b
-  } catch {
-    return null
+// "An administrator already exists" (409: a first attempt that failed after the account was made, another
+// device) or a refused save because another tab of this browser signed in meanwhile (403): continue the
+// setup as that administrator, or sign in first and come back here. Returns false for other errors.
+async function notADeadEnd(e) {
+  if (e.status !== 409 && e.status !== 403) return false
+  const st = await get('/api/setup/status').catch(() => null)
+  if (!st?.has_admin) return false
+  status.value = st
+  if (st.signed_in_admin) {
+    await loadBootstrap().catch(() => {})
+    await loadSystem()
+    step.value = 1
+  } else {
+    toast('An administrator already exists - sign in to continue the setup', 'warn')
+    router.replace({ name: 'login', query: { next: '/setup', manual: '1' } })
   }
-})
+  return true
+}
+
+// Addresses: the QuickIMS address must be the https:// name people use (HS-3); QuickIMS and Nextcloud on
+// different sites (Public Suffix List, scheme) need partitioned cookies inside the frame (HE-11).
+const openedAt = openedAtNote()
+const urlProblems = computed(() => publicUrlProblems(urls.public_url))
+const sitesDiffer = ref(false)
+let siteCheck = 0
+watch(() => [urls.public_url, urls.nextcloud_url], async ([a, b]) => {
+  const n = ++siteCheck
+  const same = a && b ? await sameSite(a, b).catch(() => null) : null
+  if (n === siteCheck) sitesDiffer.value = same === false
+}, { immediate: true })
+
+// The Nextcloud OIDC app sends group IDs only for the "groups" scope: without it, roles from groups do nothing.
+const groupsScopeMissing = computed(() => sso.provider === 'oidc'
+  && (!!sso.admin_groups.trim() || !!sso.editor_groups.trim() || sso.default_role === 'none')
+  && !sso.scopes.split(/\s+/).includes('groups'))
 
 async function saveUrls() {
   busy.value = true
@@ -233,6 +264,10 @@ async function finish() {
   }
 }
 const redirectUri = computed(() => sys.value?.derived?.redirect_uri || `${urls.public_url}/auth/callback`)
+const testWarns = computed(() => testResult.value?.groups_scope_supported === false
+  || (testResult.value?.groups_mapping && testResult.value?.groups_scope_requested === false))
+const GROUPS_SCOPE_WARNING = 'Roles from Nextcloud groups need "groups" in Scopes: without it Nextcloud sends no groups, and everyone, '
+  + 'Nextcloud admins included, gets the role under "Everyone else". Add "groups" to Scopes.'
 </script>
 
 <template>
@@ -246,7 +281,7 @@ const redirectUri = computed(() => sys.value?.derived?.redirect_uri || `${urls.p
     <!-- 1. admin -->
     <form v-if="step === 0" class="card" @submit.prevent="createAdmin">
       <h2>Create the administrator</h2>
-      <p class="small">This local account always works, even if single sign-on breaks. Find the <strong>setup token</strong> in the container log:</p>
+      <p class="small">This local account always works, even if single sign-on breaks: the sign-in page always offers it (“Sign in with a local account”, or open <code>/login?manual=1</code>). Find the <strong>setup token</strong> in the container log:</p>
       <pre class="mono small" style="background: var(--bg-sunken); padding: 0.5rem; border-radius: 6px; overflow-x: auto">docker compose logs quickims | grep -A1 "setup token"</pre>
       <div class="field"><label>Setup token</label><input v-model="admin.token" class="mono" required autocomplete="off" /></div>
       <div class="form-grid two">
@@ -264,17 +299,19 @@ const redirectUri = computed(() => sys.value?.derived?.redirect_uri || `${urls.p
       <div class="field"><label>Organization name</label><input v-model="urls.org_name" /></div>
       <div class="field">
         <label>QuickIMS address (as people open it)</label>
-        <input v-model="urls.public_url" placeholder="https://inventory.example.com" required />
+        <input v-model="urls.public_url" placeholder="https://inventory.example.com" required data-testid="setup-public-url" />
         <span class="help">The HTTPS address behind your reverse proxy (Nginx Proxy Manager). Phones need HTTPS for the camera.</span>
       </div>
+      <div v-if="openedAt && !urls.public_url" class="notice warn small" data-testid="setup-opened-at"><Icon name="alert-outline" size="sm" /><div>{{ openedAt }}</div></div>
+      <div v-for="p in urlProblems" :key="p.code" class="notice warn small" :data-testid="`setup-url-${p.code}`"><Icon name="alert-outline" size="sm" /><div>{{ p.text }}</div></div>
       <div class="field">
         <label>Nextcloud address</label>
         <input v-model="urls.nextcloud_url" placeholder="https://cloud.example.com" />
         <span class="help">Allows QuickIMS to be shown inside Nextcloud (External sites) and fills in single sign-on.</span>
       </div>
-      <div v-if="urls.nextcloud_url && sameSite === false" class="notice warn small">
+      <div v-if="urls.nextcloud_url && sitesDiffer" class="notice warn small" data-testid="setup-different-sites">
         <Icon name="alert-outline" size="sm" />
-        <div>QuickIMS and Nextcloud look like different sites. Embedding still works in most browsers (cookies are set as partitioned),
+        <div>QuickIMS and Nextcloud are different sites. Embedding still works in most browsers (cookies are set as partitioned),
           but the most reliable setup is a sub-domain of the same domain, e.g. <code>inventory.example.com</code> next to <code>cloud.example.com</code>.</div>
       </div>
       <button class="btn primary" :disabled="busy" type="submit">Save and continue</button>
@@ -295,7 +332,7 @@ const redirectUri = computed(() => sys.value?.derived?.redirect_uri || `${urls.p
         <ol class="small">
           <li>In Nextcloud install the app <strong>OpenID Connect Provider</strong>.</li>
           <li>Administration settings → Security → <strong>OpenID Connect clients</strong> → add a client named QuickIMS.</li>
-          <li>Redirect URI: <code>{{ redirectUri }}</code> <button class="btn ghost small" type="button" @click="copyText(redirectUri)"><Icon name="content-copy" size="sm" /></button></li>
+          <li>Redirect URI: <code data-testid="setup-redirect-uri">{{ redirectUri }}</code> <button class="btn ghost small" type="button" @click="copyText(redirectUri)"><Icon name="content-copy" size="sm" /></button></li>
           <li>Type <em>confidential</em>, signing algorithm <em>RS256</em>. Copy the client ID and secret below.</li>
         </ol>
         <div class="form-grid two">
@@ -304,7 +341,11 @@ const redirectUri = computed(() => sys.value?.derived?.redirect_uri || `${urls.p
         </div>
         <div class="field"><label>Discovery URL</label><input v-model="sso.discovery" class="mono" /></div>
         <div class="field"><label>Scopes</label><input v-model="sso.scopes" class="mono" /><span class="help">"groups" lets QuickIMS read Nextcloud groups for roles.</span></div>
+        <div v-if="groupsScopeMissing" class="notice warn small" data-testid="setup-groups-scope"><Icon name="alert-outline" size="sm" /><div>{{ GROUPS_SCOPE_WARNING }}</div></div>
       </template>
+      <div v-if="sso.provider !== 'none' && urlProblems.length" class="notice warn small" data-testid="setup-sso-url-warning">
+        <Icon name="alert-outline" size="sm" /><div>The redirect URI is made from the QuickIMS address of the previous step: {{ urlProblems[0].text }}</div>
+      </div>
       <template v-if="sso.provider === 'nextcloud'">
         <ol class="small">
           <li>Nextcloud → Administration settings → Security → <strong>OAuth 2.0 clients</strong> → add "QuickIMS".</li>
@@ -327,9 +368,10 @@ const redirectUri = computed(() => sys.value?.derived?.redirect_uri || `${urls.p
         </div>
         <label class="check"><input v-model="sso.auto_login" type="checkbox" /> Sign in automatically (no login page inside Nextcloud)</label>
       </fieldset>
-      <div v-if="testResult" class="notice small" :class="testResult.ok ? 'ok' : 'error'">
+      <div v-if="testResult" class="notice small" :class="testResult.ok ? (testWarns ? 'warn' : 'ok') : 'error'" data-testid="setup-sso-test">
         <div v-if="testResult.ok">Reached {{ testResult.issuer || 'Nextcloud ' + (testResult.nextcloud_version || '') }}.
-          <span v-if="testResult.groups_scope_supported === false"> The provider does not list the "groups" scope - roles will use the default.</span></div>
+          <span v-if="testResult.groups_scope_supported === false"> The provider does not list the "groups" scope - roles will use the default.</span>
+          <span v-else-if="testResult.groups_mapping && testResult.groups_scope_requested === false"> {{ GROUPS_SCOPE_WARNING }}</span></div>
         <div v-else>{{ testResult.error }}</div>
       </div>
       <div class="btn-row">
