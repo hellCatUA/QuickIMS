@@ -13,11 +13,14 @@ RUN npm run build
 
 # ---- server ------------------------------------------------------------------------------
 FROM python:3.13-slim
+# FORWARDED_ALLOW_IPS is not set here: only the reverse proxy may set X-Forwarded-For / X-Forwarded-Proto
+# (never "*" - Nginx Proxy Manager passes on the X-Forwarded-For a client sends and appends the real
+# address). Unless .env sets it, entrypoint.sh trusts the proxy hop only: 127.0.0.1 and the networks the
+# container is attached to (docs/deployment.md, Reverse proxy headers).
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     DATA_DIR=/data \
-    STATIC_DIR=/app/static \
-    FORWARDED_ALLOW_IPS="*"
+    STATIC_DIR=/app/static
 # DejaVu fonts: labels are rendered by QuickIMS (Latin + Cyrillic + more)
 RUN apt-get update \
  && apt-get install -y --no-install-recommends fonts-dejavu-core \
@@ -35,5 +38,5 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
   CMD python -c "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=4).status == 200 else 1)"
 ENTRYPOINT ["entrypoint.sh"]
-# One worker: SQLite + in-process caches. --proxy-headers trusts X-Forwarded-* from FORWARDED_ALLOW_IPS.
+# One worker: SQLite + in-process caches. --proxy-headers trusts X-Forwarded-* from FORWARDED_ALLOW_IPS only.
 CMD ["uvicorn", "app.main:get_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]

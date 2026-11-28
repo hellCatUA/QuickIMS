@@ -1,5 +1,6 @@
-"""docker/entrypoint.sh: privilege drop with optional EXTRA_GIDS and the USB printer device (no Docker
-needed: fake setpriv, mknod, chgrp)."""
+"""docker/entrypoint.sh: privilege drop with optional EXTRA_GIDS, the USB printer device, the reverse
+proxy addresses to trust and the owner of the data folder (no Docker needed: fake setpriv, mknod,
+chgrp, chown)."""
 
 from __future__ import annotations
 
@@ -11,22 +12,26 @@ from pathlib import Path
 import pytest
 
 ENTRYPOINT = Path(__file__).resolve().parents[2] / "docker" / "entrypoint.sh"
+BACKEND = Path(__file__).resolve().parents[1]  # the image's /app: python3 -m app.services.proxytrust
 pytestmark = pytest.mark.skipif(shutil.which("sh") is None or not ENTRYPOINT.exists(), reason="needs sh and the repo's docker/")
 
 
-def run(tmp_path: Path, mknod_ok: bool = True, **env_extra: str) -> subprocess.CompletedProcess:
+def run(tmp_path: Path, mknod_ok: bool = True, python_ok: bool = True, **env_extra: str) -> subprocess.CompletedProcess:
     bindir = tmp_path / "bin"
     bindir.mkdir(exist_ok=True)
     real_mkdir = shutil.which("mkdir")
     fakes = {
         "id": "#!/bin/sh\necho 0\n",  # pretend to be root
-        "setpriv": '#!/bin/sh\necho "setpriv $*"\n',  # show how we would drop privileges
-        "chown": "#!/bin/sh\nexit 0\n",
+        # show how we would drop privileges (and, with ENV_LOG, the environment uvicorn would get)
+        "setpriv": '#!/bin/sh\n[ -z "$ENV_LOG" ] || env > "$ENV_LOG"\necho "setpriv $*"\n',
+        "chown": '#!/bin/sh\n[ -z "$CHOWN_LOG" ] || echo "chown $*" >> "$CHOWN_LOG"\n',
         # never touch the real /dev: show what would be created there
         "mkdir": f'#!/bin/sh\ncase "$*" in *" /dev/"*) echo "mkdir $*" ;; *) exec {real_mkdir} "$@" ;; esac\n',
         "mknod": '#!/bin/sh\necho "mknod $*"\n' + ("" if mknod_ok else "exit 1\n"),
         "chgrp": '#!/bin/sh\necho "chgrp $*"\n',
     }
+    if not python_ok:
+        fakes["python3"] = "#!/bin/sh\nexit 1\n"
     for name, body in fakes.items():
         f = bindir / name
         f.write_text(body)
@@ -34,7 +39,15 @@ def run(tmp_path: Path, mknod_ok: bool = True, **env_extra: str) -> subprocess.C
     env = {"PATH": f"{bindir}:{os.environ.get('PATH', '/usr/bin:/bin')}", "DATA_DIR": str(tmp_path / "data"),
            "PUID": "1000", "PGID": "1001", **env_extra}
     return subprocess.run(["sh", str(ENTRYPOINT), "uvicorn", "app.main:get_app"], env=env, capture_output=True,
-                          text=True, timeout=20)
+                          text=True, timeout=20, cwd=BACKEND)
+
+
+def uvicorn_env(tmp_path: Path, **env_extra: str) -> dict[str, str]:
+    """The environment the entrypoint hands to uvicorn."""
+    log = tmp_path / "env.log"
+    r = run(tmp_path, ENV_LOG=str(log), **env_extra)
+    assert r.returncode == 0, r.stderr
+    return dict(line.split("=", 1) for line in log.read_text().splitlines() if "=" in line)
 
 
 def test_syntax():
@@ -87,3 +100,31 @@ def test_usb_printer_problems_never_stop_the_container(tmp_path):
         assert r.returncode == 0, bad
         assert f"USB_PRINTER must be /dev/usb/lp0 ... /dev/usb/lp15, not '{bad}'" in r.stderr
         assert "mknod" not in r.stdout and r.stdout.splitlines()[-1].startswith("setpriv ")
+
+
+@pytest.mark.parametrize("unset", [None, "", " ", ","])
+def test_forwarded_allow_ips_default_is_the_proxy_hop(tmp_path, unset):
+    # unset or empty (compose passes "" when .env has no value): never "trust nothing", never "*"
+    from app.services.proxytrust import default_trusted
+
+    env = uvicorn_env(tmp_path, **({} if unset is None else {"FORWARDED_ALLOW_IPS": unset}))
+    assert env["FORWARDED_ALLOW_IPS"] == default_trusted()
+    assert env["FORWARDED_ALLOW_IPS"].startswith("127.0.0.1") and "*" not in env["FORWARDED_ALLOW_IPS"]
+    assert env["QUICKIMS_PROXY_TRUST"] == "detected"
+
+
+@pytest.mark.parametrize("value", ["10.0.0.2", "127.0.0.1,192.168.80.0/20", "*"])
+def test_forwarded_allow_ips_from_env_is_kept(tmp_path, value):
+    env = uvicorn_env(tmp_path, FORWARDED_ALLOW_IPS=value)
+    assert env["FORWARDED_ALLOW_IPS"] == value and "QUICKIMS_PROXY_TRUST" not in env
+
+
+def test_forwarded_allow_ips_falls_back_to_dockers_address_pools(tmp_path):
+    log = tmp_path / "env.log"
+    r = run(tmp_path, python_ok=False, ENV_LOG=str(log), FORWARDED_ALLOW_IPS="")
+    assert r.returncode == 0, r.stderr
+    env = dict(line.split("=", 1) for line in log.read_text().splitlines() if "=" in line)
+    assert env["FORWARDED_ALLOW_IPS"] == "127.0.0.1,172.16.0.0/12,192.168.0.0/16"
+    assert env["QUICKIMS_PROXY_TRUST"] == "fallback"
+    assert "Could not read this container's networks" in r.stderr
+

@@ -11,11 +11,34 @@
 # switched off or unplugged and reaches it once it is on. The container may only use it with
 #   device_cgroup_rules: ["c 180:0 rmw"]      (180:N for /dev/usb/lpN)
 # in docker-compose.yml. A problem with the printer never stops QuickIMS from starting.
+# FORWARDED_ALLOW_IPS: the addresses whose X-Forwarded-For / X-Forwarded-Proto uvicorn trusts (the
+# reverse proxy). Unset or empty means the proxy hop, worked out below - never "trust nothing", and
+# never "*" (docs/deployment.md, Reverse proxy headers).
 set -e
 PUID="${PUID:-1000}"
 PGID="${PGID:-1000}"
 EXTRA_GIDS="${EXTRA_GIDS:-}"
 USB_PRINTER="${USB_PRINTER:-}"
+# The proxy hop: 127.0.0.1 plus the networks this container is attached to. Nginx Proxy Manager in host
+# network mode reaches the published port through Docker, which connects from the network's gateway
+# (172.18.0.1, ...); NPM as a container on a shared network connects from its address in that network.
+# Clients on the LAN or the internet are never in there, so they cannot choose their own address.
+# Docker's default address pools are the fallback if the networks cannot be read.
+FALLBACK_FORWARDED_ALLOW_IPS="127.0.0.1,172.16.0.0/12,192.168.0.0/16"
+case "$(printf '%s' "${FORWARDED_ALLOW_IPS:-}" | tr -d ' \t,')" in
+  "")
+    FORWARDED_ALLOW_IPS="$(python3 -m app.services.proxytrust)" || FORWARDED_ALLOW_IPS=""
+    if [ -z "$FORWARDED_ALLOW_IPS" ]; then
+      FORWARDED_ALLOW_IPS="$FALLBACK_FORWARDED_ALLOW_IPS"
+      QUICKIMS_PROXY_TRUST=fallback
+      echo "Could not read this container's networks - trusting proxy headers from $FORWARDED_ALLOW_IPS" >&2
+    else
+      QUICKIMS_PROXY_TRUST=detected
+    fi
+    export QUICKIMS_PROXY_TRUST
+    ;;
+esac
+export FORWARDED_ALLOW_IPS
 
 usb_printer() {
   case "$USB_PRINTER" in
