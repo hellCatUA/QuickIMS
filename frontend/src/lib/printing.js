@@ -6,6 +6,7 @@
 // The functions throw on failure (ApiError from lib/api.js, PrintError for Web Print SDK problems, both with
 // a readable message); toastPrintError() / errorText() show them with the next steps.
 import { api, post } from './api'
+import { isFramed } from './embedded'
 import { toast } from './ui'
 import { PROMPT_HINT, webprintPermission, webprintSend, webprintStatus } from './webprint'
 
@@ -83,10 +84,25 @@ export function toastPrintError(e, prefix = '') {
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
 
+function openInNewTab(url) {
+  const a = document.createElement('a')
+  a.href = url
+  a.target = '_blank'
+  a.rel = 'noopener'
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+}
+
 async function openPdf(path, body) {
   const res = await api('POST', path, body, { raw: true })
   const url = URL.createObjectURL(await res.blob())
-  if (!window.open(url, '_blank')) toast('Allow pop-ups to open the label PDF', 'warn')
+  if (!window.open(url, '_blank')) {
+    // Inside a frame on another site (Nextcloud) Chrome opens a blob: address as noopener, so window.open()
+    // gives null although the PDF did open - no way to tell that from a blocked pop-up there.
+    if (isFramed()) toast('Label PDF opened in a new tab', '', { action: { label: 'Open again', run: () => openInNewTab(url) }, duration: 10000 })
+    else toast('Allow pop-ups to open the label PDF', 'warn')
+  }
   setTimeout(() => URL.revokeObjectURL(url), 60000)
   return res
 }
