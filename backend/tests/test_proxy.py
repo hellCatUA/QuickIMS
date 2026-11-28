@@ -24,11 +24,15 @@ def route_file(tmp_path, *rows: tuple[str, str, str, str, str]):
     return str(path)
 
 
-def net_dir(tmp_path, *names: str):
+def net_dir(tmp_path, *names: str, own_link: tuple[str, ...] = ()):
+    """/sys/class/net: container interfaces are veth ends (iflink is the peer), those in own_link are
+    physical cards or bridges (iflink == ifindex)."""
     path = tmp_path / "net"
     path.mkdir()
-    for name in names:
+    for n, name in enumerate(names, start=2):
         (path / name).mkdir()
+        (path / name / "ifindex").write_text(f"{n}\n")
+        (path / name / "iflink").write_text(f"{n if name in own_link or name == 'lo' else n + 100}\n")
     return str(path)
 
 
@@ -53,6 +57,12 @@ def test_host_network_mode_trusts_loopback_only(tmp_path):
     routes = route_file(tmp_path, *rows)
     assert container_networks(routes, net_dir(tmp_path, "lo", "enp3s0", "docker0", "br-0123abcd")) == []
     assert default_trusted(routes, str(tmp_path / "net")) == "127.0.0.1"
+
+
+def test_host_network_without_docker0_still_ignores_physical_cards(tmp_path):
+    # a host whose Docker daemon has no default bridge: the LAN card is its own link, not a veth end
+    rows = [("eth0", "0001A8C0", "00000000", "0001", "00FFFFFF")]
+    assert container_networks(route_file(tmp_path, *rows), net_dir(tmp_path, "lo", "eth0", own_link=("eth0",))) == []
 
 
 def test_down_and_link_local_routes_are_ignored(tmp_path):

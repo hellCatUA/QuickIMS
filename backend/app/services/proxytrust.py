@@ -44,6 +44,17 @@ _RTF_UP, _RTF_GATEWAY = 0x1, 0x2
 _HOST_ONLY_INTERFACES = ("docker0", "br-", "veth", "virbr", "podman", "cni-", "lxcbr")
 
 
+def _is_link_to_another_namespace(net_dir: str, iface: str) -> bool:
+    """True for the container's end of a veth pair (Docker's bridge networks): its peer, the "link",
+    is another interface (iflink != ifindex). A physical network card, or a bridge seen with
+    network_mode: host, is its own link. Unknown (no sysfs): True."""
+    try:
+        with open(os.path.join(net_dir, iface, "ifindex")) as a, open(os.path.join(net_dir, iface, "iflink")) as b:
+            return a.read().strip() != b.read().strip()
+    except OSError:
+        return True
+
+
 def container_networks(route_file: str = "/proc/net/route", net_dir: str = "/sys/class/net") -> list[str]:
     """The IPv4 networks this container is attached to (directly connected routes), e.g. ['172.18.0.0/16'].
 
@@ -61,7 +72,7 @@ def container_networks(route_file: str = "/proc/net/route", net_dir: str = "/sys
         next(f, None)  # header
         for line in f:
             fields = line.split()
-            if len(fields) < 8 or fields[0] == "lo":
+            if len(fields) < 8 or fields[0] == "lo" or not _is_link_to_another_namespace(net_dir, fields[0]):
                 continue
             flags = int(fields[3], 16)
             if not flags & _RTF_UP or flags & _RTF_GATEWAY:
