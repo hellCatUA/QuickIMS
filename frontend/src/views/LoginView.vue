@@ -5,16 +5,19 @@ import Icon from '@/components/Icon.vue'
 import { get, post } from '@/lib/api'
 import { clearSignedOut, isSignedOut } from '@/lib/signin'
 import { standaloneUrl } from '@/lib/embedded'
+import { sameSite } from '@/lib/site'
 import { loadBootstrap, store } from '@/lib/store'
 
 // With "Sign in automatically" the page waits this long before it goes to single sign-on, with a
 // "Sign in with a local account" button: the local administrator (the way in when single sign-on
 // breaks) stays reachable without typing an address.
 const AUTO_DELAY_MS = 1500
-// Inside a frame (Nextcloud's External sites) single sign-on runs in a pop-up window: on another site the
-// browser does not send Nextcloud's session cookie inside the frame, so Nextcloud would show its login page
-// there. The window is a top-level page; at its end it posts a one-time code to this frame, which exchanges
-// it for its own session (backend auth/handoff.py). A pop-up needs a click: no automatic sign-in in a frame.
+// Inside a frame on another site (Nextcloud's External sites) single sign-on runs in a pop-up window: the
+// browser does not send Nextcloud's SameSite=Lax session cookie inside a cross-site frame, so Nextcloud would
+// show its login page there. The window is a top-level page; at its end it posts a one-time code to this
+// frame, which exchanges it for its own session (backend auth/handoff.py). A pop-up needs a click: no
+// automatic sign-in then. A frame on the same site as Nextcloud (a sub-domain) gets the cookie and signs in
+// in place, automatically as before.
 const WINDOW_NAME = 'qims-sso'
 const HANDOFF_MESSAGE = 'qims-sso-handoff'
 
@@ -37,6 +40,8 @@ const windowError = ref(null) // { code, text } from the sign-in window or the e
 const cookieBlocked = ref(false)
 let signInWindow = null
 let windowTimer = null
+// sign in through the window: inside a frame unless the frame is known to be on the same site as its parents
+const useWindow = ref(store.embedded)
 
 const next = computed(() => {
   const n = route.query.next
@@ -60,8 +65,22 @@ function resetMessages() {
 function sso() {
   stopAuto()
   clearSignedOut()
-  if (store.embedded) return openSignInWindow()
+  if (useWindow.value) return openSignInWindow()
   location.href = `/auth/login?next=${encodeURIComponent(next.value)}`
+}
+
+// Is this frame on the same site as every page around it? The browser names them in location.ancestorOrigins
+// (not Firefox, and "null" where a parent hides its address); else the sites allowed to embed QuickIMS count.
+async function frameOnSameSite() {
+  const named = [...(location.ancestorOrigins || [])]
+  const parents = named.length && !named.includes('null') ? named : cfg.value?.embedders || []
+  if (!parents.length) return false
+  try {
+    for (const origin of parents) if ((await sameSite(location.origin, origin)) !== true) return false
+    return true
+  } catch {
+    return false
+  }
 }
 
 // ---- single sign-on in a pop-up window (inside a frame) ------------------------------------------------
@@ -167,7 +186,8 @@ onMounted(async () => {
     const st = await get('/api/setup/status').catch(() => null)
     if (st && !st.has_admin) return router.replace({ name: 'setup' })
   }
-  if (cfg.value.sso.auto_login && !route.query.error && !manual.value && !signedOut.value && !store.embedded) {
+  if (store.embedded && cfg.value.sso.enabled) useWindow.value = !(await frameOnSameSite())
+  if (cfg.value.sso.auto_login && !route.query.error && !manual.value && !signedOut.value && !useWindow.value) {
     if (!cfg.value.local_login) return sso()
     autoPending.value = true
     autoTimer = setTimeout(sso, AUTO_DELAY_MS)
@@ -233,10 +253,10 @@ function openStandalone() {
         <div v-if="autoPending" class="notice info small" data-testid="login-auto">
           <Icon name="sync" size="sm" class="spin" /><div>Signing in automatically…</div>
         </div>
-        <button v-if="cfg.sso.enabled" class="btn primary large block" :class="{ mb: !store.embedded }" type="button" :disabled="busy" data-testid="login-sso" @click="sso">
+        <button v-if="cfg.sso.enabled" class="btn primary large block" :class="{ mb: !useWindow }" type="button" :disabled="busy" data-testid="login-sso" @click="sso">
           <Icon name="login-variant" /> {{ cfg.sso.label || 'Sign in' }}
         </button>
-        <p v-if="cfg.sso.enabled && store.embedded" class="center muted small" style="margin: 0.4rem 0 1rem" data-testid="login-sso-window-hint">Opens a small sign-in window.</p>
+        <p v-if="cfg.sso.enabled && useWindow" class="center muted small" style="margin: 0.4rem 0 1rem" data-testid="login-sso-window-hint">Opens a small sign-in window.</p>
         <button v-if="autoPending" class="btn block" type="button" data-testid="login-use-local" @click="useLocalAccount">
           <Icon name="account" /> Sign in with a local account
         </button>

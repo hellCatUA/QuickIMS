@@ -356,6 +356,9 @@ def auth_config(cfg: SystemConfig = Depends(get_cfg)):
             "auto_login": cfg["sso_auto_login"] and cfg.sso_enabled,
         },
         "setup_completed": cfg["setup_completed"],
+        # the sites allowed to show QuickIMS in a frame (the same list as in the CSP frame-ancestors header): the
+        # sign-in page inside a frame uses it when the browser does not name the parent page
+        "embedders": [o for o in cfg.frame_ancestors if o != "'self'"],
     }
 
 
