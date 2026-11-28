@@ -224,12 +224,15 @@ export function writeSerial(bytes) {
 }
 
 export function installSerial() {
-  if (!serial.supported) return
+  // Not where the Permissions Policy refuses Web Serial (the Nextcloud frame has no allow="serial"): there
+  // Chrome logs "Permissions policy violation: serial is not allowed" for every navigator.serial call,
+  // addEventListener included. serial.supported stays as it is; the scanner pages explain the frame case.
+  if (!serial.supported || !serialAllowedHere()) return
   nav.serial.addEventListener('disconnect', (e) => {
     if (port && (e.target === port || e.port === port)) markDisconnected()
   })
   nav.serial.addEventListener('connect', () => {
     if (scanSettings.serialAutoConnect && !serial.connected) connectSerial({ prompt: false })
   })
-  if (scanSettings.serialAutoConnect && serialAllowedHere()) connectSerial({ prompt: false })
+  if (scanSettings.serialAutoConnect) connectSerial({ prompt: false })
 }

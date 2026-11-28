@@ -5,7 +5,8 @@
 // works in the frame. For the run it adds that origin to "Other sites allowed to embed QuickIMS" (restored at
 // the end). Use the address of BASE's host for the page (127.0.0.1 for a server on this machine).
 // Covers: the app starts when the browser denies storage (and shows a notice when starting fails anyway);
-// embedded mode only inside a frame, "Open in new tab" without ?embedded=1; Copy buttons inside the frame.
+// embedded mode only inside a frame, "Open in new tab" without ?embedded=1; Copy buttons inside the frame;
+// no "Permissions policy violation: serial" console errors when QuickIMS loads in the frame.
 // Single sign-on inside Nextcloud on another site needs HTTPS and an identity provider (docs/nextcloud.md).
 const http = require('http')
 const fs = require('fs')
@@ -79,14 +80,20 @@ const api = (page, method, url, body) => page.evaluate(async ({ method, url, bod
     await page.waitForSelector('.topbar')
     if (await page.locator('.app.embedded').count()) fail('a top-level tab at /?embedded=1 is in embedded mode')
     if (await page.locator('button[title^="Open in new tab"]').count()) fail('a top-level tab offers "Open in new tab"')
+    const consoleLines = []
+    page.on('console', (m) => consoleLines.push(m.text()))
     await page.goto(`${FRAME_ORIGIN}/`)
     const fr = await waitFrame(page, '.app.embedded .topbar')
+    await page.waitForTimeout(1000)
+    // the frame has no allow="serial": every navigator.serial call there is a Permissions Policy violation
+    const serialNoise = consoleLines.filter((t) => /Permissions policy violation: serial/i.test(t))
+    if (serialNoise.length) fail(`QuickIMS in the frame logs ${serialNoise.length} Web Serial Permissions Policy errors`)
     const tabP = ctx.waitForEvent('page')
     await fr.click('button[title^="Open in new tab"]')
     const tab = await tabP
     if (tab.url().includes('embedded')) fail(`"Open in new tab" kept ?embedded=1: ${tab.url()}`)
     await tab.close()
-    log('embedded mode only inside the frame; "Open in new tab" drops ?embedded=1')
+    log('embedded mode only inside the frame; "Open in new tab" drops ?embedded=1; no Web Serial policy errors')
 
     // ---- Copy inside the frame (no allow="clipboard-write" on the iframe) -------------------------------------
     await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: FRAME_ORIGIN })

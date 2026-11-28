@@ -239,6 +239,17 @@ await step('serial.js: Permissions Policy, prompt needs a click, cancelled promp
   assert.equal(serialMod.serialAllowedHere(), true)
   serialPolicy = false // e.g. inside the Nextcloud frame
   assert.equal(serialMod.serialAllowedHere(), false)
+  // there every navigator.serial call logs a Permissions Policy violation, addEventListener included
+  const calls = []
+  const add = navigator.serial.addEventListener
+  navigator.serial.addEventListener = (...a) => calls.push(a[0])
+  try {
+    serialMod.installSerial()
+  } finally {
+    navigator.serial.addEventListener = add
+  }
+  assert.deepEqual(calls, [], 'installSerial() leaves navigator.serial alone where the policy refuses it')
+  assert.equal(serial.supported, true, 'the pages still know the browser has Web Serial')
   serialPolicy = true
   const states = []
   const off = serialMod.onSerialState((s) => states.push(s.connected))
