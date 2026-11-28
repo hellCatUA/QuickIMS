@@ -356,7 +356,7 @@ async function post(ctx, url, body, printer) {
     return { ok: true, data }
   } catch {
     if (ctx.signal?.aborted) {
-      return fail('aborted', 'Cancelled.', { hint: 'The Web Print SDK may still print what it had already received.' })
+      return fail('aborted', 'Canceled.', { hint: 'The Web Print SDK may still print what it had already received.' })
     }
     if (!timedOut && await csp.blocked(ctx.base)) {
       // The printer is always saved already (only saved printers can print); this page just predates it.

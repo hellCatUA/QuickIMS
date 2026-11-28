@@ -17,7 +17,7 @@ export const SERVER_KINDS = ['zpl_tcp', 'escpos_tcp', 'escpos_usb'] // the Quick
 export const KIND_LABELS = {
   escpos_tcp: 'BIXOLON SRP receipt/linerless printer - network (ESC/POS, port 9100)',
   escpos_usb: 'BIXOLON SRP receipt/linerless printer - USB on the QuickIMS server',
-  escpos_sdk: 'BIXOLON SRP receipt/linerless printer - USB on this computer (BIXOLON Web Print SDK)',
+  escpos_sdk: 'BIXOLON SRP receipt/linerless printer - USB (or serial on Windows) on this computer (BIXOLON Web Print SDK)',
   zpl_tcp: 'Label printer - network (ZPL, port 9100)',
   browser: 'Browser / PDF',
 }

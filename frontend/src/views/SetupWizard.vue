@@ -47,6 +47,9 @@ function modelChanged() {
 }
 
 const STEPS = ['Administrator', 'Addresses', 'Sign-in', 'Label printer', 'Finish']
+// where each step's settings can be changed later
+const WHERE = ['Administration → Users', 'Administration → System', 'Administration → System',
+  'Administration → Printers and Label templates', 'Administration']
 
 onMounted(async () => {
   status.value = await get('/api/setup/status').catch(() => null)
@@ -236,7 +239,7 @@ const redirectUri = computed(() => sys.value?.derived?.redirect_uri || `${urls.p
   <div class="page narrow" style="padding: 1rem">
     <div class="row mb"><img src="/icon.svg" alt="" width="34" height="34" /><h1 class="mb0">QuickIMS setup</h1></div>
     <div class="steps"><span v-for="(s, i) in STEPS" :key="s" :class="{ done: i <= step }"></span></div>
-    <p class="muted small">Step {{ step + 1 }} of {{ STEPS.length }}: {{ STEPS[step] }}. Everything here can be changed later in Administration → System.</p>
+    <p class="muted small" data-testid="setup-step-note">Step {{ step + 1 }} of {{ STEPS.length }}: {{ STEPS[step] }}. Everything here can be changed later in {{ WHERE[step] }}.</p>
 
     <div v-if="err && step !== 3" class="notice error"><Icon name="alert-circle" size="sm" /><div>{{ err }}</div></div>
 
@@ -258,7 +261,7 @@ const redirectUri = computed(() => sys.value?.derived?.redirect_uri || `${urls.p
     <!-- 2. urls -->
     <form v-if="step === 1" class="card" @submit.prevent="saveUrls">
       <h2>Addresses</h2>
-      <div class="field"><label>Organisation name</label><input v-model="urls.org_name" /></div>
+      <div class="field"><label>Organization name</label><input v-model="urls.org_name" /></div>
       <div class="field">
         <label>QuickIMS address (as people open it)</label>
         <input v-model="urls.public_url" placeholder="https://inventory.example.com" required />
@@ -356,7 +359,7 @@ const redirectUri = computed(() => sys.value?.derived?.redirect_uri || `${urls.p
             <option value="escpos_usb">USB cable to the QuickIMS server</option>
             <option value="escpos_sdk">USB cable to this computer (BIXOLON Web Print SDK)</option>
           </select>
-          <span class="help">Not sure? Look at the back of the printer: a network socket (RJ45) means it has a network card, only a USB socket means USB. See "SRP-S300 setup" below.</span>
+          <span class="help" data-testid="setup-printer-kind-help">Not sure? Look at the back of the printer. Network: an interface card with a network socket (RJ45) and a Function key (IFJ-E), or with a USB / Ethernet switch set to Ethernet (IFJ-EL); a card with no socket may be the Wi-Fi card. The small 6-pin DK socket next to USB is the cash drawer port, not a network socket. Details under "SRP-S300 setup" below.</span>
         </div>
         <div class="form-grid two">
           <div class="field"><label for="sw-name">Name</label><input id="sw-name" v-model="printer.name" /></div>

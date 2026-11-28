@@ -85,7 +85,7 @@ const o = computed(() => edit.value?.options)
       <div class="form-grid three">
         <div class="field"><label>Name</label><input v-model="edit.name" autofocus /></div>
         <div class="field"><label>Icon</label><IconPicker v-model="edit.icon" :color="edit.color" /></div>
-        <div class="field"><label>Colour</label><input v-model="edit.color" type="color" class="color-input" /></div>
+        <div class="field"><label>Color</label><input v-model="edit.color" type="color" class="color-input" /></div>
       </div>
       <div class="field"><label>Description (shown on the button)</label><input v-model="edit.description" /></div>
       <div class="field"><label>Kind</label>

@@ -26,7 +26,7 @@ shown inside Nextcloud.
 - **Lookup by anything:** our QR code (it encodes the item/location code), serial number, MAC,
   EAN/UPC/GTIN (UPC-A = EAN-13), GS1 (AI 01/21…), asset tags, part numbers. A product barcode
   can belong to an item *type*, so scanning the box picks the type while receiving.
-- **Carrier tracking numbers** (USPS, UPS, FedEx, DHL, UPU S10) are recognised with their
+- **Carrier tracking numbers** (USPS, UPS, FedEx, DHL, UPU S10) are recognized with their
   check digits - also inside UPS MaxiCode / FedEx PDF417 payloads - and get an *Open tracking* link.
   Store them on items (e.g. while shipping) and scan the parcel later to see what was in it.
 - **Workflows** (configurable buttons): Receive, Install, RMA, Ship, Move, Check out/in, Audit
@@ -37,7 +37,7 @@ shown inside Nextcloud.
 - **Offline queue**: workflow actions are stored on the device when the server is unreachable and
   sent later; scanning still resolves codes from a local copy. Every action has an id, so a retry
   never applies twice.
-- **Labels**: templates in millimetres (QR, Code 128, text with auto-shrink, lines, boxes),
+- **Labels**: templates in millimeters (QR, Code 128, text with auto-shrink, lines, boxes),
   rendered by the server - any language, no printer fonts needed. BIXOLON SRP-S300 linerless
   printers (40 mm roll) get ESC/POS images with a calibrated position and a cut after each label -
   over the network, USB on the server or USB on your computer (BIXOLON Web Print SDK); ZPL label
@@ -119,17 +119,77 @@ node scripts/test-honeywell-sim.mjs
 node scripts/test-honeywell-integration.mjs
 ```
 
-End-to-end test against a running, freshly set up instance (setup wizard, Ukrainian-layout
-scanner input, tracking numbers, offline queue, Free mode, camera via a fake video):
+Label printing in the browser (no network, no printer): the BIXOLON Web Print SDK client against a
+fake SDK on 127.0.0.1 (a free port in 8850-8899; `PORTS=9205-9209` picks other ports), with a
+Chromium part when Playwright is installed, and the print dialog's rotation notes:
 
 ```bash
-BASE=http://127.0.0.1:8000 TOKEN=$(cat data/setup_token) QR_VIDEO=/tmp node e2e/smoke.cjs
+node scripts/test-webprint.mjs
+```
+
+```bash
+node scripts/test-rollfit.mjs
 ```
 
 Database changes: edit `backend/app/models.py`, then
 `alembic -c alembic.ini revision --autogenerate -m "…"` in `backend/`. Migrations run at start-up.
 
-## Licences
+### End-to-end tests
+
+They drive QuickIMS in Chromium with [Playwright](https://playwright.dev) (once, in `frontend/`:
+`npm i --no-save playwright` and `npx playwright install chromium`). They need QuickIMS with its built
+web app: the Docker container, or a test server on a new data directory:
+
+```bash
+cd frontend && npm run build
+```
+
+```bash
+cd backend && DATA_DIR=/tmp/quickims-e2e STATIC_DIR=../frontend/dist uvicorn app.main:get_app --factory --port 8000
+```
+
+Run the scripts in `frontend/`. Always give the account (here the administrator `admin` with the
+password `correct-horse-1`, which the smoke test creates): shells set `$USER` to your own login name.
+
+Smoke test of an instance that is **not set up yet** (a new data directory, and the server started
+without `ADMIN_USERNAME`/`ADMIN_PASSWORD`): First Setup, locations, items, a scanner typing with a
+Ukrainian keyboard layout, tracking numbers, the offline queue and Free mode. The setup token is in
+the data directory (with Docker: `./data/setup_token`):
+
+```bash
+BASE=http://127.0.0.1:8000 TOKEN=$(cat /tmp/quickims-e2e/setup_token) node e2e/smoke.cjs
+```
+
+With `QR_VIDEO=<an empty directory>` it also scans a QR code with Chromium's fake camera; that needs
+`ffmpeg` and a Python with `segno` (in the backend requirements) as `python3` or in `PYTHON`.
+
+Then, on that instance:
+
+```bash
+BASE=http://127.0.0.1:8000 QUICKIMS_USER=admin PASS=correct-horse-1 node e2e/tour.cjs
+```
+
+```bash
+BASE=http://127.0.0.1:8000 USER=admin PASS=correct-horse-1 PRINTER_PORT=8891 node e2e/printer.cjs
+```
+
+```bash
+BASE=http://127.0.0.1:8000 USER=admin PASS=correct-horse-1 node e2e/scanner.cjs
+```
+
+- `tour.cjs` opens every page and runs Receive, Audit, Consume and a CSV import. It names what it adds
+  (a location, items, an unreachable printer, which it deletes again) anew on every run, so it can run
+  again on the same instance.
+- `printer.cjs` runs a fake BIXOLON SRP-S300 on `PRINTER_HOST:PRINTER_PORT` (default
+  127.0.0.1:8891, on the machine that runs the server), a stub Web Print SDK on `PRINTER_PORT + 1`
+  and expects nothing on `PRINTER_PORT + 2`. At the end it deletes **every printer that points at
+  `PRINTER_HOST:PRINTER_PORT`**, also ones it did not create. On an instance that is not set up yet,
+  give `TOKEN=<setup token>` as well: it then runs First Setup with the SRP-S300 itself.
+- `scanner.cjs` drives the scanner pages with the simulated Honeywell scanner of
+  `e2e/honeywell-sim.js`: `SECTIONS=sounds,photo` runs only some sections, `VARIANT=0` skips the second
+  run with the other reply framing, `SIM_OPTS='{"chunkSize":1}'` passes simulator options.
+
+## Licenses
 
 Carrier tracking definitions in `backend/app/data/couriers` are from
 [jkeen/tracking_number_data](https://github.com/jkeen/tracking_number_data) (MIT).

@@ -37,8 +37,14 @@
 //   - Web Print SDK printers: only addresses on this computer, the reload hint (not "save"), and the item
 //     history records a print only after the SDK printed it;
 //   - phone: Administration sections in a select, the Connection select shows the chosen connection, no
-//     toast over the calibration steps, the print dialog's error or a form's Save button.
-// Printers it creates are deleted at the end (the item it creates stays).
+//     toast over the calibration steps, the print dialog's error or a form's Save button;
+//   - the "SRP-S300 setup" box names the sockets on the back (serial card, DK cash drawer port, Wi-Fi card),
+//     the Wi-Fi card's Soft AP and the old IFJ-EL address, black mark rolls, VMSM item 9 and the darkness
+//     Setting method; First Setup's connection hint names the Function key and the DK socket, and its
+//     printer step points to Administration -> Printers.
+// Cleanup: at the start it deletes printers named "E2E SRP-S300" (left over from an aborted run), at the end
+// every printer that points at PRINTER_HOST:PRINTER_PORT - also ones it did not create - and the stub SDK
+// printer. The item it creates stays.
 const { chromium } = require('playwright')
 const fs = require('fs')
 const http = require('http')
@@ -440,6 +446,11 @@ async function rowAction(row, testid, expectText) {
       eq(await page.inputValue('[data-testid=setup-printer-model]'), 'srp', 'wizard: default printer')
       eq(await page.inputValue('[data-testid=setup-printer-kind]'), 'escpos_tcp', 'wizard: default connection')
       assert(await page.isChecked('[data-testid=setup-roll-templates]'), 'wizard: "Use the 40 mm roll templates as defaults" is on')
+      const kindHelp = norm(await page.innerText('[data-testid=setup-printer-kind-help]'))
+      for (const want of ['Function key', 'DK']) assert(kindHelp.includes(want), `wizard connection hint mentions "${want}": ${kindHelp}`)
+      const stepNote = norm(await page.innerText('[data-testid=setup-step-note]'))
+      assert(stepNote.includes('Administration → Printers') && !stepNote.includes('Administration → System'),
+        'wizard: the printer step points to Administration → Printers: ' + stepNote)
 
       // A printer that does not answer (nothing listens at DEAD_PORT), on a phone scrolled down to the buttons:
       // the error shows next to them; Skip then asks whether to keep the printer that was saved as the default.
@@ -510,6 +521,16 @@ async function rowAction(row, testid, expectText) {
     // ---- Settings -> Printers: new SRP-S300 network printer ------------------------------------------------------
     await page.goto(BASE + '/settings/printers')
     await page.waitForSelector('text=Network label printers')
+    // the "SRP-S300 setup" box: what the manuals say beyond USB / RJ45 (User's Manual V2.01 2-2 p.13-20, p.25,
+    // p.33, p.37; Network Connection Manual V1.04 p.51; Unified POS Utility Manual Rev 1.11 p.7)
+    const srpHelp = page.locator('[data-testid=srp-setup-help]').first()
+    await srpHelp.locator('summary').click()
+    const helpText = norm(await srpHelp.innerText())
+    for (const want of ['25-pin', 'DK', 'Wi-Fi', 'Soft AP', '192.168.192.123', 'black mark', '2-2', 'item 9', 'Setting method']) {
+      assert(helpText.includes(want), `"SRP-S300 setup" mentions "${want}"`)
+    }
+    await srpHelp.locator('summary').click()
+    log('SRP-S300 setup box: serial card, DK port, Wi-Fi Soft AP, old IFJ-EL address, black mark rolls, VMSM 9, Setting method')
     await page.click('[data-testid=printer-new]')
     await page.waitForSelector('.modal [data-testid=paper-40].on')
     eq(await page.inputValue('[data-testid=printer-kind]'), 'escpos_tcp', 'new printer: default connection')

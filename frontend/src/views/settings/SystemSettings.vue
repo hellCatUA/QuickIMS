@@ -56,7 +56,7 @@ const embedUrl = computed(() => `${form.public_url || location.origin}/?embedded
     <div class="card">
       <h2>Addresses &amp; embedding in Nextcloud</h2>
       <div class="form-grid two">
-        <div class="field"><label>Organisation name <span v-if="pinned('org_name')" class="chip tiny">env</span></label><input v-model="form.org_name" :disabled="pinned('org_name')" /></div>
+        <div class="field"><label>Organization name <span v-if="pinned('org_name')" class="chip tiny">env</span></label><input v-model="form.org_name" :disabled="pinned('org_name')" /></div>
         <div class="field">
           <label>QuickIMS address <span v-if="pinned('public_url')" class="chip tiny">env</span></label>
           <input v-model="form.public_url" :disabled="pinned('public_url')" placeholder="https://inventory.example.com" />

@@ -2,9 +2,10 @@
 
 TCP: the Ethernet/WLAN cards (IFJ-E, IFJ-EL, IFJ-WDa) take raw jobs on port 9100 and serve one host
 at a time - "Other host devices are restricted to use a printer if one host device keep connecting
-to a printer" [Network Connection Manual V1.04 p.55]; the factory Inactivity Time is 0, i.e. the
-printer never closes an idle connection itself [same manual p.51]. So: one short connection per job,
-a couple of connect retries while another computer is printing, and always close.
+to a printer" [Network Connection Manual V1.04 p.55]. The factory Inactivity Time is 0 on LAN (the
+IFJ-EL never closes an idle connection itself) and 10 s on WLAN [same manual p.51; seconds, 0 = off:
+BIXOLON Utility for Windows V1.10 p.21, p.26]; it is not stated for the IFJ-E. So: one short
+connection per job, a couple of connect retries while another computer is printing, and always close.
 
 Status (real-time, answered even while the printer is offline) [Command Manual V1.02 p.13-15]:
   DLE EOT n = 10 04 n, one byte back. Bits 1 and 4 are fixed 1, bits 0 and 7 fixed 0, so a valid

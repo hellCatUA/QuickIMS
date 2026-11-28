@@ -596,7 +596,7 @@ def calibration_image(options: dict, *, dpi: int = 203) -> Image.Image:
 
     2-dot frame on the window edges (the top edge is the very first printed row, for measuring the
     blank at the top), 1 mm ticks along the top and bottom (5 mm ticks longer, numbered from the
-    window's left edge), a dashed centre line and the current settings as text.
+    window's left edge), a dashed center line and the current settings as text.
     """
     opts = normalize_options(options, dpi=dpi)
     dpmm = dots_per_mm(dpi)
@@ -620,7 +620,7 @@ def calibration_image(options: dict, *, dpi: int = 203) -> Image.Image:
             tx = min(max(3, x - tw / 2), pw - 3 - tw)
             _text(draw, (tx, 2 + tall + 2), label, num_font)
             _text(draw, (tx, h - 3 - tall - 2), label, num_font, anchor="lb")
-    cx = pw // 2 - 1  # centre of the window: 2-dot tick at the top and bottom edge ...
+    cx = pw // 2 - 1  # center of the window: 2-dot tick at the top and bottom edge ...
     draw.rectangle([cx, 2, cx + 1, 2 + tall], fill=0)
     draw.rectangle([cx, h - 3 - tall, cx + 1, h - 3], fill=0)
     num_h = int(round(6 * dpi / 72 * 1.2))
@@ -643,7 +643,7 @@ def calibration_image(options: dict, *, dpi: int = 203) -> Image.Image:
     for i, ((t, _), f) in enumerate(zip(lines, fonts)):
         tw = draw.textlength(t, font=f)
         _text(draw, (pw / 2 - tw / 2, top + i * line_h), t, f)
-    # ... and a centre line between the scale numbers and the text
+    # ... and a center line between the scale numbers and the text
     upper = (2 + tall + 2 + num_h + 2, top - 4)
     lower = (top + block + 2, h - 3 - tall - 2 - num_h - 2)
     for y0, y1 in (upper, lower):

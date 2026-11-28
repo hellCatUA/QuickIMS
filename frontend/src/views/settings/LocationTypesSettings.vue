@@ -54,7 +54,7 @@ async function remove(t) {
       <div class="form-grid three">
         <div class="field"><label>Name</label><input v-model="edit.name" autofocus /></div>
         <div class="field"><label>Icon</label><IconPicker v-model="edit.icon" :color="edit.color" /></div>
-        <div class="field"><label>Colour</label><input v-model="edit.color" type="color" class="color-input" /></div>
+        <div class="field"><label>Color</label><input v-model="edit.color" type="color" class="color-input" /></div>
         <div class="field"><label>Code prefix</label><input v-model="edit.code_prefix" class="mono" /></div>
         <div class="field"><label>Numbering</label><select v-model="edit.code_mode"><option value="random">Random</option><option value="sequential">Sequential</option></select></div>
         <div class="field"><label>Length</label><input v-model.number="edit.code_length" type="number" min="3" max="16" /></div>

@@ -408,7 +408,7 @@ async function remove(p) {
       </div>
       <div v-if="edit.kind === 'escpos_sdk'" class="notice info small">
         <Icon name="information-outline" size="sm" />
-        <div>This browser sends the labels to BIXOLON Web Print SDK on this computer, which passes them to the printer on USB. Install the SDK on every computer that prints and add the printer there under the same Logical name. QuickIMS must be opened over HTTPS; after saving, reload the page once.</div>
+        <div>This browser sends the labels to BIXOLON Web Print SDK on this computer, which passes them to the printer on USB (or, on Windows, also on a serial COM port). Install the SDK on every computer that prints and add the printer there under the same Logical name. QuickIMS must be opened over HTTPS; after saving, reload the page once.</div>
       </div>
 
       <template v-if="escpos">

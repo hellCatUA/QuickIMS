@@ -178,7 +178,7 @@ def test_rotation_and_auto_rotate():
     out = rasters(escpos.build_job([wide], opts()))[0]  # auto-rotate: 90 deg clockwise
     assert out.size == (576, 400)
     win = out.crop((160, 0, 416, 400))
-    # 200 dots wide, centred: x 28..227; the top-left mark ends up top-right
+    # 200 dots wide, centered: x 28..227; the top-left mark ends up top-right
     assert win.getbbox() == (218, 0, 228, 10)
     with pytest.raises(escpos.LabelTooWide) as exc:
         escpos.build_job([wide], opts(auto_rotate=False))
