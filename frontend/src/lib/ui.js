@@ -219,13 +219,56 @@ export function uuid() {
     return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16)
   })
 }
-export async function copyText(text) {
+// The asynchronous Clipboard API is refused inside a frame from another origin unless the frame has
+// allow="clipboard-write" - Nextcloud's External sites frame has no allow attribute - and it does not exist
+// over plain http://<server-ip>. document.execCommand('copy') still works in both, as long as it runs within
+// the click that asked for the copy (every caller is a click handler).
+function clipboardApiAllowed() {
+  if (!window.isSecureContext || !navigator.clipboard?.writeText) return false
+  const policy = document.permissionsPolicy || document.featurePolicy
   try {
-    await navigator.clipboard.writeText(text)
-    toast('Copied')
+    return policy?.allowsFeature ? policy.allowsFeature('clipboard-write') !== false : true
   } catch {
-    toast('Copy failed - select and copy manually', 'warn')
+    return true
   }
+}
+function legacyCopy(text) {
+  const area = document.createElement('textarea')
+  area.value = text
+  area.setAttribute('readonly', '') // no on-screen keyboard on phones
+  area.setAttribute('aria-hidden', 'true')
+  area.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;padding:0;border:0;opacity:0;pointer-events:none'
+  const focused = document.activeElement
+  document.body.appendChild(area)
+  area.select()
+  area.setSelectionRange(0, text.length)
+  let ok = false
+  try {
+    ok = document.execCommand('copy')
+  } catch {
+    ok = false
+  }
+  area.remove()
+  if (focused && typeof focused.focus === 'function') focused.focus({ preventScroll: true })
+  return ok
+}
+/** Copy text to the clipboard (call it from a click). -> true when copied */
+export async function copyText(text) {
+  if (clipboardApiAllowed()) {
+    try {
+      await navigator.clipboard.writeText(text)
+      toast('Copied')
+      return true
+    } catch {
+      /* refused: try the older way below */
+    }
+  }
+  if (legacyCopy(String(text ?? ''))) {
+    toast('Copied')
+    return true
+  }
+  toast('Copy failed - select and copy manually', 'warn')
+  return false
 }
 export function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob)
