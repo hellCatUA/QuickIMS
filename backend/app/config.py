@@ -88,6 +88,27 @@ def _read_or_create(path: Path, generator) -> str:
     return value
 
 
+def _warn_database_outside(url: str, root: Path) -> None:
+    """A DATABASE_URL with a SQLite file outside the data folder: in the Docker image that file is lost with
+    the container. Older docker-compose.yml files did not pass .env on, so such a line may have done nothing
+    until an update made it count - QuickIMS would then start with an empty database."""
+    if not url.startswith("sqlite") or ":///" not in url:
+        return
+    path = url.split(":///", 1)[1].split("?", 1)[0]
+    if not path or path == ":memory:":
+        return
+    try:
+        inside = Path(path).resolve().is_relative_to(root)
+    except (OSError, ValueError):
+        inside = False
+    if not inside:
+        log.warning(
+            "DATABASE_URL points to %s, outside the data folder %s. In the Docker image only the data folder is "
+            "kept when the container is re-created. Unless that is meant, remove DATABASE_URL from .env and run "
+            "docker compose up -d (docs/deployment.md).", path, root,
+        )
+
+
 def load_boot_settings(data_dir: str | Path | None = None, env: dict[str, str] | None = None) -> BootSettings:
     """Read env (or an explicit mapping, used by tests) and prepare the data directory."""
     if env is not None:
@@ -105,6 +126,8 @@ def load_boot_settings(data_dir: str | Path | None = None, env: dict[str, str] |
         root / "setup_token", lambda: secrets.token_urlsafe(12)
     )
     db_url = getenv("DATABASE_URL") or f"sqlite:///{root / 'quickims.db'}"
+    if getenv("DATABASE_URL"):
+        _warn_database_outside(db_url, root)
 
     static = getenv("STATIC_DIR")
     static_dir = Path(static).resolve() if static else None

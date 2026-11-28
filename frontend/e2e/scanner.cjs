@@ -5,7 +5,9 @@
 // bar, sidebar, phone menu, device page), and checks both what reached the scanner (its active
 // and saved settings, events, BEL beeps, commands) and what the page shows. Fails on page errors.
 //   BASE=http://127.0.0.1:8000 USER=admin PASS=… SHOTS=/tmp/shots node e2e/scanner.cjs
-// A fresh data directory is fine: the test marks the setup as complete and creates its own item.
+// It signs in with USER / PASS (pass USER explicitly: shells set $USER to your own login name), so the instance
+// needs that account: run it after e2e/smoke.cjs (see the README), or start the server on a new data directory
+// with ADMIN_USERNAME / ADMIN_PASSWORD. It then marks the setup as complete itself and creates its own item.
 // SIM_OPTS='{"chunkSize":1}' passes simulator options (see the head of e2e/honeywell-sim.js) for
 // the whole run. After the full run the core flow runs again with the reply framing variant of
 // the spec (SYN M CR echoed, CR LF after every reply, 1-byte chunks, length-framed pictures);
@@ -293,11 +295,29 @@ const allEnd = (cmds, ch) => cmds.length > 0 && cmds.every((c) => c.endsWith(ch)
 // setup
 // ================================================================================================
 async function setup(page) {
-  await page.goto(BASE + '/login')
-  await page.fill('#u', process.env.USER || 'admin')
-  await page.fill('#p', process.env.PASS || 'correct-horse-1')
-  await page.click('button[type=submit]')
-  await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 10000 })
+  const user = process.env.USER || 'admin'
+  await page.goto(BASE + '/login?manual=1') // the local form also where single sign-on signs in automatically
+  let failure = null
+  try {
+    await page.fill('#u', user, { timeout: 10000 })
+    await page.fill('#p', process.env.PASS || 'correct-horse-1')
+    await page.click('button[type=submit]')
+    await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 10000 })
+  } catch (e) {
+    failure = e
+  }
+  // Signed in? A new URL alone does not say so: on an instance without an administrator the login page moves
+  // on to First Setup by itself. Say why instead of failing later with a bare timeout or a 401.
+  const state = await page.evaluate(async () => ({
+    signedIn: (await fetch('/api/me')).ok,
+    status: await fetch('/api/setup/status').then((r) => r.json()).catch(() => null),
+  })).catch(() => ({}))
+  if (!state.signedIn) {
+    if (state.status?.has_admin === false) {
+      throw new Error(`${BASE} has no administrator yet (First Setup was not done): run e2e/smoke.cjs on it first, or start the server with ADMIN_USERNAME and ADMIN_PASSWORD`)
+    }
+    throw new Error(`Sign-in as "${user}" failed: set USER and PASS (shells set $USER to your own login name).${failure ? ' ' + String(failure.message).split('\n')[0] : ''}`)
+  }
   const r = await page.evaluate(async (serial) => {
     const me = await (await fetch('/api/me')).json()
     const h = { 'Content-Type': 'application/json', 'X-CSRF-Token': me.csrf_token }
@@ -2121,6 +2141,31 @@ async function mobileSection(browser, state) {
     await page.click(tid('sounds-discard'))
     await page.waitForSelector(tid('sounds-savebar'), { state: 'detached' })
   })
+  await step('phone and narrow window: toasts appear above the save bar, never over its buttons', async () => {
+    for (const viewport of [{ width: 390, height: 844 }, { width: 800, height: 1000 }]) {
+      await page.setViewportSize(viewport)
+      await openTab(page, 'sounds')
+      await page.click(tid('good-preset-double')) // a draft: the save bar appears
+      await page.waitForSelector(tid('sounds-save'))
+      await page.click(tid('good-preview-silent'))
+      await expectToast(page, /Light only/)
+      await page.click(tid('sound-volume-0'))
+      await page.click(tid('good-preview'))
+      await expectToast(page, /The volume is Off/)
+      for (const id of ['sounds-save', 'sounds-discard']) {
+        const free = await page.evaluate((sel) => {
+          const el = document.querySelector(sel)
+          const r = el.getBoundingClientRect()
+          return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+        }, tid(id))
+        assert.ok(free, `${viewport.width} px wide: a toast covers ${id}`)
+      }
+      await shot(page, `73-savebar-toasts-${viewport.width}`)
+      await page.click(tid('sounds-discard'))
+      await page.waitForSelector(tid('sounds-savebar'), { state: 'detached' })
+    }
+    await page.setViewportSize({ width: 390, height: 844 })
+  })
   await context.close()
 }
 
@@ -2148,11 +2193,20 @@ async function unsupportedSection(browser, state) {
     const { context, page } = await openPage(browser, { viewport: { width: 390, height: 844 }, sim: { granted: true }, storageState: cookiesOnly(state), init: policy })
     current = page
     await step('inside the Nextcloud frame: the page explains how to open QuickIMS in its own tab', async () => {
-      await page.goto(BASE + '/me/scanner?embedded=1')
-      await page.waitForSelector(tid('scanner-unsupported'))
-      assert.match(await text(page, 'scanner-unsupported'), /blocked inside the Nextcloud frame/)
-      assert.ok(await count(page, 'text=Open QuickIMS in a new tab'))
-      await noHScroll(page, 'phone, unsupported')
+      // A real frame, as Nextcloud's External sites shows QuickIMS: only a frame is embedded (?embedded=1 in a
+      // tab of its own is a normal tab). The test serves the page around it on QuickIMS's origin, so the
+      // session cookie and frame-ancestors 'self' let it in; the policy above blocks Web Serial in the frame.
+      await page.route(BASE + '/e2e-nextcloud-frame', (route) => route.fulfill({
+        contentType: 'text/html',
+        body: '<!doctype html><title>Nextcloud</title><body style="margin:0">'
+          + '<iframe src="/me/scanner?embedded=1" style="border:0;display:block;width:100vw;height:100vh"></iframe></body>',
+      }))
+      await page.goto(BASE + '/e2e-nextcloud-frame')
+      const frame = await (await page.waitForSelector('iframe')).contentFrame()
+      await frame.waitForSelector(tid('scanner-unsupported'))
+      assert.match(await text(frame, 'scanner-unsupported'), /blocked inside the Nextcloud frame/)
+      assert.ok(await count(frame, 'text=Open QuickIMS in a new tab'))
+      await noHScroll(frame, 'phone, unsupported')
     })
     await context.close()
   }

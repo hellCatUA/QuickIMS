@@ -5,7 +5,7 @@
 import { computed, ref } from 'vue'
 import Icon from '@/components/Icon.vue'
 import { applySettings, hw } from '@/lib/scanner/honeywell'
-import { toast, toastError } from '@/lib/ui'
+import { toast, toastError, vLiftToasts } from '@/lib/ui'
 import { describeChange, problemsOf } from './scannerPage'
 
 const props = defineProps({
@@ -44,8 +44,8 @@ async function tempAction(keep) {
 </script>
 
 <template>
-  <!-- Buttons first: toasts appear at the bottom right (desktop) or over the lower row (phone). -->
-  <div v-if="show" class="selbar save-bar" role="region" aria-label="Unsaved scanner changes" :data-testid="`${prefix}-savebar`">
+  <!-- Buttons first. v-lift-toasts: toasts appear above the bar while it is shown, never over its buttons. -->
+  <div v-if="show" v-lift-toasts class="selbar save-bar" role="region" aria-label="Unsaved scanner changes" :data-testid="`${prefix}-savebar`">
     <div v-if="temp.length" class="save-bar-row">
       <div class="bar-actions">
         <button class="btn small" type="button" :data-testid="`${prefix}-temp-undo`" :disabled="disabled || working" @click="tempAction(false)">Use saved</button>

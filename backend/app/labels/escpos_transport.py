@@ -2,9 +2,10 @@
 
 TCP: the Ethernet/WLAN cards (IFJ-E, IFJ-EL, IFJ-WDa) take raw jobs on port 9100 and serve one host
 at a time - "Other host devices are restricted to use a printer if one host device keep connecting
-to a printer" [Network Connection Manual V1.04 p.55]; the factory Inactivity Time is 0, i.e. the
-printer never closes an idle connection itself [same manual p.51]. So: one short connection per job,
-a couple of connect retries while another computer is printing, and always close.
+to a printer" [Network Connection Manual V1.04 p.55]. The factory Inactivity Time is 0 on LAN (the
+IFJ-EL never closes an idle connection itself) and 10 s on WLAN [same manual p.51; seconds, 0 = off:
+BIXOLON Utility for Windows V1.10 p.21, p.26]; it is not stated for the IFJ-E. So: one short
+connection per job, a couple of connect retries while another computer is printing, and always close.
 
 Status (real-time, answered even while the printer is offline) [Command Manual V1.02 p.13-15]:
   DLE EOT n = 10 04 n, one byte back. Bits 1 and 4 are fixed 1, bits 0 and 7 fixed 0, so a valid
@@ -17,6 +18,8 @@ Printer ID [Command Manual V1.02 p.99-100]: GS I n = 1D 49 n with n=65 firmware 
   66 manufacturer, 67 printer model; reply 0x5F + 0..15 bytes + 0x00.
 BIXOLON does not say that the network cards send these replies back on the 9100 socket, so no reply
 means "status unknown" (we print anyway), never an error.
+A job counts as delivered only once the printer has acknowledged every byte (TCP ACK, read on Linux
+with TIOCOUTQ): a printer that hangs up or stops reading in the middle of a job is an error, not a print.
 """
 
 from __future__ import annotations
@@ -24,11 +27,22 @@ from __future__ import annotations
 import errno
 import logging
 import os
+import re
 import select
 import socket
+import struct
 import time
 
 from . import escpos
+
+try:  # Linux: TIOCOUTQ on a TCP socket (= SIOCOUTQ) gives the bytes the peer has not acknowledged yet
+    import fcntl
+    import termios
+
+    _OUTQ = termios.TIOCOUTQ
+except (ImportError, AttributeError):  # pragma: no cover - not a POSIX system
+    fcntl = None
+    _OUTQ = None
 
 log = logging.getLogger("quickims.printing")
 
@@ -38,6 +52,7 @@ STATUS_BUDGET = 1.5  # seconds for all three DLE EOT replies
 ID_BUDGET = 1.5
 DRAIN_QUIET = 1.0
 DRAIN_MAX = 5.0
+ACK_POLL = 0.02  # seconds between looks at the send queue while the printer acknowledges the job
 CHUNK = 4096
 
 COVER_OPEN = "The printer cover is open. Close it and try again."
@@ -181,6 +196,52 @@ def query_id(sock: socket.socket, n: int, budget: float | None = None) -> str | 
             return None
 
 
+def _unacked(sock: socket.socket) -> int | None:
+    """Bytes of what we sent that the printer has not acknowledged (TCP ACK) yet; None where the
+    system cannot tell (not Linux). Linux keeps this count after a reset as well."""
+    if _OUTQ is None:
+        return None
+    try:
+        return struct.unpack("i", fcntl.ioctl(sock.fileno(), _OUTQ, b"\0\0\0\0"))[0]
+    except OSError:
+        return None
+
+
+def _wait_delivered(sock: socket.socket, where: str, size: int, timeout: float) -> None:
+    """Wait until the printer has acknowledged the whole job.
+
+    sendall() returns as soon as the job is in our own send buffer, which holds a label-sized job
+    completely; a printer that resets the connection or stops reading after that would otherwise look
+    like a successful print. The printer acknowledges bytes as it takes them into its buffer, so
+    ``timeout`` is the longest time without progress (like the USB path). A reset after everything
+    was acknowledged is harmless (the job arrived). Where the count is unavailable, nothing is checked.
+    """
+    left = _unacked(sock)
+    if left is None:
+        return
+    last, since = left, time.monotonic()
+    while left > 0:
+        err = sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+        done = max(0, size - left)
+        if err:
+            raise PrinterTransportError(
+                f"The printer at {where} closed the connection before the whole job arrived ({done} of {size} bytes, "
+                f"{os.strerror(err).lower()}) - check what was printed before trying again"
+            )
+        now = time.monotonic()
+        if left < last:
+            last, since = left, now
+        elif now - since >= timeout:
+            raise PrinterTransportError(
+                f"The printer at {where} stopped taking data after {done} of {size} bytes for {timeout:g} s - is it "
+                "out of paper or is the cover open? Check what was printed before trying again"
+            )
+        time.sleep(ACK_POLL)
+        left = _unacked(sock)
+        if left is None:
+            return
+
+
 def _finish(sock: socket.socket) -> None:
     """Half-close, then read until EOF or 1 s of quiet: closing with unread bytes in our receive
     buffer would make the stack send RST, which can drop what the printer has not processed yet."""
@@ -217,7 +278,7 @@ def send_tcp(host: str, port: int, payload: bytes, *, timeout: float = 15.0, sta
     try:
         sock = connect(host, port, timeout=timeout, retry_delays=retry_delays, sleep=sleep)
     except OSError as exc:
-        raise PrinterTransportError(f"Could not connect to the printer at {where} ({_reason(exc)})") from exc
+        raise PrinterTransportError(f"Could not connect to the printer at {where} {_connect_error(exc)}") from exc
     status = None
     try:
         if status_check:
@@ -236,6 +297,7 @@ def send_tcp(host: str, port: int, payload: bytes, *, timeout: float = 15.0, sta
             raise PrinterTransportError(
                 f"Sending to {where} failed after the job had started ({_reason(exc)}) - check what was printed before trying again"
             ) from exc
+        _wait_delivered(sock, where, len(payload), timeout)
         _finish(sock)
     finally:
         sock.close()
@@ -249,7 +311,7 @@ def check_tcp(host: str, port: int, *, timeout: float = 15.0, retry_delays=None,
     try:
         sock = connect(host, port, timeout=timeout, retry_delays=retry_delays, sleep=sleep)
     except OSError as exc:
-        return {**base, "message": f"Cannot connect to {where} ({_reason(exc)})"}
+        return {**base, "message": f"Cannot connect to {where} {_connect_error(exc)}"}
     try:
         try:
             status = query_status(sock)
@@ -276,14 +338,32 @@ def check_tcp(host: str, port: int, *, timeout: float = 15.0, retry_delays=None,
     return {**out, "ok": True, "message": f"{name} at {where} is ready{fw}"}
 
 
+# Nothing answers at that address: no reply in time, or no route (the host is down or the address is
+# not in use). Linux reports EHOSTUNREACH once its ARP requests for a host on the same network get no answer.
+NO_ANSWER = (errno.EHOSTUNREACH, errno.ENETUNREACH, getattr(errno, "EHOSTDOWN", errno.EHOSTUNREACH))
+NO_ANSWER_ADVICE = (". Is the printer switched on, does it have a network (Ethernet or Wi-Fi) card, and is the address "
+                    "right? Print its network settings (see \"SRP-S300 setup\") and compare.")
+
+
 def _reason(exc: BaseException) -> str:
     if isinstance(exc, TimeoutError):
         return "timed out"
     if isinstance(exc, ConnectionRefusedError):
-        return "connection refused - is another computer printing, or is it the wrong port?"
+        return "connection refused - is another computer printing, or is it the wrong port or address?"
     if isinstance(exc, OSError) and exc.strerror:
         return exc.strerror
     return str(exc) or exc.__class__.__name__
+
+
+def _no_answer(exc: BaseException) -> bool:
+    return isinstance(exc, TimeoutError) or (isinstance(exc, OSError) and exc.errno in NO_ANSWER)
+
+
+def _connect_error(exc: BaseException) -> str:
+    """Why connecting failed, with the next steps when nothing answers at the printer's address."""
+    if isinstance(exc, TimeoutError):
+        return "(no answer)" + NO_ANSWER_ADVICE
+    return f"({_reason(exc)})" + (NO_ANSWER_ADVICE if _no_answer(exc) else "")
 
 
 # ---- USB device file (usblp: /dev/usb/lp0) --------------------------------------------------
@@ -291,13 +371,18 @@ def _reason(exc: BaseException) -> str:
 def usb_error_message(path: str, exc: OSError) -> str:
     code = exc.errno
     if code == errno.ENOENT:
-        return f"No printer at {path} - is it plugged in and passed into the container?"
-    if code in (errno.EACCES, errno.EPERM):
+        return (f"No printer at {path} - is it plugged in and switched on, and passed into the container "
+                "(USB_PRINTER in docker-compose.yml, see docs/printing.md)?")
+    if code == errno.EACCES:
         return f"No permission to write to {path} - add the device's group with EXTRA_GIDS (see docs/printing.md)"
+    if code == errno.EPERM:  # the container's device rules (cgroup) do not include this device
+        m = re.fullmatch(r"/dev/(usb/)?lp(\d+)", path)  # USB printers: char 180, N; parallel ports: char 6, N
+        rule = f'add "c {180 if m[1] else 6}:{m[2]} rmw" to' if m else "allow it with"
+        return f"The container may not use {path} - {rule} device_cgroup_rules in docker-compose.yml (see docs/printing.md)"
     if code == errno.EBUSY:
         return f"{path} is busy - another program (for example CUPS) is using the printer"
-    if code in (errno.ENODEV, errno.ENXIO):
-        return f"The printer at {path} is not responding - is it switched on and connected?"
+    if code in (errno.ENODEV, errno.ENXIO):  # the device file is there, no printer behind it
+        return f"No printer is connected at {path} - is it switched on and plugged into the QuickIMS server?"
     if code == errno.ENOSPC:
         return f"The printer at {path} is out of paper"
     if code == errno.EIO:

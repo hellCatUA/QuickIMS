@@ -10,7 +10,7 @@ import StatusChip from '@/components/StatusChip.vue'
 import TypeIcon from '@/components/TypeIcon.vue'
 import { get, post, qs } from '@/lib/api'
 import { can, categoryPath, store } from '@/lib/store'
-import { confirmDialog, fmtQty, fmtRelative, toast, toastError } from '@/lib/ui'
+import { confirmDialog, fmtQty, fmtRelative, toast, toastError, vLiftToasts } from '@/lib/ui'
 
 const route = useRoute()
 const router = useRouter()
@@ -202,7 +202,7 @@ function onScan(value) {
       <div v-if="items.length < total && !loading" style="padding: 0.75rem"><button class="btn block" type="button" @click="more">Load more ({{ total - items.length }})</button></div>
     </div>
 
-    <div v-if="selected.size" class="selbar">
+    <div v-if="selected.size" v-lift-toasts class="selbar">
       <strong>{{ selected.size }} selected</strong>
       <button class="btn small" type="button" @click="pickLocation = 'move'"><Icon name="swap-horizontal" size="sm" /> Move</button>
       <button class="btn small" type="button" @click="bulkStatus = true"><Icon name="check-circle" size="sm" /> Status</button>

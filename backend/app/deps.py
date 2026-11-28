@@ -15,6 +15,9 @@ from .models import AuthSession, User
 from .services.sysconfig import SystemConfig
 
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+SIGN_IN_PATH = "/api/auth/login"
+HANDOFF_PATH = "/api/auth/handoff"  # QuickIMS inside Nextcloud: the code from the sign-in window
+SIGN_IN_PATHS = {SIGN_IN_PATH, HANDOFF_PATH}
 
 
 def get_cfg(request: Request) -> SystemConfig:
@@ -37,6 +40,16 @@ def get_auth(request: Request, db: Session = Depends(get_db), cfg: SystemConfig 
     return ctx
 
 
+def arrived_over_https(request: Request) -> bool:
+    """Whether the browser reached QuickIMS over HTTPS: the scheme uvicorn settled on (X-Forwarded-Proto from
+    a trusted proxy), or X-Forwarded-Proto: https from a proxy hop that FORWARDED_ALLOW_IPS does not trust.
+    A web page cannot add that header to a request for another origin, so a made-up one only fails the
+    request of whoever made it up."""
+    if request.url.scheme == "https":
+        return True
+    return request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower() == "https"
+
+
 def csrf_protect(request: Request, auth: AuthContext = Depends(get_auth), cfg: SystemConfig = Depends(get_cfg)) -> None:
     """Every state-changing API call must carry the session's CSRF token in a header.
 
@@ -51,10 +64,31 @@ def csrf_protect(request: Request, auth: AuthContext = Depends(get_auth), cfg: S
         same_host = origin.split("://", 1)[-1] == host  # scheme may differ behind a TLS proxy
         if not same_host and origin != cfg.public_origin:
             raise HTTPException(403, "Cross-origin request blocked")
+    if request.url.path in SIGN_IN_PATHS:
+        # A sign-in needs no CSRF token (there is none yet, or it belongs to the session the sign-in replaces),
+        # so what the browser says about the page that sent it is all that guards these two. The host name alone
+        # is not enough: a page on http:// at QuickIMS's name - someone in the network before the proxy's
+        # redirect to https - must not sign this browser in to an account of that page's choosing.
+        if origin.startswith("http://") and arrived_over_https(request):
+            raise HTTPException(403, "Cross-origin request blocked")
+        if request.headers.get("sec-fetch-site", "same-origin") != "same-origin":
+            raise HTTPException(403, "Sign-in requests must come from the QuickIMS sign-in page.")
+    from_quickims = bool(origin) or request.headers.get("sec-fetch-site") == "same-origin"
+    if request.url.path == HANDOFF_PATH and not from_quickims:
+        # only QuickIMS's own page exchanges a code (browsers send Origin with every fetch() POST): no other
+        # page can sign this browser in to an account of its choosing
+        raise HTTPException(403, "Sign-in requests must come from the QuickIMS sign-in page.")
     if auth.session is None:
         return  # unauthenticated: the endpoint's own auth check will reject it
+    if request.url.path in SIGN_IN_PATHS:
+        # Signing in while a session cookie exists (an old tab, a bookmarked /login, an SSO error page):
+        # the new sign-in replaces that session, so its CSRF token is not needed - but the request must
+        # come from a QuickIMS page. Browsers send Origin (checked above) with every fetch() POST.
+        if from_quickims:
+            return
+        raise HTTPException(403, "Sign-in requests must come from the QuickIMS sign-in page.")
     sent = request.headers.get("x-csrf-token", "")
-    if not sent or not hmac.compare_digest(sent, auth.session.csrf_token):
+    if not sent or not hmac.compare_digest(sent.encode(), auth.session.csrf_token.encode()):
         raise HTTPException(403, "Missing or invalid CSRF token. Reload the page.")
 
 

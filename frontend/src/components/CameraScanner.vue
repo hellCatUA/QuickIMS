@@ -10,6 +10,7 @@ import { cameraAllowedHere, cameraProblem, createDetector } from '@/lib/scanner/
 import { ONE_D, scanSettings } from '@/lib/scanner/settings'
 import { feedback } from '@/lib/ui'
 import { store } from '@/lib/store'
+import { openStandalone } from '@/lib/embedded'
 
 const props = defineProps({
   toBus: { type: Boolean, default: true }, // send scans to the global scan bus
@@ -190,10 +191,6 @@ function nextCamera() {
   const i = cameras.value.findIndex((c) => c.deviceId === current)
   scanSettings.cameraId = cameras.value[(i + 1) % cameras.value.length].deviceId
   start()
-}
-
-function openStandalone() {
-  window.open(location.href, '_blank', 'noopener')
 }
 
 const onVisibility = () => {

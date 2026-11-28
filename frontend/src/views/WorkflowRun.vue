@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import CameraScanner from '@/components/CameraScanner.vue'
 import Icon from '@/components/Icon.vue'
 import { find, store } from '@/lib/store'
+import { readLocal, writeLocal } from '@/lib/storage'
 import AdjustRunner from './workflows/AdjustRunner.vue'
 import AuditRunner from './workflows/AuditRunner.vue'
 import MoveRunner from './workflows/MoveRunner.vue'
@@ -12,10 +13,10 @@ import TransitionRunner from './workflows/TransitionRunner.vue'
 const props = defineProps({ id: { type: Number, required: true } })
 const wf = computed(() => find.workflow(props.id))
 const runner = computed(() => ({ receive: ReceiveRunner, transition: TransitionRunner, move: MoveRunner, audit: AuditRunner, adjust: AdjustRunner })[wf.value?.kind])
-const camera = ref(localStorage.getItem('qims.wf.camera') === '1')
+const camera = ref(readLocal('qims.wf.camera') === '1')
 function toggleCamera() {
   camera.value = !camera.value
-  localStorage.setItem('qims.wf.camera', camera.value ? '1' : '0')
+  writeLocal('qims.wf.camera', camera.value ? '1' : '0')
 }
 </script>
 

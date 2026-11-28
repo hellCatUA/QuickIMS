@@ -311,8 +311,11 @@ dl.props dd { margin: 0; overflow-wrap: anywhere; }
   .modal { width: min(560px, 100%); border-radius: 14px; }
   .modal.wide { width: min(900px, 100%); }
 }
-.toasts { position: fixed; z-index: 200; left: 0; right: 0; bottom: calc(var(--nav-h) + 12px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; align-items: center; gap: 0.4rem; pointer-events: none; padding: 0 0.75rem; }
-@media (min-width: 960px) { .toasts { bottom: 20px; left: auto; right: 20px; align-items: flex-end; } }
+/* --toast-lift: height of a sticky bar at the bottom (lib/ui.js vLiftToasts), so toasts never cover its buttons */
+.toasts { position: fixed; z-index: 200; left: 0; right: 0; bottom: calc(var(--nav-h) + 12px + var(--toast-lift, 0px) + env(safe-area-inset-bottom)); display: flex; flex-direction: column; align-items: center; gap: 0.4rem; pointer-events: none; padding: 0 0.75rem; }
+@media (min-width: 960px) { .toasts { bottom: calc(20px + var(--toast-lift, 0px)); left: auto; right: 20px; align-items: flex-end; } }
+/* a modal is open (a bottom sheet on phones): toasts at the top, not over the sheet's text and buttons */
+@media (max-width: 959px) { body.modal-open .toasts { top: calc(12px + env(safe-area-inset-top)); bottom: auto; } }
 .toast { pointer-events: auto; max-width: 480px; width: 100%; background: var(--text); color: var(--bg); padding: 0.65rem 0.9rem; border-radius: var(--radius-sm); box-shadow: var(--shadow-lg); display: flex; gap: 0.6rem; align-items: center; font-weight: 500; }
 .toast.ok { background: var(--success); color: #fff; }
 .toast.err { background: var(--danger); color: #fff; }

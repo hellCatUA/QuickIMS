@@ -81,7 +81,7 @@ function move(i, d) {
 
 <template>
   <div>
-    <div class="row wrap mb"><p class="small muted grow mb0">Labels are drawn by QuickIMS (any language, any font) and sent to the printer as an image - sizes in millimetres.</p>
+    <div class="row wrap mb"><p class="small muted grow mb0">Labels are drawn by QuickIMS (any language, any font) and sent to the printer as an image - sizes in millimeters.</p>
       <div class="btn-row"><button class="btn primary" type="button" @click="open(null)"><Icon name="plus" size="sm" /> Template</button><button class="btn" type="button" data-testid="add-roll40-templates" @click="addPresets = true"><Icon name="paper-roll" size="sm" /> Add 40 mm roll templates</button></div></div>
     <PresetTemplatesModal v-if="addPresets" preset="roll40" @close="addPresets = false" />
     <div class="card flush">

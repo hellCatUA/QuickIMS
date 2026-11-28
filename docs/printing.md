@@ -14,7 +14,7 @@ Each device chooses its default printer under *This device*.
 
 ## How labels are made
 
-Templates are edited in Administration → Label templates: size in millimetres and a list of
+Templates are edited in Administration → Label templates: size in millimeters and a list of
 elements - QR code, Code 128, text (wraps, shrinks to fit, ellipsis), lines and boxes.
 Placeholders: `{{code}}`, `{{name}}`, `{{type}}`, `{{category}}`, `{{status}}`,
 `{{location_path}}`, `{{f.<field>}}`, `{{ident.serial}}`, `{{date}}`, `{{org}}`… The QR code
@@ -66,26 +66,46 @@ One job per print, always the same commands (BIXOLON Thermal POS Printer Command
 - Black and white by a fixed threshold, never dithered: text and codes stay crisp.
 - Copies are separate images (there is no copy count for raster images), at most 1000 labels per job.
 - The cut always comes with its own feed (GS V 65 / BS V 66 "feeds paper to the cutting position"):
-  an immediate cut (GS V 0, ESC i, ESC m) would cut through the label, because the cutter sits below
-  the print head and the last printed rows have not reached it yet (inference from that wording).
+  an immediate cut (GS V 0, ESC i, ESC m) would cut through the label, because the cutter is further
+  along the paper path than the print head (at the paper exit on top, User's Manual V2.01 p.12), so
+  the last printed rows have not reached it yet (inference from that wording).
 
 ### Which connection does your printer have?
 
 The SRP-S300 has no Ethernet on board; network printing needs an interface card (Network Connection
-Manual V1.04 p.7: IFJ-E or IFJ-EL for Ethernet, IFJ-WDa for Wi-Fi). Look at the back of the printer:
+Manual V1.04 p.7: IFJ-E or IFJ-EL for Ethernet, IFJ-WDa for Wi-Fi). Every unit has a USB socket; the
+slot beside it holds one optional interface card or a blank cover (User's Manual V2.01, 2-2
+p.13-19). Look at the back of the printer:
 
-- a network socket (RJ45) and a *Function* key: Ethernet card IFJ-E (p.9, p.14);
-- a card with a USB / Ethernet switch: IFJ-EL (p.10). Switch it only while the printer is off. Set
-  to Ethernet, the printer's own USB port is disabled;
-- only a USB socket: no network card.
+- a network socket (RJ45) and a *Function* key on the card: Ethernet card IFJ-E (User's Manual p.14,
+  Network manual p.9);
+- a network socket and a USB / Ethernet switch on the card: IFJ-EL (Network manual p.10). Switch it
+  only while the printer is off. Set to Ethernet, the printer's own USB port is disabled; set to USB,
+  the card's Ethernet is off;
+- a card with no socket: the Wi-Fi card IFJ-WDa (Network manual p.11, User's Manual p.17) or a
+  Bluetooth card (p.18). A printer with USB only has a blank cover in that place (p.13), so compare
+  with those drawings. The Wi-Fi card works as *Network (port 9100)* once the printer is on your Wi-Fi
+  (setup step 8). QuickIMS has no Bluetooth connection: use USB;
+- a wide 25-pin socket: serial (RS-232) card (p.15); a 36-pin socket: parallel card (p.16). QuickIMS
+  cannot send to these: use the printer's USB socket. On Windows, Web Print SDK can also add a printer
+  on a serial (COM) or parallel (LPT) port (Web Print SDK for Windows manual V1.27, 2-4 p.5 and 3-3-1
+  p.15; API Reference Guide V1.31, 2-4-1 p.8), so *USB on this computer* should work there through
+  the serial card as well - not tested with QuickIMS;
+- a Powered USB card: the normal USB socket then does not work, USB goes only through the Powered USB
+  socket (p.19);
+- the small 6-pin socket marked *DK* right of the USB socket is the cash drawer kick-out port, on
+  every SRP-S300 (p.20; it is in every rear view, p.13-19). It is not a network socket: pin 4 carries
+  +24 V, and BIXOLON warns never to connect a telephone line to it (p.20);
+- only USB (and DK): no network card.
 
-Then choose in Administration → Printers → *Printer* → *Connection*:
+Then choose in Administration → Printers → *Printer* → *Connection*, group *BIXOLON SRP
+receipt/linerless printer (ESC/POS)*:
 
 | Connection | When | Who sends the job |
 | --- | --- | --- |
-| *BIXOLON SRP receipt/linerless printer - network (ESC/POS, port 9100)* | Ethernet or Wi-Fi card | the QuickIMS server, raw TCP |
-| *BIXOLON SRP receipt/linerless printer - USB on the QuickIMS server* | USB cable to the machine that runs QuickIMS | the QuickIMS server, device file `/dev/usb/lp0` |
-| *BIXOLON SRP receipt/linerless printer - USB on this computer (BIXOLON Web Print SDK)* | USB cable to a Windows or macOS computer | the browser, through BIXOLON Web Print SDK on that computer |
+| *Network (port 9100)* | Ethernet or Wi-Fi card | the QuickIMS server, raw TCP |
+| *USB on the QuickIMS server* | USB cable to the machine that runs QuickIMS | the QuickIMS server, device file `/dev/usb/lp0` |
+| *USB on this computer (Web Print SDK)* | USB cable to a Windows or macOS computer (on Windows the SDK can also use a serial COM port; not tested) | the browser, through BIXOLON Web Print SDK on that computer |
 
 The model code on the printer's model label tells the variant (spec sheet, Dec 2025): L or T =
 linerless restick, LX or TX = linerless extreme ("linerless permanent"), R = receipt paper only. T
@@ -104,14 +124,30 @@ Administration → Printers has the short version of this list.
    paper width setting is documented for the original SRP-S300 (the SRP-S300II has one); the
    partitions set it mechanically.
 2. **Loading a roll:** the printer feeds about 70 mm, detects black marks or plain paper and cuts
-   (p.25). That piece stays blank.
-3. **Linerless paper:** turn on **Head-lock Auto-Release** (VMSM item 9, p.37). BIXOLON recommends it
-   so the paper does not stick to the platen roller; if the printer was off for more than a day,
-   open the cover and put the paper in again (p.42). Clean the printer after every 30 rolls of sticky
-   paper (p.40).
+   (p.25). That piece stays blank. A roll with black marks on the back puts the printer in black mark
+   mode (p.25). Then *Black Mark Cut Position* decides whether the printer cuts "after feeding the
+   paper to the default cutting position or black-mark position" (Unified POS Utility Manual Rev 1.11
+   p.8): VMSM item 7 (for sticky, re-stick and linerless extreme models, p.37), *Black Mark cut
+   position* in Unified POS Utility or BIXOLON Utility for Android (V1.35 p.13). For QuickIMS labels
+   choose the default cutting position, or switch the black mark sensor off with DIP switch 2-2 ON
+   (SRP-S300L/T, p.33; read at power-on, p.34). Which position is the factory setting is not
+   documented, and the Command Manual has no black mark command, so QuickIMS cannot change this.
+3. **Linerless paper:** turn on **Head-lock Auto-Release** (VMSM item 9, p.37) if your printer has
+   it: the VMSM list the printer prints when you enter VMSM shows *9: Head-lock Auto-Release*. Older
+   firmware may not have it - the Oracle SRP-S300 Thermal Printer Installation Guide (G25957-02)
+   prints a VMSM list that ends at *7* - and choosing an item that is not listed only prints the list
+   again (p.37). Select it with 9 short presses of FEED, then hold FEED for 1 second or longer; the
+   settings are stored only when you leave with *0: Exit and Reboot Printer* (p.37). BIXOLON
+   recommends it so the paper does not stick to the platen roller; if the printer was off for more
+   than a day, open the cover and put the paper in again (p.42). Clean the printer after every 30
+   rolls of sticky paper (p.40).
 4. **Darkness:** DIP switches 2-5 to 2-7, 6 levels, level 1 is the default and level 6 the darkest
-   (p.33), or 18 levels through VMSM or BIXOLON Utility. Darker levels print more slowly (p.34). DIP
-   switches are read only when the printer is switched on.
+   (p.33), or 18 memory switch levels (6 speeds × 3 densities, p.34) through VMSM (items 2 and 3,
+   p.37) or a BIXOLON utility. The printer takes speed and density from one or the other: Unified POS
+   Utility (*Printer Setting* tab, *Print Speed & Density* → *Setting method*: *Memory Switch* or *DIP
+   Switch*, manual Rev 1.11 p.7) and BIXOLON Utility for Android (*Switch setting*, V1.35 p.13) choose
+   which. If a change has no effect, check that setting. Darker levels print more slowly (p.34). DIP
+   switches are read only when the printer is switched on or reset through the interface (p.34).
 5. **Blank paper at the top of each label:** *Back-Feeding Mode* in BIXOLON Utility feeds the paper
    back before printing and shortens it (BIXOLON Utility for Windows manual V1.10 p.33).
 6. **Labels shorter than designed:** turn off *Paper Save Mode* in BIXOLON Utility. (BIXOLON
@@ -125,11 +161,30 @@ Administration → Printers has the short version of this list.
      IFJ-EL and Wi-Fi: open the cover after start-up, hold FEED for 5 seconds, close the cover
      (5 beeps), then press FEED once short and once long for *1: LAN Information Print*
      (p.15-17; Wi-Fi: three short and one long for *3: WLAN Information Print*).
-   - The factory setting is DHCP, port 9100 (p.51). Reserve the printer's address in your router
-     (DHCP reservation) so the address in QuickIMS stays right.
+   - Factory settings (the values after a factory reset) differ per card:
+     - IFJ-EL: DHCP, port 9100, *Inactivity Time* 0 (p.51). With card firmware V01.02 or older the
+       reset sets the fixed address 192.168.192.123 (subnet 255.255.255.0, gateway 192.168.192.254)
+       instead (p.51): give it an address in your network with Net Configuration Tool.
+     - IFJ-E: a factory reset always turns DHCP on (p.43); BIXOLON's sample printout shows port 9100
+       (p.14).
+     - Wi-Fi card IFJ-WDa: *Soft AP* mode - the printer is its own access point, with the network
+       name `PRINTER_` plus part of its MAC address, the address 192.168.1.1 and *Inactivity Time* 10
+       (p.18, p.51) - so it is not on your Wi-Fi. "Network mode must be set to Infrastructure to
+       connect to AP" (p.52): set *Infrastructure* mode with your Wi-Fi's name and password over a USB
+       cable with Net Configuration Tool or BIXOLON Utility (p.13), or join the printer's network and
+       open its web page at **https://192.168.1.1**: *Wireless* → *infrastructure*, applied after a
+       restart (Wi-Fi Connection Manual EU RED Rev 1.00 p.7-8). Include `https://` in the address: the
+       page uses HTTPS with the printer's own self-signed certificate, so the browser shows a security
+       warning first - *Advanced*, then proceed (Network manual p.6; EU RED manual p.3, p.7). The
+       factory login is admin / password (p.51, EU RED manual p.7). The EU RED manual, which describes
+       the web page of units sold in Europe (p.3), adds that this login first leads to a page that asks
+       for a new password (p.7); BIXOLON does not say whether other units do the same.
+   - Then reserve the printer's address in your router (DHCP reservation) so the address in QuickIMS
+     stays right.
    - The printer serves one computer at a time: while one keeps its connection open, the others
-     cannot print (p.55), and the factory *Inactivity Time* is 0 (p.51), i.e. no time limit (BIXOLON
-     Utility manual V1.10 p.21, p.26). If anything else prints to it (a Windows driver, another
+     cannot print (p.55). The factory *Inactivity Time* is 0 on the IFJ-EL, i.e. no time limit, and 10
+     seconds on the Wi-Fi card (p.51; in seconds, 0 = off: BIXOLON Utility manual V1.10 p.21, p.26);
+     BIXOLON does not state it for the IFJ-E. If anything else prints to it (a Windows driver, another
      program), set *Inactivity Time*, for example 5 seconds, with Net Configuration Tool or the
      printer's web page. QuickIMS closes its connection after every job.
 9. **Sounds:** internal bell on/off with DIP switch 2-3 (p.33), alarms with VMSM items 5 and 6
@@ -153,10 +208,10 @@ defaults*) and prints the alignment frame.
 | *Paper width (roll)* | 40 mm | 40 / 58 / 62 / 80 / 83 mm; sets the printable width from User's Manual p.41: 40 → 32 mm (256 dots), 58 → 48 mm (384), 62 → 60 mm (480), 80 and 83 → 72 mm (576). A new paper width centers the window again: calibrate afterwards. |
 | *Printable width (dots)* | 256 | a multiple of 8, never more than the paper allows |
 | *Horizontal offset (dots)* | 160 | left edge of the printable window in the print line; *−1 mm* / *+1 mm* move it 8 dots. *Calibrate* measures it. |
-| *Print line width (dots)* | 576 | dots per raster row (72 mm) |
+| *Print line width (dots)* | 576 | dots per raster row (72 mm): the printer's own print line (BIXOLON Utility *Printing Width Selection*), not the paper width. Changing it keeps the calibrated offset where the window still fits, restores it when you go back, and otherwise warns how far the labels move: calibrate again after saving |
 | *Label position* | center | where a narrower label sits in the window: center, left, right |
 | *Rotate* | 0° | 0 / 90 / 180 / 270°, clockwise |
-| *Rotate labels that are too wide* | on | a label wider than the window that fits when turned is turned 90° clockwise |
+| *Rotate labels that are too wide* | on | a label wider than the window that fits when turned gets a quarter turn: 90° clockwise with *Rotate* 0° (270° with 180°); with *Rotate* 90° or 270°, a label that fits as designed prints upright (never upside down). The print dialog says which (*turned to fit*, *prints upright*) |
 | *Cut* | partial | *Partial cut* (GS V 65 n, one small uncut point), *Full cut* (BS V 66 n), *No cut (tear off)* |
 | *Several labels* | cut after each label | or *One strip, cut after the last label*, with *Gap between labels* (3 mm, a dashed line to cut along) |
 | *Feed before cut (mm)* | 1 | blank paper after each label, in 0.0625 mm steps (16 per mm) |
@@ -167,11 +222,19 @@ defaults*) and prints the alignment frame.
 | *Black threshold (1-255)* | 128 | gray darker than this prints black |
 | *Check the printer status before printing* | on | network: DLE EOT first; Web Print SDK: its *checkPrinterStatus*. With the cover open, no paper or a cutter error nothing is sent |
 
-*Preview on the roll* draws the real job across the whole print line: grey = no paper, cream = the
+*Preview on the roll* draws the real job across the whole print line: gray = no paper, cream = the
 expected paper strip (39.5 mm, User's Manual p.41), blue lines = the printable window, red = cuts
 (dashed = partial), orange = end of the tear-off feed. Below it QuickIMS estimates the paper length
 for the chosen template: per piece, per label in a strip, or per label without a cut. Settings are
 previewed before they are saved.
+
+A new BIXOLON SRP printer is marked *not calibrated* in the list (and the form offers *Calibrate*
+right after the first save) until the calibration wizard has saved a measured offset. The wizard
+measures where the paper lies on the print line, so a new paper width, print line width or resolution
+marks the printer again; fine-tuning the offset afterwards (*−1 mm* / *+1 mm* or a typed value) or a
+new printable width keeps it calibrated. A printer whose *Active* box is off stays in the list, marked
+*inactive*: it is not offered in print dialogs or as a device's default, and *Edit* switches it on
+again.
 
 Buttons in the printer list:
 
@@ -179,7 +242,7 @@ Buttons in the printer list:
   Status*; USB on the server - the device file exists and is writable; Web Print SDK - asks the SDK
   for the printer's status. Nothing is printed.
 - *Test print*: one label of the printer's default template (or the default item template).
-- *Alignment print*: a frame exactly on the printable window, a millimetre scale (0 on the left),
+- *Alignment print*: a frame exactly on the printable window, a millimeter scale (0 on the left),
   a center line and the current offset, width and paper; about 24 mm long.
 - *Feed & cut*: feeds to the cutter and cuts with the current cut setting; prints nothing. Try a
   *Full cut* this way once before you use it.
@@ -199,7 +262,7 @@ Calibrate before printing labels:
 
 1. Administration → Printers → *Calibrate* → *Alignment print*.
 2. Hold the strip so you can read the text (the scale starts with 0 on the left). Measure the blank
-   paper left of the frame (L) and right of the frame (R) in millimetres. QuickIMS proposes
+   paper left of the frame (L) and right of the frame (R) in millimeters. QuickIMS proposes
    **new offset = offset + round((R − L) / 2 × 8) dots**: more paper on the right moves the print to
    the right. If a side of the frame is missing, press *Left side missing* or *Right side missing*:
    the print moves 3 mm toward the other side; print again and measure. If the text is mirrored, stop:
@@ -224,6 +287,11 @@ Each piece is about **top blank + label length + feed before cut**:
 - *No cut (tear off)*: labels are separated by the feed only; after the last one the tear-off feed
   moves it past the tear bar.
 
+This assumes the printer cuts at its default cutting position. With a black mark roll and *Black Mark
+Cut Position* at the mark (setup step 2) the printer feeds to the black mark before it cuts, so the
+pieces follow the marks and can be longer than this (inference: BIXOLON documents only that one
+sentence).
+
 Partial cut leaves the label hanging by one point; models with a taken sensor (T, TX) need it
 (User's Manual p.30). A full cut separates the pieces completely; check once with *Feed & cut*
 that your unit does it.
@@ -231,58 +299,86 @@ that your unit does it.
 ### USB on the QuickIMS server (Docker)
 
 Plug the printer into the machine that runs QuickIMS. Linux's `usblp` driver normally creates
-`/dev/usb/lp0` (not tested with this printer; BIXOLON's CUPS driver lists it as USB device
-1504:0052). On the host, check the device and its group:
+`/dev/usb/lp0` while the printer is switched on and plugged in (not tested with this printer;
+BIXOLON's CUPS driver lists it as USB device 1504:0052). On the host, with the printer on:
 
 ```bash
 ls -l /dev/usb/lp*
 ```
 
-```bash
-stat -c %g /dev/usb/lp0
-```
-
-In `docker-compose.yml`, uncomment the `devices:` entry and `EXTRA_GIDS` and put in that group number
-(often 7, the `lp` group):
+The line for the printer starts like `crw-rw---- 1 root lp 180, 0`: character device 180, number
+0 for `lp0` (1 for `lp1`, ...). In `docker-compose.yml`, uncomment `USB_PRINTER` and
+`device_cgroup_rules`:
 
 ```yaml
 services:
   quickims:
     environment:
-      EXTRA_GIDS: "7"
-    devices:
-      - "/dev/usb/lp0:/dev/usb/lp0"
+      USB_PRINTER: /dev/usb/lp0
+    device_cgroup_rules:
+      - "c 180:0 rmw"
 ```
 
-The container's start script drops root and keeps only the groups listed in `EXTRA_GIDS`
-(comma-separated numbers, for example `7,20`); `group_add` alone does not reach QuickIMS. Then add
-the printer with *USB on the QuickIMS server*, device `/dev/usb/lp0` (only `/dev/usb/lpN` and
-`/dev/lpN` are accepted).
+```bash
+docker compose up -d
+```
 
-- *No printer at /dev/usb/lp0 - is it plugged in and passed into the container?*: the device is
-  missing in the container. Docker sets up `devices:` when the container starts; a printer that was
-  unplugged may come back as `/dev/usb/lp1`. Check on the host, then restart the container.
-- *No permission to write to /dev/usb/lp0*: `EXTRA_GIDS` is not the device's group.
+The container's start script creates `/dev/usb/lp0` inside the container as character device 180, 0
+(`lpN` = 180, N: the numbers Linux gives USB printers), and `device_cgroup_rules` lets the container
+use that one device (`c 180:1 rmw` for `lp1`, and so on). So QuickIMS starts while the printer is
+switched off or unplugged and reaches it as soon as it is on, without a restart. Then add the
+printer with *USB on the QuickIMS server*, device `/dev/usb/lp0` (only `/dev/usb/lpN` and
+`/dev/lpN` are accepted), and press *Check*. Not tested with an SRP-S300 yet: if *Check* or a
+test print fails, compare the numbers from `ls -l` above with 180 and the N of `lpN`.
+
+Do not pass the printer in with `devices: ["/dev/usb/lp0:/dev/usb/lp0"]`: Docker looks up that
+path every time the container starts, and when the printer is switched off or unplugged at that
+moment (host boot, `docker compose up`), QuickIMS does not start at all:
+
+```
+Error response from daemon: error gathering device information while adding custom device "/dev/usb/lp0": no such file or directory
+```
+
+If you use it anyway, switch the printer on before `docker compose up -d`, set `EXTRA_GIDS` to the
+device's group (`stat -c %g /dev/usb/lp0`, often 7, the `lp` group; the start script keeps only the
+groups listed there, so `group_add` alone does not reach QuickIMS), and remove the entry when the
+printer is moved elsewhere.
+
+- *No printer is connected at /dev/usb/lp0*: the printer is off or unplugged, or it came back as
+  `/dev/usb/lp1` (`ls -l /dev/usb/lp*` on the host; then use that name for `USB_PRINTER` and in the
+  printer settings).
+- *The container may not use /dev/usb/lp0*: `device_cgroup_rules` is missing or names another
+  number.
+- *No printer at /dev/usb/lp0 - ... passed into the container*: `USB_PRINTER` is not set (or names
+  another device).
+- *No permission to write to /dev/usb/lp0*: with `devices:`, `EXTRA_GIDS` is not the device's group.
 - */dev/usb/lp0 is busy*: another program on the host, for example CUPS, uses the printer.
 - *The printer at /dev/usb/lp0 stopped taking data*: out of paper or cover open. USB gives QuickIMS
   no status, so it cannot check before printing.
 
 ### USB on this computer: BIXOLON Web Print SDK
 
-For a printer on the USB port of a Windows or macOS computer. BIXOLON Web Print SDK is a service on
-that computer, listening on `http://127.0.0.1:18080/WebPrintSDK/` (Web Print SDK API Reference
-Guide V1.31, 2-7-1 p.13 and 3-3 p.14); the SRP-S300 is one of its supported printers (2-6-1 p.12).
+For a printer on the USB port of a Windows or macOS computer. On Windows the SDK also drives printers
+on a serial (COM) or parallel (LPT) port (API Reference Guide V1.31, 2-4-1 p.8; Web Print SDK for
+Windows manual V1.27, 2-4 p.5 and 3-3-1 p.15), for example an SRP-S300 with a serial card; that is not
+tested with QuickIMS. BIXOLON Web Print SDK is a service on that computer, listening on
+`http://127.0.0.1:18080/WebPrintSDK/` (API Reference Guide 2-7-1 p.13 and 3-3 p.15); the SRP-S300 is
+one of its supported printers (2-6-1 p.10).
 The QuickIMS server only builds the job; the browser posts it to the SDK, which passes it to the
 printer.
 
-1. Install Web Print SDK on every computer that prints (BIXOLON download centre) and add the printer
+1. Install Web Print SDK on every computer that prints (BIXOLON download center) and add the printer
    there with a **Logical name** (Windows manual V1.27, 3-3-1 p.14-15). Leave *Check duplicated
    request* off (the default, 3-4-3 p.18).
-2. In QuickIMS add the printer with *USB on this computer (BIXOLON Web Print SDK)*: the *Web Print SDK
+2. In QuickIMS add the printer with *USB on this computer (Web Print SDK)*: the *Web Print SDK
    address* and the *Logical name*, the same on every computer (case-sensitive; the SDK address is
-   case-sensitive too, API reference 3-3 p.14).
+   case-sensitive too, API reference 3-3 p.15). The address must be on the computer that prints
+   (`127.0.0.1`, `localhost` or `[::1]`): QuickIMS adds it to the Content-Security-Policy of every
+   page, so it accepts no other host.
 3. **Reload the page** after saving: the browser only lets the page reach the Web Print SDK addresses
-   that were saved when the page was loaded (QuickIMS adds them to its Content-Security-Policy).
+   that were saved when the page was loaded (QuickIMS adds them to its Content-Security-Policy). Pages
+   that were already open elsewhere say *This printer was set up after this page was opened. Reload
+   the page and try again.*
 4. *Check*, then *Alignment print* and *Calibrate* as above.
 
 Browser requirements:
@@ -306,8 +402,8 @@ Good to know:
 - QuickIMS never adds the SDK's *cutPaper* (its bytes are not documented, 4-2-6 p.23): the job
   already ends with the documented feed-and-cut command.
 - After a timeout QuickIMS does not retry: check the printer first, the label may have printed.
-- The item history says *... via this computer* as soon as QuickIMS hands the job to the browser,
-  before the SDK has confirmed it.
+- The item history records *... via this computer* only after the SDK has answered *success*; a print
+  that failed or was refused leaves no entry.
 - If a print was interrupted (cable pulled, paper ran out in the middle of a label), switch the
   printer off and on before printing again.
 
@@ -320,7 +416,13 @@ Good to know:
 - **Nothing prints over the network:**
   - *Check* says it cannot connect: wrong address (DHCP gave the printer a new one - print the
     network settings, reserve the address), wrong port, or another computer holds the connection
-    (one host at a time; set *Inactivity Time*). QuickIMS tries again after 1 and 2 seconds.
+    (one host at a time; set *Inactivity Time*). QuickIMS tries again after 1 and 2 seconds, so a
+    printer that does not answer at all can take up to about 20 seconds (*no answer*: is it switched
+    on, does it have a network card, is the address right?).
+  - *The printer ... closed the connection before the whole job arrived* or *stopped taking data*:
+    QuickIMS waits until the printer has taken every byte of the job; this one hung up or stopped
+    reading in the middle. Check what was printed (switch the printer off and on after a broken
+    label) before printing again.
   - The first job after a pause gets lost: the printer goes to power saving after 20 seconds by
     default, and BIXOLON lists serial, parallel, USB, the cover and FEED - not Ethernet - as wake-up
     sources (Command Manual p.122-123). Whether that matters for the network cards is not
@@ -334,6 +436,9 @@ Good to know:
 - **Labels shorter than designed:** Paper Save Mode (setup step 6).
 - **Long blank at the top of each label:** that is the head-to-cutter distance; Back-Feeding Mode
   (setup step 5). Make templates no longer than needed.
+- **Labels longer than designed, or cut at the black marks:** a roll with black marks and *Black Mark
+  Cut Position* at the mark: set the default cutting position (VMSM item 7), or switch the black mark
+  sensor off with DIP switch 2-2 ON and switch the printer off and on (setup step 2).
 - **Text mirrored:** please report it (bit order). **Upside down:** set *Rotate* to 180°.
 - **Full cut does nothing or the label stays in the printer:** use *Partial cut*; the taken sensor
   of T and TX models works in partial cut mode only (User's Manual p.30). Try it with *Feed & cut*.
@@ -342,7 +447,10 @@ Good to know:
 
 `frontend/e2e/printer.cjs` drives Administration → Printers, the calibration wizard and the print
 dialog against a fake SRP-S300 (a small TCP server that answers like the printer) and checks every
-byte that reaches it. Usage is in the file's header.
+byte that reaches it. At the end it deletes every printer that points at the fake printer's address,
+also ones it did not create. `frontend/scripts/test-webprint.mjs` tests the Web Print SDK client
+against a fake SDK, and `frontend/scripts/test-rollfit.mjs` the print dialog's rotation notes. The
+commands are in the README (*Development*); details in each file's header.
 
 ## ZPL label printers over the network
 
@@ -375,21 +483,34 @@ code*).
 
 ## Sources
 
-BIXOLON SRP-S300 (BIXOLON download centre, product SRP-S300); page numbers as printed in the
+BIXOLON SRP-S300 (BIXOLON download center, product SRP-S300); page numbers as printed in the
 manuals:
 
 - Thermal POS Printer Command Manual Ver. 1.02 (lists the SRP-S300 under 203 dpi, p.4): DLE EOT
   p.13-15, ESC * p.24, ESC @ p.31, ESC J p.35, GS I p.99-100, GS L p.101, GS V p.102, GS W p.103,
   GS a p.105-106, GS v 0 p.115-116, BS V p.120-121, BS ^ P p.122-123.
-- SRP-S300 User's Manual Ver. 2.01: loading paper p.25, partitions p.27, volume p.29, taken sensor
-  p.30, DIP switch 2 and print density p.33-34, self-test and VMSM p.35-37, hex dump p.38, paper jam
+- SRP-S300 User's Manual Ver. 2.01: part names (cutter on top) p.12, the back of the printer with
+  each interface card p.13-19 (USB only p.13, Ethernet p.14, serial p.15, parallel p.16, WLAN p.17,
+  Bluetooth p.18, Powered USB p.19), drawer kick-out port p.20, loading paper and black mark mode
+  p.25, partitions p.27, volume p.29, taken sensor p.30, DIP switch 2 (black mark sensor 2-2) and
+  print density p.33-34, self-test and VMSM (items 2, 3, 7, 9) p.35-37, hex dump p.38, paper jam
   p.39, cleaning p.40, specifications (paper and printing width) p.41, linerless note p.42.
-- Network Connection Manual Ver. 1.04: supported models and interface cards p.7-10, network
-  settings printout p.14-18, factory values (DHCP, port 9100, Inactivity Time 0) p.51, Inactivity
-  Time p.55.
+- Network Connection Manual Ver. 1.04: web page over HTTPS with a self-signed certificate (browser
+  warning) p.6, supported models and interface cards p.7-11, Infrastructure and Soft AP p.13, network
+  settings printout p.14-18, factory reset p.43, factory values (LAN: DHCP, port 9100, Inactivity
+  Time 0; IFJ-EL V01.02 or older: 192.168.192.123; WLAN: Soft AP, 192.168.1.1, Inactivity Time 10)
+  p.51, Infrastructure mode for an access point p.52, Inactivity Time p.55.
+- Wi-Fi Connection Manual EU RED Rev 1.00 (on the SRP-S300 download page): HTTPS by default on the
+  web page of units sold in Europe p.3, Soft AP by default p.5-6, `https://` with the browser warning
+  and the factory login (then a new password) p.7, *Wireless* → *infrastructure* p.8.
+- Unified POS Utility Manual Rev 1.11: *Setting method* (Memory Switch / DIP Switch) p.7, *Black
+  Mark cut position* p.8. BIXOLON Utility for Android V1.35: *Switch setting*, *Black Mark cut
+  position* p.13.
+- Oracle SRP-S300 Thermal Printer Installation Guide G25957-02: a VMSM list that ends at item 7.
 - SRP-S300 Series spec sheet (December 2025): media types per model, 2-inch partitions, emulations.
-- Web Print SDK API Reference Guide V1.31; Web Print SDK for Windows manual V1.27; macOS Web Print
-  SDK manual V1.06; BIXOLON's Web Print SDK sample code (bxlcommon.js, bxlpos.js), whose request
+- Web Print SDK API Reference Guide V1.31 (interfaces per OS 2-4 p.8, supported printers 2-6-1
+  p.10, port 2-7-1 p.13, request URL 3-2 p.14 and 3-3 p.15); Web Print SDK for Windows manual V1.27
+  (interfaces 2-4 p.5, adding a printer and its port 3-3-1 p.14-15); macOS Web Print SDK manual V1.06; BIXOLON's Web Print SDK sample code (bxlcommon.js, bxlpos.js), whose request
   format `frontend/src/lib/webprint.js` reproduces.
 - BIXOLON Utility for Windows manual V1.10: Inactivity Time p.21, p.26; Back-Feeding Mode, Printing
   Width Selection, buzzer after cutting p.32-33.

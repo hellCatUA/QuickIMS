@@ -196,12 +196,24 @@ def test_browser_sdk_printer_gets_bytes(admin, item):
     sdk = "This printer prints from the browser (BIXOLON Web Print SDK)"
     body = {"printer_id": p["id"], "targets": [{"type": "item", "id": item["id"]}], "copies": 3}
     assert admin.post("/api/labels/print", json=body).json()["detail"] == sdk
+    def printed():
+        hist = admin.get("/api/history", params={"entity_type": "item", "entity_id": item["id"]}).json()
+        return [h["summary"] for h in hist if h["action"] == "printed"]
+
     r = admin.post("/api/labels/escpos", json=body)
     assert r.status_code == 200 and r.headers["content-type"] == "application/octet-stream"
     assert r.headers["x-labels"] == "3"
     assert [op[0] for op in job_ops(r.content)] == ["init", "asb"] + ["raster", "cut"] * 3
-    hist = admin.get("/api/history", params={"entity_type": "item", "entity_id": item["id"]}).json()
-    assert hist[0]["action"] == "printed" and hist[0]["summary"].endswith("on BIXOLON SRP-S300 via this computer")
+    assert printed() == []  # the browser has not sent anything yet: nothing is recorded
+    r = admin.post("/api/labels/printed", json=body)  # the Web Print SDK answered "success"
+    assert r.status_code == 200 and r.json() == {"ok": True, "labels": 3}
+    assert len(printed()) == 1 and printed()[0].endswith("on BIXOLON SRP-S300 via this computer")
+    tcp = new_printer(admin, port=1)
+    assert admin.post("/api/labels/printed", json={**body, "printer_id": tcp["id"]}).status_code == 400
+    off = new_printer(admin, kind="escpos_sdk", sdk_printer="Printer2")
+    admin.put(f"/api/printers/{off['id']}", json={**off, "is_active": False})
+    assert admin.post("/api/labels/printed", json={**body, "printer_id": off["id"]}).status_code == 404
+    assert len(printed()) == 1
 
     r = admin.post("/api/labels/blank", json={"count": 2, "printer_id": p["id"], "format": "escpos"})
     assert r.status_code == 200 and r.headers["x-batch"] and r.headers["x-labels"] == "2"
@@ -233,7 +245,7 @@ def test_usb_printer_on_the_server(admin, monkeypatch, tmp_path):
     assert job_ops(dev.read_bytes()) == [("init",), ("asb", 0), ("cut", "partial", 16)]
     dev.unlink()
     r = admin.post(f"/api/printers/{p['id']}/test")
-    assert r.status_code == 502 and r.json()["detail"] == f"No printer at {dev} - is it plugged in and passed into the container?"
+    assert r.status_code == 502 and r.json()["detail"].startswith(f"No printer at {dev} - is it plugged in and switched on")
     assert admin.post(f"/api/printers/{p['id']}/check").json()["ok"] is False
 
 
@@ -265,6 +277,33 @@ def test_roll_preview(admin):
     assert admin.post("/api/printers/preview", json={"kind": "zpl_tcp"}).status_code == 400
     zpl = admin.post("/api/printers", json={"name": "Z", "kind": "zpl_tcp", "host": "127.0.0.1"}).json()
     assert admin.post(f"/api/printers/{zpl['id']}/preview", json={}).status_code == 400
+
+
+def test_rotate_90_prints_a_label_that_fits_upright(admin):
+    p = new_printer(admin, port=1, rotate=90)
+    tall = next(t for t in admin.get("/api/label-templates").json() if t["name"] == "Item 32x40 - 40 mm roll")
+    r = admin.post(f"/api/printers/{p['id']}/preview", json={"template_id": tall["id"]})
+    assert r.status_code == 200 and r.headers["x-label-rotation"] == "0"  # was 180 (upside down)
+    assert (r.headers["x-label-width-mm"], r.headers["x-label-height-mm"]) == ("32", "40")
+    r = admin.post(f"/api/printers/{p['id']}/preview", json={})  # the 50x25 default: turned 90 by Rotate
+    assert r.headers["x-label-rotation"] == "90"
+    r = admin.post(f"/api/printers/{p['id']}/preview", json={"template_id": tall["id"], "options": {"rotate": 90, "auto_rotate": False}})
+    assert r.status_code == 400 and "The printer's Rotate setting (90°) turns it sideways" in r.json()["detail"]
+
+
+def test_reset_mid_job_is_not_recorded_as_printed(admin, item, fast):
+    reset = FakeSRP(close_after=3000, reset_delay=0.3)  # hangs up after part of the job
+    try:
+        p = new_printer(admin, port=reset.port)
+        tpl = next(t for t in admin.get("/api/label-templates").json() if t["name"] == "Item 32x20 - 40 mm roll")
+        r = admin.post("/api/labels/print", json={"printer_id": p["id"], "template_id": tpl["id"],
+                                                  "targets": [{"type": "item", "id": item["id"]}]})
+        assert r.status_code == 502, r.text
+        assert "before the whole job arrived" in r.json()["detail"] or "after the job had started" in r.json()["detail"]
+        hist = admin.get("/api/history", params={"entity_type": "item", "entity_id": item["id"]}).json()
+        assert not [h for h in hist if h["action"] == "printed"]
+    finally:
+        reset.close()
 
 
 def test_template_presets(admin):
@@ -304,9 +343,9 @@ def test_csp_allows_only_configured_web_print_sdk(admin):
     p = new_printer(admin, kind="escpos_sdk", sdk_printer="Printer1")
     assert connect_src() == "connect-src 'self' http://127.0.0.1:18080"
     body = {"name": "SRP", "kind": "escpos_sdk", "host": "", "dpi": 203,
-            "options": {"sdk_printer": "Printer1", "sdk_url": "http://192.168.1.20:18080/WebPrintSDK/"}}
+            "options": {"sdk_printer": "Printer1", "sdk_url": "https://127.0.0.1:18443/WebPrintSDK/"}}
     assert admin.put(f"/api/printers/{p['id']}", json=body).status_code == 200
-    assert connect_src() == "connect-src 'self' http://192.168.1.20:18080"
+    assert connect_src() == "connect-src 'self' https://127.0.0.1:18443"
     assert admin.put(f"/api/printers/{p['id']}", json={**body, "is_active": False}).status_code == 200
     assert connect_src() == "connect-src 'self'"
     assert admin.put(f"/api/printers/{p['id']}", json=body).status_code == 200
@@ -314,3 +353,29 @@ def test_csp_allows_only_configured_web_print_sdk(admin):
     assert connect_src() == "connect-src 'self'"
     assert escpos.sdk_origin("https://LOCALHOST:18443/WebPrintSDK/") == "https://localhost:18443"
     assert escpos.sdk_origin("http://a b/") is None and escpos.sdk_origin("ftp://x/") is None
+
+
+def test_web_print_sdk_address_must_be_on_this_computer(admin):
+    """The SDK is a service on the computer that prints (127.0.0.1); its address goes into every page's CSP."""
+    def connect_src():
+        csp = admin.get("/").headers["content-security-policy"]
+        return next(part.strip() for part in csp.split(";") if part.strip().startswith("connect-src"))
+
+    p = new_printer(admin, kind="escpos_sdk", sdk_printer="Printer1")
+
+    def put(url):
+        return admin.put(f"/api/printers/{p['id']}", json={"name": "SRP", "kind": "escpos_sdk", "host": "", "dpi": 203,
+                                                         "options": {"sdk_printer": "Printer1", "sdk_url": url}})
+
+    for bad in ("https://evil.example.com/x/", "http://192.168.1.10:18080/WebPrintSDK/", "http://example.com:99999/",
+                "http://[evil]/", "http://:::/", "http://127.0.0.1:99999/", "http://user@127.0.0.1:18080/",
+                "http://127.0.0.1:18080/WebPrintSDK/?a=b", "javascript:alert(1)", "http://127.0.0.1;x/"):
+        r = put(bad)
+        assert r.status_code == 400, bad
+        assert connect_src() == "connect-src 'self' http://127.0.0.1:18080", bad
+    assert "use 127.0.0.1" in put("http://192.168.1.10:18080/WebPrintSDK/").json()["detail"]
+    for good, origin in (("http://localhost:18080/WebPrintSDK/", "http://localhost:18080"),
+                         ("https://127.0.0.1:18080/WebPrintSDK/", "https://127.0.0.1:18080"),
+                         ("http://[::1]:18080/WebPrintSDK/", "http://[::1]:18080")):
+        assert put(good).status_code == 200, good
+        assert connect_src() == f"connect-src 'self' {origin}"

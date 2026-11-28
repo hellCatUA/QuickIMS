@@ -21,14 +21,21 @@ def fast(monkeypatch):
 
 class FakeSRP:
     """Raw TCP 'BIXOLON SRP' on 127.0.0.1: records what each connection sends, answers DLE EOT and
-    GS I that arrive before the job (ESC @) or stays silent, can hang up mid-job (close_after) and
-    can send unsolicited bytes while the job arrives (late_reply, for the drain test)."""
+    GS I that arrive before the job (ESC @) or stays silent, can hang up mid-job (close_after; with
+    reset_delay it first stops reading for that long, like a printer on a real network whose reset
+    arrives after the sender has handed the whole job to its own send buffer), can stop reading for
+    good (stall_after: bytes read before it stops; the connection stays open until the client closes
+    it or ``release()``), and can send unsolicited bytes while the job arrives (late_reply, for the
+    drain test); reset_at_end answers the client's FIN with a reset. Its receive buffer is small (4 KB, like the printer's), so a label-sized job does
+    not fit into what the kernel acknowledges without the "printer" reading."""
 
     def __init__(self, status=(0x12, 0x12, 0x12), silent=False, model=b"SRP-S300", firmware=b"V01.02",
-                 close_after=None, late_reply=b"", port=0):
+                 close_after=None, reset_delay=0.0, stall_after=None, reset_at_end=False, late_reply=b"", port=0):
         self.status = dict(zip((2, 3, 4), status))
         self.silent, self.model, self.firmware = silent, model, firmware
-        self.close_after, self.late_reply = close_after, late_reply
+        self.close_after, self.reset_delay, self.late_reply = close_after, reset_delay, late_reply
+        self.stall_after, self.reset_at_end = stall_after, reset_at_end
+        self.released = threading.Event()
         self.received: list[bytes] = []
         self.clean_close: list[bool] = []
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -55,8 +62,15 @@ class FakeSRP:
         conn.settimeout(10)
         try:
             while True:
-                chunk = conn.recv(65536)
+                if self.stall_after is not None and len(data) >= self.stall_after:
+                    # stop reading (paper out, cover open, hung printer): wait until the client gives up
+                    self.released.wait(15)
+                    break
+                limit = min(x - len(data) for x in (65536 + len(data), self.stall_after, self.close_after) if x is not None)
+                chunk = conn.recv(max(1, limit))  # stop exactly at stall_after / close_after
                 if not chunk:
+                    if self.reset_at_end:  # the client's FIN: hang up with a reset instead of a normal close
+                        conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, b"\x01\x00\x00\x00\x00\x00\x00\x00")
                     break
                 data += chunk
                 if self.late_reply and not replied_late and b"\x1b\x40" in data:
@@ -66,6 +80,8 @@ class FakeSRP:
                     replied_late = True
                 if self.close_after is not None and len(data) >= self.close_after:
                     # hang up mid-job with unread data: the client sees a reset
+                    if self.reset_delay:
+                        time.sleep(self.reset_delay)
                     conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, b"\x01\x00\x00\x00\x00\x00\x00\x00")
                     return
                 # answer real-time status / ID requests that arrive before the job (ESC @)
@@ -97,7 +113,12 @@ class FakeSRP:
     def wait(self):
         assert self.done.wait(10)
 
+    def release(self):
+        """End a stalled connection (stall_after)."""
+        self.released.set()
+
     def close(self):
+        self.release()
         try:
             self.sock.shutdown(socket.SHUT_RDWR)  # wakes the accept() thread and stops listening
         except OSError:

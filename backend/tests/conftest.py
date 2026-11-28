@@ -18,6 +18,21 @@ from app.main import create_app  # noqa: E402
 PASSWORD = "correct-horse-1"
 
 
+@pytest.fixture(autouse=True)
+def _fresh_sign_in_throttles():
+    """The sign-in throttles live in the process (like in the server): start every test without failures."""
+    from app.routers import auth
+
+    for throttle in (auth._throttle, auth._addr_throttle, auth._user_throttle):
+        throttle._hits.clear()
+    auth._user_warned.clear()
+    # so do the sign-in window's codes and states (auth/handoff.py)
+    from app.auth import handoff
+
+    handoff.codes.clear()
+    handoff.windows.clear()
+
+
 @pytest.fixture
 def make_app(tmp_path, monkeypatch):
     for name in list(ENV_OVERRIDES) + ["DATA_DIR", "SECRET_KEY", "SETUP_TOKEN", "DATABASE_URL", "ADMIN_USERNAME",

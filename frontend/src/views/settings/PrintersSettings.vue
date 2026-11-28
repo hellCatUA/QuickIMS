@@ -1,5 +1,5 @@
 <script setup>
-import { computed, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import Icon from '@/components/Icon.vue'
 import Modal from '@/components/Modal.vue'
 import CalibrationWizard from '@/components/printer/CalibrationWizard.vue'
@@ -7,13 +7,13 @@ import RollPreview from '@/components/printer/RollPreview.vue'
 import SrpSetupHelp from '@/components/printer/SrpSetupHelp.vue'
 import { del, get, post, put } from '@/lib/api'
 import {
-  ESCPOS_KINDS, KIND_LABELS, checkPrinter, isEscpos, printerAction, printerSummary, printsDirectly, statusText, toastPrintError,
+  ESCPOS_KINDS, KIND_GROUPS, SHORT_KIND_LABELS, checkPrinter, isEscpos, printerAction, printerSummary, printsDirectly, statusText,
+  stillCalibrated, toastPrintError,
 } from '@/lib/printing'
 import { loadBootstrap, store } from '@/lib/store'
 import { confirmDialog, toast, toastError } from '@/lib/ui'
 import { DEFAULT_SDK_URL, normalizeSdkUrl, sdkUrlError } from '@/lib/webprint'
 
-const KINDS = ['escpos_tcp', 'escpos_usb', 'escpos_sdk', 'zpl_tcp', 'browser']
 const ZPL_OPTIONS = { media: 'gap', darkness: '', speed: '', rotate: 0, offset_x_dots: 0, offset_y_dots: 0, print_mode: '' }
 const DEFAULT_NAMES = { escpos: 'BIXOLON SRP-S300', zpl_tcp: 'Bixolon', browser: 'Browser / PDF' }
 
@@ -28,7 +28,23 @@ const papers = ref([])
 const previewInfo = ref(null)
 const previewTemplateId = ref(null)
 const previewCalibrate = ref(false)
+const calibrateNext = ref(null) // id of a printer just added: the form suggests Calibrate next
+// The print line width and offset the printer was opened with (saved, or the defaults of a new printer):
+// a changed print line keeps or restores this offset where it fits (headDots) and warns (headWarning).
+const headRef = ref(null)
 let lastKind = null
+
+// Every printer, inactive ones too (GET /api/printers): the bootstrap's store.printers lists only active ones,
+// for print dialogs and device defaults, so an inactive printer could not be edited or switched on again.
+const printers = ref([...store.printers])
+async function loadPrinters() {
+  try {
+    printers.value = await get('/api/printers')
+  } catch (e) {
+    toastError(e)
+  }
+}
+onMounted(loadPrinters)
 
 const escpos = computed(() => isEscpos(edit.value))
 const o = computed(() => edit.value?.options || {})
@@ -38,6 +54,7 @@ const head = computed(() => Number(o.value.head_dots) || 576)
 const paperRow = computed(() => papers.value.find((p) => p.paper_mm === Number(o.value.paper_mm)) || null)
 const maxWidth = computed(() => Math.max(8, Math.min(head.value, paperRow.value?.max_print_width_dots ?? head.value)))
 const maxOffset = computed(() => Math.max(0, head.value - (Number(o.value.print_width_dots) || 0)))
+const sdkError = computed(() => (edit.value?.kind === 'escpos_sdk' ? sdkUrlError(o.value.sdk_url) : ''))
 // Wider paper than saved (or than the 40 mm default): only right if that paper is really in the printer.
 const paperWider = computed(() => escpos.value && Number(o.value.paper_mm) > Number(original.value?.options?.paper_mm ?? 40))
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v))
@@ -74,6 +91,7 @@ async function open(p) {
   previewInfo.value = null
   previewTemplateId.value = null
   previewCalibrate.value = false
+  calibrateNext.value = null
   let copy
   if (p) {
     copy = JSON.parse(JSON.stringify(p))
@@ -86,7 +104,7 @@ async function open(p) {
   } else {
     copy = {
       name: DEFAULT_NAMES.escpos, kind: 'escpos_tcp', host: '', port: 9100, dpi: 203, options: {}, default_template_id: null,
-      is_default: !store.printers.length, is_active: true,
+      is_default: !printers.value.some((x) => x.is_active), is_active: true,
     }
     try {
       copy.options = { ...(await escposDefaults(40, 203)).options }
@@ -97,6 +115,12 @@ async function open(p) {
   original.value = p ? JSON.parse(JSON.stringify(p)) : null
   lastKind = copy.kind
   edit.value = copy
+  rememberHead()
+}
+function rememberHead() {
+  const opts = edit.value?.options || {}
+  headRef.value = isEscpos(edit.value) && Number.isInteger(Number(opts.head_dots)) && opts.head_dots !== ''
+    ? { head: Number(opts.head_dots), offset: Number(opts.offset_x_dots) || 0 } : null
 }
 
 const nameFor = (kind) => (ESCPOS_KINDS.includes(kind) ? DEFAULT_NAMES.escpos : DEFAULT_NAMES[kind])
@@ -112,25 +136,31 @@ async function kindChanged() {
     if (![180, 203].includes(edit.value.dpi)) edit.value.dpi = 203
     if (!edit.value.port) edit.value.port = 9100
     edit.value.options = { ...(await escposDefaults(40, edit.value.dpi)).options }
+    rememberHead()
   } else if (was && !now) {
     edit.value.options = { ...ZPL_OPTIONS }
+    headRef.value = null
   }
 }
 
 async function dpiChanged() {
   if (!escpos.value) return
   const d = await escposDefaults(o.value.paper_mm || 40, edit.value.dpi)
-  Object.assign(edit.value.options, { head_dots: d.options.head_dots, print_width_dots: d.options.print_width_dots, offset_x_dots: d.options.offset_x_dots })
+  Object.assign(edit.value.options, {
+    head_dots: d.options.head_dots, print_width_dots: d.options.print_width_dots, offset_x_dots: d.options.offset_x_dots, calibrated: false,
+  })
+  rememberHead()
 }
 
-// Paper preset: printable width and a centered window from the server's paper table (User's Manual p.41).
+// Paper preset: printable width and a centered window from the server's paper table (User's Manual p.41). The
+// window is in the middle again, not where the calibration put it: calibrated is cleared (stillCalibrated()).
 async function setPaper(paper) {
   if (Number(o.value.paper_mm) === paper) return
   try {
     const d = await escposDefaults(paper, edit.value.dpi || 203)
     const row = d.papers.find((x) => x.paper_mm === paper)
     const width = Math.max(8, Math.min(head.value, row?.print_width_dots ?? d.options.print_width_dots))
-    Object.assign(edit.value.options, { paper_mm: paper, print_width_dots: width, offset_x_dots: Math.floor((head.value - width) / 2) })
+    Object.assign(edit.value.options, { paper_mm: paper, print_width_dots: width, offset_x_dots: Math.floor((head.value - width) / 2), calibrated: false })
   } catch (e) {
     toastError(e)
   }
@@ -148,15 +178,31 @@ const widthDots = computed({
     opts.offset_x_dots = clamp(Number(opts.offset_x_dots) + Math.round((before - now) / 2), 0, head.value - now)
   },
 })
+// Print line width: the printer's own setting (Printing Width Selection in BIXOLON Utility), not the paper.
+// Never re-clamps the calibrated offset silently: back at the print line the form started with, that offset
+// comes back; elsewhere it stays when the window still fits, else it moves as little as possible, and
+// headWarning says what changed.
 const headDots = computed({
   get: () => o.value.head_dots,
   set: (v) => {
     const opts = edit.value.options
+    const ref0 = headRef.value
+    // offset changes made at the starting print line (nudges, a new width) belong to it
+    if (ref0 && Number(opts.head_dots) === ref0.head) ref0.offset = Number(opts.offset_x_dots) || 0
     opts.head_dots = v
     const h = Number(v)
     const w = Number(opts.print_width_dots)
-    if (v !== '' && Number.isInteger(h) && h >= w) opts.offset_x_dots = clamp(Number(opts.offset_x_dots) || 0, 0, h - w)
+    if (v === '' || !Number.isInteger(h) || h < w) return // the server explains invalid values on save
+    const off = ref0 ? ref0.offset : Number(opts.offset_x_dots) || 0
+    opts.offset_x_dots = clamp(off, 0, h - w)
   },
+})
+const headWarning = computed(() => {
+  const ref0 = headRef.value
+  const h = Number(o.value.head_dots)
+  if (!escpos.value || !ref0 || o.value.head_dots === '' || !Number.isInteger(h) || h === ref0.head) return null
+  const shift = (Number(o.value.offset_x_dots) || 0) - ref0.offset
+  return { from: ref0.head, to: h, offsetFrom: ref0.offset, offsetTo: Number(o.value.offset_x_dots) || 0, shift }
 })
 function nudge(mmDelta) {
   const opts = edit.value.options
@@ -191,6 +237,8 @@ async function save() {
       body.options.sdk_url = url
     }
     body.options = clean(body.options)
+    // same paper, print line and resolution: a fine-tuned offset stays calibrated (lib/rollfit.js stillCalibrated)
+    if (isEscpos(body)) body.options.calibrated = isEscpos(original.value) && stillCalibrated(original.value, body)
     const saved = id ? await put(`/api/printers/${id}`, body) : await post('/api/printers', body)
     const before = original.value
     // The page may only reach Web Print SDK addresses it was loaded with (Content-Security-Policy connect-src).
@@ -201,7 +249,10 @@ async function save() {
     edit.value.id = saved.id
     if (isEscpos(saved)) Object.assign(edit.value.options, saved.options) // the server's normalized values
     original.value = JSON.parse(JSON.stringify(saved))
-    await loadBootstrap()
+    rememberHead()
+    // a new BIXOLON SRP printer (or one that just became one) is not calibrated yet: say what comes next
+    if (isEscpos(saved) && !saved.options.calibrated && (!before || !isEscpos(before))) calibrateNext.value = saved.id
+    await Promise.all([loadBootstrap(), loadPrinters()])
     toast('Printer saved', 'ok')
   } catch (e) {
     toastError(e)
@@ -243,12 +294,17 @@ async function act(p, action) {
 }
 const dismiss = (id) => delete results[id]
 const reload = () => location.reload()
+function startCalibration() {
+  const p = printers.value.find((x) => x.id === calibrateNext.value)
+  edit.value = null
+  if (p) calibrating.value = p
+}
 
 async function remove(p) {
   if (!(await confirmDialog(`Delete printer ${p.name}?`, '', { confirmText: 'Delete', danger: true }))) return
   try {
     await del(`/api/printers/${p.id}`)
-    await loadBootstrap()
+    await Promise.all([loadBootstrap(), loadPrinters()])
   } catch (e) {
     toastError(e)
   }
@@ -267,12 +323,15 @@ async function remove(p) {
       <button class="btn small" type="button" @click="reload">Reload page</button>
     </div>
     <div class="card flush">
-      <div v-for="p in store.printers" :key="p.id" class="list-item printer-row" :data-testid="`printer-${p.id}`">
+      <div v-for="p in printers" :key="p.id" class="list-item printer-row" :class="{ inactive: !p.is_active }" :data-testid="`printer-${p.id}`">
         <Icon :name="isEscpos(p) ? 'printer-pos' : 'printer'" class="muted" />
-        <span class="grow"><span class="title">{{ p.name }} <span v-if="p.is_default" class="chip tiny info">default</span></span>
+        <span class="grow"><span class="title">{{ p.name }} <span v-if="p.is_default" class="chip tiny info">default</span>
+          <span v-if="!p.is_active" class="chip tiny" data-testid="printer-inactive" title="Not offered in print dialogs; Edit to switch it on again">inactive</span>
+          <span v-if="isEscpos(p) && !p.options?.calibrated" class="chip tiny warn" data-testid="printer-uncalibrated" title="The horizontal offset has not been measured for this paper and print line: Calibrate">not calibrated</span></span>
           <span class="sub">{{ printerSummary(p) }}<template v-if="!isEscpos(p) || p.dpi !== 203"> · {{ p.dpi }} dpi</template><template v-if="isEscpos(p)"> · offset {{ p.options.offset_x_dots }} dots</template></span></span>
         <span class="printer-actions">
           <Icon v-if="working[p.id]" name="sync" size="sm" class="spin muted" />
+          <template v-if="p.is_active">
           <button v-if="p.kind !== 'browser'" class="btn small" type="button" :disabled="!!working[p.id]" data-testid="printer-check" @click="check(p)">Check</button>
           <button v-if="printsDirectly(p)" class="btn small" type="button" :disabled="!!working[p.id]" data-testid="printer-test" @click="act(p, 'test')">Test print</button>
           <template v-if="isEscpos(p)">
@@ -280,8 +339,9 @@ async function remove(p) {
             <button class="btn small" type="button" :disabled="!!working[p.id]" data-testid="printer-feed-cut" @click="act(p, 'feed-cut')">Feed &amp; cut</button>
             <button class="btn small" type="button" :disabled="!!working[p.id]" data-testid="printer-calibrate" @click="calibrating = p"><Icon name="ruler" size="sm" /> Calibrate</button>
           </template>
+          </template>
           <button class="btn ghost icon-only small" type="button" title="Edit" data-testid="printer-edit" @click="open(p)"><Icon name="pencil" size="sm" /></button>
-          <button class="btn ghost icon-only small" type="button" title="Delete" @click="remove(p)"><Icon name="delete" size="sm" /></button>
+          <button class="btn ghost icon-only small" type="button" title="Delete" data-testid="printer-delete" @click="remove(p)"><Icon name="delete" size="sm" /></button>
         </span>
         <div v-if="results[p.id]" class="notice small print-result" :class="results[p.id].ok ? 'ok' : 'error'" data-testid="printer-result">
           <Icon :name="results[p.id].ok ? 'check-circle-outline' : 'alert-circle'" size="sm" />
@@ -294,7 +354,7 @@ async function remove(p) {
           <button class="btn ghost icon-only small" type="button" title="Dismiss" @click="dismiss(p.id)"><Icon name="close" size="sm" /></button>
         </div>
       </div>
-      <div v-if="!store.printers.length" class="empty small">No printers. Labels can still be printed as PDF.</div>
+      <div v-if="!printers.length" class="empty small">No printers. Labels can still be printed as PDF.</div>
     </div>
     <SrpSetupHelp />
 
@@ -304,7 +364,9 @@ async function remove(p) {
         <div class="field">
           <label for="pr-kind">Connection</label>
           <select id="pr-kind" v-model="edit.kind" data-testid="printer-kind" @change="kindChanged">
-            <option v-for="k in KINDS" :key="k" :value="k">{{ KIND_LABELS[k] }}</option>
+            <optgroup v-for="g in KIND_GROUPS" :key="g.label" :label="g.label">
+              <option v-for="k in g.kinds" :key="k" :value="k">{{ SHORT_KIND_LABELS[k] }}</option>
+            </optgroup>
           </select>
         </div>
         <template v-if="edit.kind === 'zpl_tcp' || edit.kind === 'escpos_tcp'">
@@ -314,12 +376,13 @@ async function remove(p) {
         <div v-if="edit.kind === 'escpos_usb'" class="field" style="grid-column: 1 / -1">
           <label for="pr-device">Device on the QuickIMS server</label>
           <input id="pr-device" v-model="edit.options.device" class="mono" placeholder="/dev/usb/lp0" data-testid="printer-device" />
-          <span class="help">The printer's device file inside the QuickIMS container, usually /dev/usb/lp0. Pass it into the container with <code>devices:</code> in docker-compose.yml and add its group with EXTRA_GIDS (see docs/printing.md).</span>
+          <span class="help">The printer's device file inside the QuickIMS container, usually /dev/usb/lp0. In docker-compose.yml set <code>USB_PRINTER</code> and <code>device_cgroup_rules</code> (see docs/printing.md): QuickIMS then starts even while the printer is off and prints once it is switched on. With <code>devices:</code> instead, Docker does not start QuickIMS while the printer is off or unplugged.</span>
         </div>
         <template v-if="edit.kind === 'escpos_sdk'">
           <div class="field">
             <label for="pr-sdk-url">Web Print SDK address</label>
             <input id="pr-sdk-url" v-model="edit.options.sdk_url" class="mono" :placeholder="DEFAULT_SDK_URL" data-testid="printer-sdk-url" />
+            <span v-if="sdkError" class="error" data-testid="printer-sdk-url-error">{{ sdkError }}</span>
             <span class="help">Windows: {{ DEFAULT_SDK_URL }} - on macOS the SDK uses HTTPS by default: https://127.0.0.1:18080/WebPrintSDK/ (trust the BIXOLON certificate in Keychain Access). Safari needs the https address.</span>
           </div>
           <div class="field">
@@ -339,7 +402,7 @@ async function remove(p) {
       </div>
       <div v-if="edit.kind === 'escpos_sdk'" class="notice info small">
         <Icon name="information-outline" size="sm" />
-        <div>This browser sends the labels to BIXOLON Web Print SDK on this computer, which passes them to the printer on USB. Install the SDK on every computer that prints and add the printer there under the same Logical name. QuickIMS must be opened over HTTPS; after saving, reload the page once.</div>
+        <div>This browser sends the labels to BIXOLON Web Print SDK on this computer, which passes them to the printer on USB (or, on Windows, also on a serial COM port). Install the SDK on every computer that prints and add the printer there under the same Logical name. QuickIMS must be opened over HTTPS; after saving, reload the page once.</div>
       </div>
 
       <template v-if="escpos">
@@ -377,7 +440,7 @@ async function remove(p) {
             <div class="field">
               <label for="pr-head">Print line width (dots)</label>
               <input id="pr-head" v-model.lazy.number="headDots" type="number" min="8" step="8" data-testid="escpos-head" />
-              <span class="help">{{ mm(o.head_dots) }} mm. The SRP-S300 prints 576 dots (72 mm) unless it was set differently in BIXOLON Utility.</span>
+              <span class="help">{{ mm(o.head_dots) }} mm, not the paper width. The SRP-S300 prints 576 dots (72 mm) unless Printing Width Selection was changed in BIXOLON Utility.</span>
             </div>
             <div class="field">
               <label for="pr-align">Label position</label>
@@ -388,6 +451,12 @@ async function remove(p) {
               <select id="pr-rotate" v-model.number="o.rotate"><option :value="0">0°</option><option :value="90">90°</option><option :value="180">180°</option><option :value="270">270°</option></select>
             </div>
             <div class="field"><label class="check" style="margin-top: 1.6rem"><input v-model="o.auto_rotate" type="checkbox" data-testid="escpos-auto-rotate" /> Rotate labels that are too wide</label></div>
+          </div>
+          <div v-if="headWarning" class="notice warn small" data-testid="head-changed-warning">
+            <Icon name="alert-outline" size="sm" />
+            <div>Print line width changed from {{ headWarning.from }} to {{ headWarning.to }} dots. Set it only to the printer's own Printing Width Selection in BIXOLON Utility (if your printer has it); it is not the paper width.
+              <template v-if="headWarning.shift"> The horizontal offset had to change from {{ headWarning.offsetFrom }} to {{ headWarning.offsetTo }} dots, so the labels move {{ mm(Math.abs(headWarning.shift)) }} mm to the {{ headWarning.shift < 0 ? 'left' : 'right' }}.</template>
+              After saving, print the alignment frame and calibrate again.</div>
           </div>
         </fieldset>
 
@@ -490,7 +559,13 @@ async function remove(p) {
       </fieldset>
       <div class="row wrap checks">
         <label class="check"><input v-model="edit.is_default" type="checkbox" /> Default printer</label>
-        <label class="check"><input v-model="edit.is_active" type="checkbox" /> Active</label>
+        <label class="check"><input v-model="edit.is_active" type="checkbox" data-testid="printer-active" /> Active</label>
+      </div>
+      <p class="small muted mb0">Inactive printers are not offered in print dialogs or as a device's default printer; they stay in this list, where Edit switches them on again.</p>
+      <div v-if="calibrateNext && edit.id === calibrateNext" class="notice info small mt" data-testid="calibrate-next">
+        <Icon name="ruler" size="sm" />
+        <div class="grow">Next: <strong>Calibrate</strong>. QuickIMS prints an alignment frame, you measure the blank paper left and right of it, and QuickIMS centers the labels on the roll.<template v-if="reloadNeeded"> Reload the page first, then press Calibrate in the printer list.</template></div>
+        <button v-if="!reloadNeeded" class="btn small primary" type="button" data-testid="calibrate-next-start" @click="startCalibration"><Icon name="ruler" size="sm" /> Calibrate</button>
       </div>
       <div v-if="reloadNeeded && edit.kind === 'escpos_sdk'" class="notice warn small mt">
         <Icon name="alert-outline" size="sm" />
@@ -503,14 +578,17 @@ async function remove(p) {
         <button class="btn primary" type="button" :disabled="busy || !edit.name" data-testid="printer-save" @click="save">Save</button>
       </template>
     </Modal>
-    <CalibrationWizard v-if="calibrating" :printer="calibrating" @close="calibrating = null" />
+    <CalibrationWizard v-if="calibrating" :printer="calibrating" @saved="loadPrinters" @close="calibrating = null" />
   </div>
 </template>
 
 <style scoped>
 .printer-row { flex-wrap: wrap; }
+.printer-row.inactive > .icon, .printer-row.inactive > .grow { opacity: 0.6; }
 .printer-row > .grow { min-width: 14rem; }
 .printer-row .sub { white-space: normal; overflow-wrap: anywhere; }
+/* the name wraps instead of an ellipsis, so its chips (default, inactive, not calibrated) stay readable on a phone */
+.printer-row .title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.15rem 0.4rem; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
 .printer-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.35rem; margin-left: auto; }
 .print-result { flex-basis: 100%; margin: 0; }
 .print-result .grow { min-width: 0; overflow-wrap: anywhere; }

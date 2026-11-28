@@ -5,7 +5,9 @@ import Icon from './components/Icon.vue'
 import ScanField from './components/ScanField.vue'
 import { net, post } from './lib/api'
 import { can, clearSession, store } from './lib/store'
-import { closeDialog, dialog, dismissToast, theme, applyTheme, toasts } from './lib/ui'
+import { markSignedOut } from './lib/signin'
+import { openStandalone } from './lib/embedded'
+import { closeDialog, dialog, dismissToast, theme, applyTheme, toastLift, toasts } from './lib/ui'
 import { queue } from './lib/offline/queue'
 import { codeIndex, refreshIndex } from './lib/offline/codeindex'
 import { emitScan } from './lib/scanner/bus'
@@ -46,13 +48,12 @@ async function logout() {
     /* offline */
   }
   clearSession()
-  router.push({ name: 'login' })
+  // not straight back in through "Sign in automatically", and the local account form stays reachable
+  markSignedOut()
+  router.push({ name: 'login', query: { manual: '1' } })
 }
 function cycleTheme() {
   applyTheme({ auto: 'light', light: 'dark', dark: 'auto' }[theme.mode] || 'auto')
-}
-function openStandalone() {
-  window.open(location.href, '_blank', 'noopener')
 }
 const themeIcon = computed(() => ({ auto: 'theme-light-dark', light: 'white-balance-sunny', dark: 'weather-night' })[theme.mode])
 
@@ -168,7 +169,7 @@ const scannerLed = computed(() => (serial.connected ? { background: COM_LED[hw.s
       </div>
     </template>
 
-    <div class="toasts" aria-live="polite">
+    <div class="toasts" aria-live="polite" :style="toastLift ? { '--toast-lift': `${toastLift}px` } : null">
       <div v-for="t in toasts" :key="t.id" class="toast" :class="t.kind" @click="dismissToast(t.id)">
         <span class="grow">{{ t.message }}</span>
         <button v-if="t.action" class="btn small" type="button" @click.stop="t.action.run(); dismissToast(t.id)">{{ t.action.label }}</button>
@@ -180,8 +181,8 @@ const scannerLed = computed(() => (serial.connected ? { background: COM_LED[hw.s
         <div class="modal-head"><h2>{{ dialog.title }}</h2></div>
         <p v-if="dialog.message" style="white-space: pre-line">{{ dialog.message }}</p>
         <div class="modal-foot">
-          <button class="btn" type="button" @click="closeDialog(false)">Cancel</button>
-          <button class="btn" :class="dialog.danger ? 'danger solid' : 'primary'" type="button" @click="closeDialog(true)">{{ dialog.confirmText }}</button>
+          <button class="btn" type="button" data-testid="dialog-cancel" @click="closeDialog(false)">{{ dialog.cancelText }}</button>
+          <button class="btn" :class="dialog.danger ? 'danger solid' : 'primary'" type="button" data-testid="dialog-confirm" @click="closeDialog(true)">{{ dialog.confirmText }}</button>
         </div>
       </div>
     </div>

@@ -1,6 +1,6 @@
 """Render label templates to 1-bit images at the printer's resolution.
 
-Template format (all positions/sizes in millimetres, text sizes in points)::
+Template format (all positions/sizes in millimeters, text sizes in points)::
 
     {"width_mm": 50, "height_mm": 25, "elements": [
       {"type": "qr", "x": 1.5, "y": 1.5, "size": 22, "data": "{{code}}", "ecc": "M", "quiet": 1},

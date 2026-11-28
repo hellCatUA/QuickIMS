@@ -1,6 +1,6 @@
 <script setup>
 // "Preview on the roll": what the print head prints across the whole print line, drawn by the server from the
-// real ESC/POS job (POST /api/printers/preview, 1 pixel = 1 dot): grey platen, cream paper strip, the printable
+// real ESC/POS job (POST /api/printers/preview, 1 pixel = 1 dot): gray platen, cream paper strip, the printable
 // window outlined in blue, cuts in red (dashed = partial), the end of a tear-off feed in orange.
 // Works with unsaved settings (the options are sent in the body).
 import { onBeforeUnmount, ref, watch } from 'vue'
@@ -51,6 +51,9 @@ async function load() {
     })
   } catch (e) {
     if (e?.name === 'AbortError' || mine.signal.aborted) return
+    // No picture of the last settings that worked next to the error: it would contradict it.
+    if (url.value) URL.revokeObjectURL(url.value)
+    url.value = ''
     error.value = e.message
     emit('info', null)
   } finally {
