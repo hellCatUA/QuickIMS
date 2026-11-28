@@ -1,0 +1,38 @@
+import { createApp } from 'vue'
+import App from './App.vue'
+import { router } from './router'
+import './styles.css'
+import { setUnauthorizedHandler } from './lib/api'
+import { applyTheme } from './lib/ui'
+import { setFallbackHandler } from './lib/scanner/bus'
+import { installWedge } from './lib/scanner/wedge'
+import { installSerial } from './lib/scanner/serial'
+import { installHoneywell, installScannerFeedback } from './lib/scanner/honeywell'
+import { loadQueue, startAutoSync } from './lib/offline/queue'
+import { loadIndexFromCache } from './lib/offline/codeindex'
+import { clearSession } from './lib/store'
+
+applyTheme()
+installWedge()
+installSerial()
+installHoneywell()
+installScannerFeedback()
+loadQueue().then(startAutoSync)
+loadIndexFromCache()
+
+// A scan on a screen that does not handle scans opens the result page.
+setFallbackHandler(({ value }) => {
+  router.push({ name: 'scan', query: { code: value } })
+})
+
+setUnauthorizedHandler(() => {
+  if (router.currentRoute.value.meta.public) return
+  clearSession()
+  router.push({ name: 'login', query: { next: router.currentRoute.value.fullPath } })
+})
+
+if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}))
+}
+
+createApp(App).use(router).mount('#app')

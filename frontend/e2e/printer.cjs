@@ -1,0 +1,642 @@
+// End-to-end test: BIXOLON SRP-S300 printing (ESC/POS raster over raw TCP) through the QuickIMS UI.
+//
+//   BASE=http://127.0.0.1:8000 USER=admin PASS=correct-horse-1 SHOTS=/tmp/shots node e2e/printer.cjs
+//
+// Against an instance that is already set up it signs in with USER / PASS, like tour.cjs (pass USER
+// explicitly: shells set $USER to your own login name). On a fresh instance give the setup token instead,
+// as for smoke.cjs: TOKEN=<setup token> (container log or DATA_DIR/setup_token) and PASS for the new
+// administrator "admin"; the script then runs First Setup and picks the SRP-S300 in its printer step.
+//   PRINTER_PORT (default 8891), PRINTER_HOST (default 127.0.0.1): where the fake printer listens. The
+//   QuickIMS server connects to it there, so run the server on the same machine.
+//
+// This script starts nothing but that fake printer: a Node TCP server that answers DLE EOT n (real-time
+// status, one byte) and GS I n (0x5F + text + NUL) like the SRP-S300 and records every connection. It
+// decodes the bytes itself - ESC @, GS a 0, GS v 0 with its header and exact data length, GS V 65 n
+// (partial cut), BS V 66 n (full cut), ESC J n (feed); BIXOLON Command Manual V1.02 p.13-15, 31, 35,
+// 99-100, 102, 105, 115-116, 120-121 - and checks, through Administration -> Printers, the print dialog
+// and (fresh instance only) First Setup:
+//   - a new SRP-S300 network printer gets the 40 mm roll defaults: 256-dot window at offset 160 of 576;
+//   - Check shows model, firmware and status and prints nothing;
+//   - every job: status query first, then ESC @, GS a 0, raster rows of 72 bytes (576 dots) with no
+//     printed dot outside the printable window, then the cut that is set (partial, full, tear-off feed);
+//   - alignment print and calibration wizard: new offset = offset + round((R - L) / 2 x 8 dots),
+//     "side missing" moves 3 mm, the second alignment print lands at the new offset;
+//   - copies: one cut per label, or one strip with gaps and a single cut at the end; the length
+//     estimate under "Preview on the roll" for each cut mode;
+//   - status refusal: cover open / paper end / cutter error -> the UI shows the error and the printer
+//     receives nothing but the status queries; a printer that does not answer still prints.
+// Printers it creates are deleted at the end (the item it creates stays).
+const { chromium } = require('playwright')
+const fs = require('fs')
+const net = require('net')
+const path = require('path')
+
+const BASE = (process.env.BASE || 'http://127.0.0.1:8000').replace(/\/+$/, '')
+const TOKEN = process.env.TOKEN || ''
+const USER = process.env.USER || 'admin'
+const PASS = process.env.PASS || 'correct-horse-1'
+const SHOTS = process.env.SHOTS || ''
+const PRINTER_HOST = process.env.PRINTER_HOST || '127.0.0.1'
+const PRINTER_PORT = Number(process.env.PRINTER_PORT || 8891)
+const NAME = 'E2E SRP-S300'
+const MODEL = 'SRP-S300'
+const FIRMWARE = 'V02.00 E2E'
+const TEMPLATE = 'Item 32x20 - 40 mm roll' // 32 x 20 mm = 256 x 160 dots at 203 dpi (8 dots/mm)
+
+// 40 mm roll on the SRP-S300 (User's Manual V2.01 p.41: 40 mm paper prints 32 mm = 256 dots; the print
+// line is 576 dots = 72 bytes per raster row, GS W default "when 80mm width of paper used", Command
+// Manual V1.02 p.103). The default window is centered: (576 - 256) / 2 = 160.
+const HEAD_DOTS = 576
+const WIDTH_DOTS = 256
+const DOTS_PER_MM = 8
+const FEED_UNITS_PER_MM = 16 // vertical motion unit 0.0625 mm at 203 dpi (Command Manual V1.02 p.35)
+
+const log = (...a) => console.log('•', ...a)
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+function fail(m) {
+  throw new Error(m)
+}
+function assert(cond, msg) {
+  if (!cond) fail(msg)
+}
+function eq(got, want, msg) {
+  if (JSON.stringify(got) !== JSON.stringify(want)) fail(`${msg}: expected ${JSON.stringify(want)}, got ${JSON.stringify(got)}`)
+}
+
+// ---- ESC/POS decoding (independent of the backend's decode_job) ---------------------------------------------
+
+/** Length of the command at buf[i]: 0 = incomplete, -1 = unknown byte. */
+function commandLength(buf, i) {
+  const left = buf.length - i
+  if (left < 2) return 0
+  const [a, b] = [buf[i], buf[i + 1]]
+  if (a === 0x1b && b === 0x40) return 2 // ESC @
+  const three = (a === 0x1d && b === 0x61) || (a === 0x1b && b === 0x4a) || (a === 0x10 && b === 0x04) || (a === 0x1d && b === 0x49)
+  if (three) return left >= 3 ? 3 : 0 // GS a n, ESC J n, DLE EOT n, GS I n
+  if ((a === 0x1d && b === 0x56) || (a === 0x08 && b === 0x56)) { // GS V m n / BS V m n (m = 65 / 66 only)
+    if (left < 3) return 0
+    const want = a === 0x1d ? 0x41 : 0x42
+    if (buf[i + 2] !== want) return -1
+    return left >= 4 ? 4 : 0
+  }
+  if (a === 0x1d && b === 0x76) { // GS v 0 m xL xH yL yH d1..dk
+    if (left < 3) return 0
+    if (buf[i + 2] !== 0x30) return -1
+    if (left < 8) return 0
+    const len = 8 + (buf[i + 4] | (buf[i + 5] << 8)) * (buf[i + 6] | (buf[i + 7] << 8))
+    return left >= len ? len : 0
+  }
+  return -1
+}
+
+/** The ops of a whole connection; throws on anything QuickIMS should never send. */
+function decode(buf) {
+  const ops = []
+  let i = 0
+  while (i < buf.length) {
+    const len = commandLength(buf, i)
+    if (len === 0) throw new Error(`truncated command at byte ${i} of ${buf.length}`)
+    if (len < 0) throw new Error(`unknown byte 0x${buf[i].toString(16).padStart(2, '0')} at ${i}`)
+    const [a, b, c] = [buf[i], buf[i + 1], buf[i + 2]]
+    if (a === 0x1b && b === 0x40) ops.push({ op: 'init' })
+    else if (a === 0x1d && b === 0x61) ops.push({ op: 'asb', n: c })
+    else if (a === 0x1b && b === 0x4a) ops.push({ op: 'feed', n: c })
+    else if (a === 0x10 && b === 0x04) ops.push({ op: 'status', n: c })
+    else if (a === 0x1d && b === 0x49) ops.push({ op: 'id', n: c })
+    else if (b === 0x56) ops.push({ op: 'cut', kind: a === 0x1d ? 'partial' : 'full', n: buf[i + 3] })
+    else {
+      const m = buf[i + 3]
+      const xb = buf[i + 4] | (buf[i + 5] << 8)
+      const rows = buf[i + 6] | (buf[i + 7] << 8)
+      // Command Manual V1.02 p.115: 1 <= x <= 128 bytes (xH = 0), 1 <= y <= 4095 rows, k = x * y data bytes
+      if (buf[i + 5] !== 0 || xb < 1 || xb > 128 || rows < 1 || rows > 4095) throw new Error(`GS v 0 out of range at ${i}: x=${xb} y=${rows}`)
+      ops.push({ op: 'raster', m, xb, rows, header: [...buf.subarray(i, i + 8)], data: buf.subarray(i + 8, i + len) })
+    }
+    i += len
+  }
+  return ops
+}
+
+const PRINT_OPS = ['init', 'raster', 'cut', 'feed']
+const isPrint = (conn) => !!conn.error || conn.ops.some((o) => PRINT_OPS.includes(o.op))
+const jobOps = (conn) => conn.ops.filter((o) => o.op !== 'status' && o.op !== 'id')
+function summary(ops) {
+  return ops.map((o) => {
+    if (o.op === 'raster') return `raster(${o.xb}x${o.rows})`
+    if (o.op === 'cut') return `cut-${o.kind}(${o.n})`
+    return o.n === undefined ? o.op : `${o.op}(${o.n})`
+  })
+}
+
+/** Printed dots (bit 1, MSB = leftmost dot) of a raster op, rows y0..y1-1: {x0, x1, count} or null. */
+function ink(r, y0 = 0, y1 = r.rows, x0 = 0, x1 = r.xb * 8) {
+  let lo = Infinity
+  let hi = -1
+  let count = 0
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      if (r.data[y * r.xb + (x >> 3)] & (0x80 >> (x & 7))) {
+        count++
+        if (x < lo) lo = x
+        if (x > hi) hi = x
+      }
+    }
+  }
+  return hi < 0 ? null : { x0: lo, x1: hi, count }
+}
+
+/** Every raster: GS v 0 m=0, 72 bytes per row, all printed dots inside [lo, hi]. */
+function checkRasters(conn, lo, hi, what) {
+  const rasters = conn.ops.filter((o) => o.op === 'raster')
+  assert(rasters.length, `${what}: no raster image`)
+  for (const r of rasters) {
+    eq(r.header, [0x1d, 0x76, 0x30, 0x00, HEAD_DOTS / 8, 0, r.rows & 0xff, r.rows >> 8], `${what}: GS v 0 header`)
+    eq(r.data.length, r.xb * r.rows, `${what}: raster data length`)
+    const box = ink(r)
+    assert(box, `${what}: raster without printed dots`)
+    assert(box.x0 >= lo && box.x1 <= hi, `${what}: printed dots at ${box.x0}..${box.x1}, outside the printable window ${lo}..${hi}`)
+  }
+  return rasters
+}
+
+/** The printer was asked DLE EOT 2, 3, 4 on the same connection before the job started. */
+function checkStatusFirst(conn, what) {
+  eq(summary(conn.ops.slice(0, 3)), ['status(2)', 'status(3)', 'status(4)'], `${what}: status query before the job`)
+}
+
+// ---- fake BIXOLON SRP-S300 on raw TCP -------------------------------------------------------------------------
+
+class FakeSRP {
+  constructor() {
+    this.status = { 2: 0x12, 3: 0x12, 4: 0x12 } // DLE EOT replies, 0x12 = fixed bits only = nothing wrong
+    this.silent = false // true: answer nothing (status unknown)
+    this.seq = 0 // connections opened so far
+    this.conns = [] // closed connections {seq, bytes, ops, error}
+    this.server = net.createServer((sock) => this.onConnection(sock))
+  }
+
+  listen() {
+    return new Promise((resolve, reject) => {
+      this.server.once('error', reject)
+      this.server.listen(PRINTER_PORT, PRINTER_HOST, resolve)
+    })
+  }
+
+  close() {
+    return new Promise((resolve) => this.server.close(() => resolve()))
+  }
+
+  onConnection(sock) {
+    const seq = ++this.seq
+    let buf = Buffer.alloc(0)
+    let scanned = 0
+    sock.on('data', (chunk) => {
+      buf = Buffer.concat([buf, chunk])
+      // Answer queries as soon as a whole command is in; raster data is skipped, not scanned for queries.
+      while (scanned < buf.length) {
+        const len = commandLength(buf, scanned)
+        if (len === 0) break
+        if (len < 0) { // garbage: stop answering, decode() reports it
+          scanned = Infinity
+          break
+        }
+        const [a, b, c] = [buf[scanned], buf[scanned + 1], buf[scanned + 2]]
+        if (!this.silent && a === 0x10 && b === 0x04) sock.write(Buffer.from([this.status[c] ?? 0x12]))
+        if (!this.silent && a === 0x1d && b === 0x49) {
+          const text = { 65: FIRMWARE, 66: 'BIXOLON', 67: MODEL }[c] || ''
+          sock.write(Buffer.concat([Buffer.from([0x5f]), Buffer.from(text, 'ascii'), Buffer.from([0])]))
+        }
+        scanned += len
+      }
+    })
+    sock.on('error', () => {})
+    sock.on('close', () => {
+      const conn = { seq, bytes: buf, ops: [], error: null }
+      try {
+        conn.ops = decode(buf)
+      } catch (e) {
+        conn.error = e.message
+      }
+      this.conns.push(conn)
+    })
+  }
+
+  since(mark) {
+    return this.conns.filter((c) => c.seq > mark).sort((a, b) => a.seq - b.seq)
+  }
+
+  /** Exactly one print job after `mark` (waits for it, then makes sure no second one follows). */
+  async onePrint(mark, what, timeoutMs = 25000) {
+    const t0 = Date.now()
+    let jobs = []
+    while (!(jobs = this.since(mark).filter(isPrint)).length) {
+      if (Date.now() - t0 > timeoutMs) fail(`${what}: no print job reached the fake printer`)
+      await sleep(50)
+    }
+    await sleep(400)
+    jobs = this.since(mark).filter(isPrint)
+    eq(jobs.length, 1, `${what}: print jobs`)
+    if (jobs[0].error) fail(`${what}: the printer received bytes QuickIMS should never send: ${jobs[0].error}`)
+    return jobs[0]
+  }
+
+  /** After a refusal: the printer was asked for its status and got nothing to print. */
+  async nothingPrinted(mark, what) {
+    await sleep(500)
+    const conns = this.since(mark)
+    assert(conns.length >= 1, `${what}: the printer was not even asked for its status`)
+    const printed = conns.filter(isPrint)
+    assert(!printed.length, `${what}: the printer received a job: ${printed.map((c) => c.error || summary(jobOps(c)).join(' ')).join(' | ')}`)
+    for (const c of conns) assert(c.ops.every((o) => o.op === 'status' || o.op === 'id'), `${what}: unexpected bytes ${summary(c.ops)}`)
+  }
+}
+
+// ---- browser helpers ----------------------------------------------------------------------------------------
+
+async function shot(page, name) {
+  if (!SHOTS) return
+  fs.mkdirSync(SHOTS, { recursive: true })
+  await page.screenshot({ path: path.join(SHOTS, `printer-${name}.png`), fullPage: false })
+}
+async function api(page, method, url, body) {
+  return page.evaluate(async ({ method, url, body }) => {
+    const me = await (await fetch('/api/me')).json()
+    const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': me.csrf_token }, body: body ? JSON.stringify(body) : undefined })
+    return { status: r.status, json: await r.json().catch(() => null) }
+  }, { method, url, body })
+}
+async function login(page) {
+  await page.goto(BASE + '/login')
+  await page.fill('#u', USER)
+  await page.fill('#p', PASS)
+  await page.click('button[type=submit]')
+  await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 15000 })
+    .catch(() => fail(`Sign-in as "${USER}" failed: set USER and PASS (shells set $USER to your own login name)`))
+}
+const printerRow = (page, name) => page.locator('.printer-row', { has: page.locator('.title', { hasText: name }) }).first()
+/** The length estimate under "Preview on the roll" in the open printer form, once it contains `contains`. */
+async function lengthText(page, contains) {
+  const el = page.locator('.modal [data-testid=piece-length]', { hasText: contains })
+  await el.waitFor({ timeout: 20000 })
+  return (await el.innerText()).replace(/\s+/g, ' ').trim()
+}
+
+async function dismissResult(row) {
+  const btn = row.locator('[data-testid=printer-result] button[title=Dismiss]')
+  if (await btn.count()) await btn.click()
+}
+/** Click a button in the printer's row and return the text of the result panel that appears. */
+async function rowAction(row, testid, expectText) {
+  await dismissResult(row)
+  await row.locator(`[data-testid=${testid}]`).click()
+  const result = row.locator('[data-testid=printer-result]', { hasText: expectText })
+  await result.waitFor({ timeout: 30000 })
+  return (await result.innerText()).replace(/\s+/g, ' ').trim()
+}
+
+;(async () => {
+  const fake = new FakeSRP()
+  await fake.listen()
+  log(`fake SRP-S300 listening on ${PRINTER_HOST}:${PRINTER_PORT}`)
+  const browser = await chromium.launch()
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1 })
+  const page = await context.newPage()
+  const errors = []
+  let allowed = [] // console errors expected in the current step (e.g. the 409 of a refused print)
+  page.on('pageerror', (e) => errors.push(`${page.url()}: ${e.message}`))
+  page.on('console', (m) => {
+    if (m.type() !== 'error') return
+    const t = m.text()
+    if (/401/.test(t) || allowed.some((re) => re.test(t))) return
+    errors.push(`${page.url()}: ${t}`)
+  })
+  let signedIn = false
+  try {
+    // ---- sign in, or First Setup with the SRP-S300 -------------------------------------------------------------
+    const setup = await (await fetch(BASE + '/api/setup/status')).json()
+    if (setup.setup_completed) {
+      await login(page)
+      signedIn = true
+      log('signed in as', USER)
+    } else {
+      if (setup.has_admin) {
+        await login(page) // ADMIN_USERNAME / ADMIN_PASSWORD made the administrator: the wizard goes on from there
+        await page.waitForURL(/\/setup/)
+      } else {
+        if (!TOKEN) fail('This QuickIMS is not set up yet: TOKEN (the setup token) is required')
+        await page.goto(BASE + '/')
+        await page.waitForURL(/\/setup/)
+        await page.fill('input.mono', TOKEN)
+        const pw = page.locator('input[type=password]')
+        await pw.nth(0).fill(PASS)
+        await pw.nth(1).fill(PASS)
+        await page.click('button:has-text("Create and continue")')
+      }
+      signedIn = true
+      await page.waitForSelector('text=Addresses')
+      await page.fill('input[placeholder="https://cloud.example.com"]', 'https://cloud.example.com')
+      await page.click('button:has-text("Save and continue")')
+      await page.waitForSelector('text=Sign-in with Nextcloud')
+      await page.selectOption('select', 'none')
+      await page.click('button:has-text("Save and continue")')
+      await page.waitForSelector('text=Bixolon label printer')
+      eq(await page.inputValue('[data-testid=setup-printer-model]'), 'srp', 'wizard: default printer')
+      eq(await page.inputValue('[data-testid=setup-printer-kind]'), 'escpos_tcp', 'wizard: default connection')
+      assert(await page.isChecked('[data-testid=setup-roll-templates]'), 'wizard: "Use the 40 mm roll templates as defaults" is on')
+      await page.fill('[data-testid=setup-printer-host]', PRINTER_HOST)
+      await page.fill('#sw-port', String(PRINTER_PORT))
+      const mark = fake.seq
+      await page.click('[data-testid=setup-printer-test]')
+      await page.waitForSelector('text=Alignment frame printed', { timeout: 30000 })
+      const job = await fake.onePrint(mark, 'wizard alignment print')
+      checkStatusFirst(job, 'wizard alignment print')
+      eq(summary(jobOps(job)), ['init', 'asb(0)', `raster(72x${24 * DOTS_PER_MM})`, 'cut-partial(16)'], 'wizard alignment print')
+      const [frame] = checkRasters(job, 160, 415, 'wizard alignment print')
+      eq([ink(frame, 0, 1).x0, ink(frame, 0, 1).x1], [160, 415], 'wizard alignment print: the first row is the frame on the window edges')
+      await shot(page, '01-wizard')
+      await page.click('button:has-text("Save and continue")')
+      await page.click('button:has-text("Start using QuickIMS")')
+      await page.waitForURL(BASE + '/')
+      const tpls = (await api(page, 'GET', '/api/label-templates')).json
+      eq(tpls.filter((t) => t.is_default).map((t) => t.name).sort(),
+        ['Blank QR 32x20 - 40 mm roll', 'Item 32x20 - 40 mm roll', 'Location 32x20 - 40 mm roll'], 'wizard: 40 mm roll templates are the defaults')
+      log('First Setup: SRP-S300 on the network, alignment frame printed at 160..415, 40 mm templates are defaults')
+    }
+
+    // leftovers of an aborted run, and the template this test prints
+    for (const p of (await api(page, 'GET', '/api/printers')).json.filter((x) => x.name === NAME)) await api(page, 'DELETE', `/api/printers/${p.id}`)
+    let tpl = (await api(page, 'GET', '/api/label-templates')).json.find((t) => t.name === TEMPLATE)
+    if (!tpl) {
+      eq((await api(page, 'POST', '/api/label-templates/presets', { preset: 'roll40' })).status, 200, 'add the 40 mm roll templates')
+      tpl = (await api(page, 'GET', '/api/label-templates')).json.find((t) => t.name === TEMPLATE)
+    }
+    eq([tpl.width_mm, tpl.height_mm], [32, 20], `${TEMPLATE} size`)
+
+    // ---- Settings -> Printers: new SRP-S300 network printer ------------------------------------------------------
+    await page.goto(BASE + '/settings/printers')
+    await page.waitForSelector('text=Network label printers')
+    await page.click('[data-testid=printer-new]')
+    await page.waitForSelector('.modal [data-testid=paper-40].on')
+    eq(await page.inputValue('[data-testid=printer-kind]'), 'escpos_tcp', 'new printer: default connection')
+    eq(await page.inputValue('#pr-name'), 'BIXOLON SRP-S300', 'new printer: default name')
+    eq([await page.inputValue('[data-testid=escpos-width]'), await page.inputValue('[data-testid=escpos-offset]'), await page.inputValue('[data-testid=escpos-head]')],
+      [WIDTH_DOTS, (HEAD_DOTS - WIDTH_DOTS) / 2, HEAD_DOTS].map(String), 'new printer: printable width / offset / print line for the 40 mm roll')
+    eq(await page.inputValue('[data-testid=escpos-cut-mode]'), 'partial', 'new printer: cut')
+    await page.fill('#pr-name', NAME)
+    await page.fill('[data-testid=printer-host]', PRINTER_HOST)
+    await page.fill('[data-testid=printer-port]', String(PRINTER_PORT))
+    await page.selectOption('#pr-tpl', { label: TEMPLATE })
+    await page.waitForSelector('.modal [data-testid=roll-preview-img]')
+    let text = await lengthText(page, 'Label 32 × 20 mm as printed')
+    assert(text.includes('Each piece is about 21 mm long: 20 mm label + 1 mm feed, plus the blank at the top'), 'length estimate, cut after each label: ' + text)
+    let saved = page.waitForResponse((r) => r.url().endsWith('/api/printers') && r.request().method() === 'POST')
+    await page.click('[data-testid=printer-save]')
+    eq((await saved).status(), 200, 'save the new printer')
+    await page.click('.modal-foot button:has-text("Close")')
+    const getPrinter = async () => (await api(page, 'GET', '/api/printers')).json.find((x) => x.name === NAME)
+    const P = await getPrinter()
+    assert(P, 'printer saved')
+    const o = P.options
+    eq([P.kind, P.host, P.port, P.dpi, P.default_template_id], ['escpos_tcp', PRINTER_HOST, PRINTER_PORT, 203, tpl.id], 'saved printer')
+    eq([o.paper_mm, o.head_dots, o.print_width_dots, o.offset_x_dots, o.cut, o.cut_each, o.feed_mm, o.status_check, o.rotate, o.auto_rotate],
+      [40, HEAD_DOTS, WIDTH_DOTS, (HEAD_DOTS - WIDTH_DOTS) / 2, 'partial', true, 1, true, 0, true], 'saved ESC/POS options')
+    const row = printerRow(page, NAME)
+    await row.waitFor()
+    log('created', NAME, 'at', `${PRINTER_HOST}:${PRINTER_PORT}`, '- 40 mm roll, window 160..415')
+
+    // ---- Check: model, firmware, status; nothing printed ------------------------------------------------------------
+    let mark = fake.seq
+    text = await rowAction(row, 'printer-check', 'is ready')
+    assert(text.includes(`${MODEL} at ${PRINTER_HOST}:${PRINTER_PORT} is ready, firmware ${FIRMWARE}`), 'check message: ' + text)
+    assert(text.includes(`Model: ${MODEL} · Firmware: ${FIRMWARE} · Status: ready`), 'check details: ' + text)
+    await sleep(400)
+    let conns = fake.since(mark)
+    eq(conns.map((c) => summary(c.ops)), [['status(2)', 'status(3)', 'status(4)', 'id(67)', 'id(65)']], 'check: DLE EOT 2/3/4 and GS I 67/65 only')
+    await shot(page, '02-checked')
+    log('check:', text)
+
+    // ---- Alignment print from the list -------------------------------------------------------------------------------
+    mark = fake.seq
+    await rowAction(row, 'printer-align', `Alignment print sent to ${NAME}`)
+    let job = await fake.onePrint(mark, 'alignment print')
+    checkStatusFirst(job, 'alignment print')
+    eq(summary(jobOps(job)), ['init', 'asb(0)', 'raster(72x192)', 'cut-partial(16)'], 'alignment print')
+    let [frame] = checkRasters(job, 160, 415, 'alignment print')
+    eq([ink(frame, 0, 1).x0, ink(frame, 0, 1).x1], [160, 415], 'alignment print: the first row is the frame on the window edges')
+    log('alignment print:', summary(jobOps(job)).join(' '), '- frame at 160..415')
+
+    // ---- Calibration wizard: math, save, print again ---------------------------------------------------------------
+    await row.locator('[data-testid=printer-calibrate]').click()
+    await page.waitForSelector('[data-testid=calibrate-step-1]')
+    mark = fake.seq
+    await page.click('[data-testid=calibrate-print]')
+    await page.waitForSelector('[data-testid=calibrate-step-2]')
+    job = await fake.onePrint(mark, 'calibration: first alignment print')
+    ;[frame] = checkRasters(job, 160, 415, 'calibration: first alignment print')
+    const newOffset = async () => (await page.innerText('[data-testid=calibrate-new-offset]')).trim()
+    await page.click('[data-testid=calibrate-missing-left]')
+    eq(await newOffset(), String(160 + 3 * DOTS_PER_MM), 'left side missing: the print moves 3 mm to the right')
+    await page.click('[data-testid=calibrate-missing-right]')
+    eq(await newOffset(), String(160 - 3 * DOTS_PER_MM), 'right side missing: the print moves 3 mm to the left')
+    await page.click('[data-testid=calibrate-missing-right]') // off again
+    for (const [L, R] of [[1, 6], [5, 0], [4, 2.5]]) {
+      await page.fill('[data-testid=calibrate-left]', String(L))
+      await page.fill('[data-testid=calibrate-right]', String(R))
+      eq(await newOffset(), String(160 + Math.round(((R - L) / 2) * DOTS_PER_MM)), `calibration L=${L} R=${R}: offset + round((R - L) / 2 x 8)`)
+    }
+    text = await page.innerText('[data-testid=calibrate-result]')
+    assert(text.includes('was 160 dots') && text.includes('moves 0.8 mm to the left'), 'calibration shift text: ' + text)
+    await page.fill('[data-testid=calibrate-top]', '14.5')
+    await shot(page, '03-calibrate')
+    mark = fake.seq
+    saved = page.waitForResponse((r) => r.url().endsWith(`/api/printers/${P.id}`) && r.request().method() === 'PUT')
+    await page.click('[data-testid=calibrate-save-print]')
+    eq((await saved).status(), 200, 'calibration saved')
+    await page.waitForSelector('[data-testid=calibrate-step-3]:has-text("The frame was printed again")', { timeout: 30000 })
+    eq((await page.innerText('[data-testid=calibrate-saved-offset]')).trim(), '154', 'calibration: saved offset shown')
+    job = await fake.onePrint(mark, 'calibration: second alignment print')
+    ;[frame] = checkRasters(job, 154, 409, 'calibration: second alignment print')
+    eq([ink(frame, 0, 1).x0, ink(frame, 0, 1).x1], [154, 409], 'calibration: the frame moved 6 dots to the left')
+    await page.click('.modal-foot button:has-text("Done")')
+    const P2 = await getPrinter()
+    eq([P2.options.offset_x_dots, P2.options.top_margin_mm], [154, 14.5], 'calibration: saved offset and top margin')
+    log('calibration wizard: 160 -> 154 dots (L 4 mm, R 2.5 mm), top blank 14.5 mm, reprint at 154..409')
+
+    // ---- Test print: the printer's default template ------------------------------------------------------------
+    mark = fake.seq
+    await rowAction(row, 'printer-test', `Test label sent to ${NAME}`)
+    job = await fake.onePrint(mark, 'test print')
+    checkStatusFirst(job, 'test print')
+    eq(summary(jobOps(job)), ['init', 'asb(0)', 'raster(72x160)', 'cut-partial(16)'], `test print (${TEMPLATE})`)
+    const [label] = checkRasters(job, 154, 409, 'test print')
+    // the template has its QR code on the left (x 0.6..15.2 mm): an upright, unmirrored image is darker there
+    const left = ink(label, 0, 120, 154, 154 + 128)?.count || 0
+    const right = ink(label, 0, 120, 154 + 128, 410)?.count || 0
+    assert(left > 1.5 * right, `test print: QR code side ${left} dots vs text side ${right} dots - the image is mirrored or turned`)
+    log('test print:', summary(jobOps(job)).join(' '), '- inside 154..409')
+
+    // ---- Feed & cut, then the other cut modes ---------------------------------------------------------------------
+    mark = fake.seq
+    await rowAction(row, 'printer-feed-cut', `Feed & cut sent to ${NAME}`)
+    job = await fake.onePrint(mark, 'feed & cut')
+    eq(summary(jobOps(job)), ['init', 'asb(0)', 'cut-partial(16)'], 'feed & cut: GS V 65 n with n = 1 mm x 16')
+
+    async function editPrinter(change, check) {
+      await dismissResult(row)
+      await row.locator('[data-testid=printer-edit]').click()
+      await page.waitForSelector('.modal [data-testid=escpos-cut]')
+      await change()
+      const put = page.waitForResponse((r) => r.url().endsWith(`/api/printers/${P.id}`) && r.request().method() === 'PUT')
+      await page.click('[data-testid=printer-save]')
+      eq((await put).status(), 200, 'printer settings saved')
+      await page.click('.modal-foot button:has-text("Close")')
+      const opts = (await getPrinter()).options
+      for (const [k, v] of Object.entries(check)) eq(opts[k], v, `saved option ${k}`)
+    }
+    await editPrinter(async () => {
+      await page.selectOption('[data-testid=escpos-cut-mode]', 'full')
+      await page.fill('#pr-feed', '2.5')
+    }, { cut: 'full', feed_mm: 2.5, offset_x_dots: 154 })
+    mark = fake.seq
+    await rowAction(row, 'printer-feed-cut', `Feed & cut sent to ${NAME}`)
+    job = await fake.onePrint(mark, 'feed & full cut')
+    eq(summary(jobOps(job)), ['init', 'asb(0)', `cut-full(${2.5 * FEED_UNITS_PER_MM})`], 'feed & cut: BS V 66 n, 2.5 mm = 40 units')
+    mark = fake.seq
+    await rowAction(row, 'printer-test', `Test label sent to ${NAME}`)
+    job = await fake.onePrint(mark, 'test print, full cut')
+    eq(summary(jobOps(job)), ['init', 'asb(0)', 'raster(72x160)', 'cut-full(40)'], 'test print with full cut')
+    await editPrinter(async () => {
+      await page.selectOption('[data-testid=escpos-cut-mode]', 'none')
+      await page.fill('#pr-feed', '1')
+      await page.fill('#pr-tear', '15')
+      const t = await lengthText(page, 'No cut:')
+      assert(t.includes('No cut: about 21 mm per label (20 mm label + 1 mm feed); after the last label the paper moves 15 mm more for the tear bar.'), 'length estimate, no cut: ' + t)
+    }, { cut: 'none', feed_mm: 1, tear_feed_mm: 15 })
+    mark = fake.seq
+    await rowAction(row, 'printer-feed-cut', `Feed & cut sent to ${NAME}`)
+    job = await fake.onePrint(mark, 'tear-off feed')
+    // no cut: (1 + 15) mm x 16 = 256 units, ESC J takes at most 255
+    eq(summary(jobOps(job)), ['init', 'asb(0)', 'feed(255)', 'feed(1)'], 'tear-off feed: ESC J 255 + ESC J 1, no cut')
+    await editPrinter(async () => {
+      await page.selectOption('[data-testid=escpos-cut-mode]', 'partial')
+    }, { cut: 'partial', feed_mm: 1 })
+    log('cut modes: partial GS V 65 16, full BS V 66 40, tear-off ESC J 255 + ESC J 1')
+
+    // ---- Copies from the print dialog ------------------------------------------------------------------------------
+    const types = (await api(page, 'GET', '/api/item-types')).json
+    const device = types.find((t) => t.name === 'Device') || types[0]
+    const serial = `SN-E2E-PRN-${Date.now()}`
+    const created = await api(page, 'POST', '/api/items', { item_type_id: device.id, attributes: device.name === 'Device' ? { manufacturer: 'E2E', model: 'Label test', serial } : {} })
+    eq(created.status, 200, 'item for the print dialog: ' + JSON.stringify(created.json))
+    const item = created.json
+    async function printDialog(copies) {
+      await page.goto(`${BASE}/items/${item.id}`)
+      await page.click('button:has-text("Label")')
+      await page.waitForSelector('[data-testid=print-printer]')
+      await page.selectOption('[data-testid=print-template]', String(tpl.id))
+      await page.selectOption('[data-testid=print-printer]', String(P.id))
+      await page.fill('.modal input[type=number]', String(copies))
+      eq((await page.innerText('[data-testid=print-submit]')).trim(), 'Print', 'print dialog button for an SRP printer')
+      await page.click('[data-testid=print-submit]')
+    }
+    mark = fake.seq
+    await printDialog(3)
+    await page.waitForSelector(`.toast.ok:has-text("Sent 3 labels to ${NAME}")`)
+    job = await fake.onePrint(mark, 'print dialog, 3 copies')
+    checkStatusFirst(job, 'print dialog')
+    eq(summary(jobOps(job)), ['init', 'asb(0)', ...Array(3).fill(['raster(72x160)', 'cut-partial(16)']).flat()], '3 copies, a cut after each label')
+    checkRasters(job, 154, 409, '3 copies')
+    await page.goto(BASE + '/settings/printers')
+    await page.waitForSelector('text=Network label printers')
+    await editPrinter(async () => {
+      await page.selectOption('#pr-cut-each', { label: 'One strip, cut after the last label' })
+      await page.fill('#pr-gap', '3')
+      const t = await lengthText(page, 'One strip per print')
+      assert(t.includes('One strip per print: about 23 mm per label (20 mm label + 3 mm gap), plus 14.5 mm blank at the top and 1 mm feed at the end.'), 'length estimate, one strip: ' + t)
+    }, { cut_each: false, gap_mm: 3 })
+    mark = fake.seq
+    await printDialog(3)
+    await page.waitForSelector(`.toast.ok:has-text("Sent 3 labels to ${NAME}")`)
+    job = await fake.onePrint(mark, 'print dialog, one strip')
+    const gap = 3 * DOTS_PER_MM
+    eq(summary(jobOps(job)), ['init', 'asb(0)', `raster(72x${160 + gap})`, `raster(72x${160 + gap})`, 'raster(72x160)', 'cut-partial(16)'],
+      'one strip: label + 3 mm gap, twice, then the last label and one cut')
+    const strip = checkRasters(job, 154, 409, 'one strip')
+    const dashed = []
+    for (let y = 160; y < 160 + gap; y++) if (ink(strip[0], y, y + 1)) dashed.push(y)
+    eq(dashed, [160 + gap / 2], 'one strip: one dashed line in the middle of the gap')
+    await page.goto(BASE + '/settings/printers')
+    await page.waitForSelector('text=Network label printers')
+    await editPrinter(async () => {
+      await page.selectOption('#pr-cut-each', { label: 'Cut after each label' })
+    }, { cut_each: true })
+    log('copies: 3 labels with 3 cuts; one strip with 2 gaps and 1 cut')
+
+    // ---- Status refusal: the printer is not ready -> error in the UI, nothing printed -------------------------
+    allowed = [/status of 409/]
+    const refusals = [
+      ['cover open', { 2: 0x16 }, 'The printer cover is open. Close it and try again.', 'cover open'],
+      ['paper end (paper roll sensor)', { 4: 0x72 }, 'The printer is out of paper. Load a new roll and try again.', 'out of paper'],
+      ['printing stopped at paper end', { 2: 0x32 }, 'The printer is out of paper. Load a new roll and try again.', 'out of paper'],
+      ['autocutter error', { 3: 0x1a }, 'The printer reports a cutter error.', 'cutter error'],
+      ['error', { 2: 0x52 }, 'The printer reports an error (cover, paper or cutter).', 'error'],
+    ]
+    for (const [what, bytes, message, words] of refusals) {
+      fake.status = { 2: 0x12, 3: 0x12, 4: 0x12, ...bytes }
+      mark = fake.seq
+      text = await rowAction(row, 'printer-test', message)
+      await fake.nothingPrinted(mark, `test print with ${what}`)
+      assert(await row.locator('[data-testid=printer-result].error').count(), `${what}: shown as an error`)
+      mark = fake.seq
+      text = await rowAction(row, 'printer-check', `Status: ${words}`)
+      await fake.nothingPrinted(mark, `check with ${what}`)
+      log(`${what}: refused, nothing printed -`, message)
+    }
+    fake.status = { 2: 0x16, 3: 0x12, 4: 0x12 } // cover open again, now from the print dialog
+    await dismissResult(row)
+    mark = fake.seq
+    await printDialog(1)
+    await page.waitForSelector('[data-testid=print-error]:has-text("The printer cover is open. Close it and try again.")')
+    await shot(page, '04-print-dialog-cover-open')
+    await fake.nothingPrinted(mark, 'print dialog with the cover open')
+    await page.click('.modal-foot button:has-text("Cancel")')
+    allowed = []
+    fake.status = { 2: 0x12, 3: 0x12, 4: 0x12 }
+    log('print dialog with the cover open: error shown in the dialog, nothing printed')
+
+    // ---- A printer that does not answer the status request still prints ----------------------------------
+    await page.goto(BASE + '/settings/printers')
+    await page.waitForSelector('text=Network label printers')
+    fake.silent = true
+    mark = fake.seq
+    await rowAction(row, 'printer-test', `Test label sent to ${NAME}`)
+    job = await fake.onePrint(mark, 'test print, no status answer')
+    eq(summary(job.ops.slice(0, 1)), ['status(2)'], 'no answer: QuickIMS asked once and waited')
+    eq(summary(jobOps(job)), ['init', 'asb(0)', 'raster(72x160)', 'cut-partial(16)'], 'no answer: printed anyway')
+    text = await rowAction(row, 'printer-check', 'status is unknown')
+    assert(text.includes('did not answer the status request'), 'check without an answer: ' + text)
+    fake.silent = false
+    log('no status answer: printed anyway; Check says the status is unknown')
+    await shot(page, '05-printers')
+  } catch (e) {
+    console.error('PRINTER E2E FAILED:', e.message)
+    process.exitCode = 1
+  } finally {
+    if (signedIn) {
+      try { // remove the printers that point at the fake printer (it stops now)
+        const printers = (await api(page, 'GET', '/api/printers')).json || []
+        for (const p of printers.filter((x) => x.host === PRINTER_HOST && x.port === PRINTER_PORT)) await api(page, 'DELETE', `/api/printers/${p.id}`)
+      } catch (e) {
+        console.error('cleanup failed:', e.message)
+      }
+    }
+    await browser.close()
+    await fake.close()
+    log(`fake printer stopped after ${fake.seq} connections`)
+  }
+  if (errors.length) {
+    console.log('Browser errors:\n  ' + errors.join('\n  '))
+    process.exitCode = 1
+  }
+  if (!process.exitCode) log('PRINTER E2E OK')
+})()
