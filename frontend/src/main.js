@@ -11,6 +11,7 @@ import { installHoneywell, installScannerFeedback } from './lib/scanner/honeywel
 import { loadQueue, startAutoSync } from './lib/offline/queue'
 import { loadIndexFromCache } from './lib/offline/codeindex'
 import { clearSession } from './lib/store'
+import { isSignedOut } from './lib/signin'
 
 applyTheme()
 installWedge()
@@ -26,7 +27,8 @@ setFallbackHandler(({ value }) => {
 })
 
 setUnauthorizedHandler(() => {
-  if (router.currentRoute.value.meta.public) return
+  // after Sign out the app is on its way to /login?manual=1: a late 401 must not replace that address
+  if (router.currentRoute.value.meta.public || isSignedOut()) return
   clearSession()
   router.push({ name: 'login', query: { next: router.currentRoute.value.fullPath } })
 })
