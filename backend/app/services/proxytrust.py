@@ -1,6 +1,6 @@
 """Which reverse proxy QuickIMS trusts, and a warning when the real one is not trusted.
 
-uvicorn (``--proxy-headers``) only honours X-Forwarded-For / X-Forwarded-Proto from the addresses
+uvicorn (``--proxy-headers``) only honors X-Forwarded-For / X-Forwarded-Proto from the addresses
 in FORWARDED_ALLOW_IPS. Never "*": Nginx Proxy Manager keeps the X-Forwarded-For value a client
 sends and appends the real address, and with "*" uvicorn takes the left-most entry, which the client
 chose. With a list, uvicorn walks the header from the right and takes the first untrusted entry: the

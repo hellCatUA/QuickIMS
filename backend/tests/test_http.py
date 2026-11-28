@@ -1,4 +1,4 @@
-"""HTTP behaviour that matters behind a reverse proxy: HEAD, missing static files, the service worker,
+"""HTTP behavior that matters behind a reverse proxy: HEAD, missing static files, the service worker,
 /api/docs, and the X-QuickIMS mark on QuickIMS's own responses."""
 
 from __future__ import annotations

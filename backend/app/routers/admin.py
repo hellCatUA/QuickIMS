@@ -297,7 +297,7 @@ def backup(request: Request, include_files: bool = True, user: User = Depends(re
             src.close()
         db_file = open(snapshot, "rb")  # noqa: SIM115 - closed by _stream_tar
         # Linux keeps an open file readable after it is deleted: nothing is left in tmp/ even if the
-        # download is cancelled (elsewhere the folder is removed when the stream ends).
+        # download is canceled (elsewhere the folder is removed when the stream ends).
         shutil.rmtree(workdir, ignore_errors=True)
         st = os.fstat(db_file.fileno())
         info = _info("quickims.db", st, tarfile.REGTYPE)
