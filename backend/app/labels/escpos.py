@@ -40,9 +40,11 @@ paper.
 from __future__ import annotations
 
 import io
+import ipaddress
 import math
 import re
 from typing import Any
+from urllib.parse import urlsplit
 
 from PIL import Image, ImageDraw
 
@@ -151,6 +153,7 @@ LABELS = {
     "device": "Device",
     "sdk_url": "Web Print SDK address",
     "sdk_printer": "Printer name in the Web Print SDK",
+    "calibrated": "Calibrated",
 }
 
 
@@ -289,6 +292,9 @@ def normalize_options(opts: dict | None, *, kind: str | None = None, dpi: int = 
     out["status_check"] = _bool(src, "status_check", True)
     out["timeout"] = _float(src, "timeout", 15.0, 1, 120, " seconds")
     out["threshold"] = _int(src, "threshold", 128, 1, 255)
+    # Set by the calibration wizard once the offset was measured; the settings form clears it when the
+    # printable window moves (paper width, print line). Only shown in the UI ("not calibrated").
+    out["calibrated"] = _bool(src, "calibrated", False)
 
     if kind is not None and kind not in KINDS:
         raise OptionError(f"Not an ESC/POS printer kind: {kind}")
@@ -305,8 +311,11 @@ def _kind_options(src: dict, keys: tuple[str, ...]) -> dict:
         out["device"] = dev
     if "sdk_url" in keys:
         url = str(src.get("sdk_url") or DEFAULT_SDK_URL).strip()
-        if len(url) > 255 or not re.match(r"^https?://[A-Za-z0-9.\-\[\]:]+(/[^\s?#]*)?$", url):
+        parts = _sdk_parts(url)
+        if parts is None:
             raise OptionError("Web Print SDK address must look like http://127.0.0.1:18080/WebPrintSDK/")
+        if not _loopback(parts[1]):
+            raise OptionError(SDK_LOOPBACK_MESSAGE)
         if not url.endswith("/"):
             url += "/"
         out["sdk_url"] = url
@@ -318,10 +327,50 @@ def _kind_options(src: dict, keys: tuple[str, ...]) -> dict:
     return out
 
 
+# BIXOLON Web Print SDK is a service on the computer that prints, at http(s)://127.0.0.1:18080/WebPrintSDK/;
+# the page's CSP connect-src gets the origin of each SDK printer, so only this computer's own addresses.
+SDK_HOSTS = ("127.0.0.1", "localhost", "::1")
+SDK_LOOPBACK_MESSAGE = ("Web Print SDK runs on the computer that prints: use 127.0.0.1 (or localhost) in its address, "
+                        "for example http://127.0.0.1:18080/WebPrintSDK/")
+
+
+def _sdk_parts(url: str) -> tuple[str, str, int | None] | None:
+    """(scheme, host, port) of an http(s) address without user, query or fragment; None if unusable."""
+    if len(url) > 255 or any(ch.isspace() or ord(ch) < 32 for ch in url):
+        return None
+    try:
+        u = urlsplit(url)
+        port = u.port  # ValueError above 65535 or when not a number
+    except ValueError:
+        return None
+    host = u.hostname
+    if u.scheme not in ("http", "https") or not host or u.username is not None or u.password is not None:
+        return None
+    if u.query or u.fragment or "?" in url or "#" in url or port == 0:
+        return None
+    if not re.fullmatch(r"[a-z0-9.\-]+|[0-9a-f:.]+", host) or (":" in host and "[" not in u.netloc):
+        return None
+    if ":" in host:
+        try:
+            ipaddress.IPv6Address(host)
+        except ValueError:
+            return None
+    return u.scheme, host, port
+
+
+def _loopback(host: str) -> bool:
+    return host in SDK_HOSTS
+
+
 def sdk_origin(url: str | None) -> str | None:
-    """scheme://host:port of a Web Print SDK address, for the page's CSP connect-src (None if odd)."""
-    m = re.match(r"^(https?)://([A-Za-z0-9.\-\[\]:]+)(?:/|$)", str(url or DEFAULT_SDK_URL).strip())
-    return f"{m[1]}://{m[2]}".lower() if m else None
+    """scheme://host[:port] of a Web Print SDK address on this computer, for the page's CSP
+    connect-src; None for anything else (the CSP never names another host)."""
+    parts = _sdk_parts(str(url or DEFAULT_SDK_URL).strip())
+    if parts is None or not _loopback(parts[1]):
+        return None
+    scheme, host, port = parts
+    host = f"[{host}]" if ":" in host else host
+    return f"{scheme}://{host}" + (f":{port}" if port is not None else "")
 
 
 def defaults(paper_mm: int = 40, dpi: int = 203, kind: str | None = None) -> dict:
@@ -360,28 +409,59 @@ def _a(n: int) -> str:
     return "an" if str(n)[0] == "8" or n in (11, 18) else "a"
 
 
-def orient(img: Image.Image, opts: dict, dpi: int = 203) -> tuple[Image.Image, int]:
-    """Apply Rotate, then turn 90 deg clockwise if the label is too wide but fits turned.
+def tilt(deg: int) -> int:
+    """How far a rotation is from upright: 0, 90 or 180 degrees."""
+    deg %= 360
+    return min(deg, 360 - deg)
 
-    Returns (image, total rotation in degrees). Raises LabelTooWide with advice for the user.
+
+def orientation(width: int, height: int, opts: dict) -> int | None:
+    """Total clockwise rotation (degrees) a label of this size gets, or None when it is too wide.
+
+    Rotate first. If the label is then wider than the printable width but fits turned and
+    "Rotate labels that are too wide" is on, it gets a quarter turn more: of the two quarter turns
+    the one that ends closer to upright, clockwise on a tie. So Rotate 0 or 180 turns a wide label
+    90 deg clockwise, and Rotate 90 or 270 prints a label that fits as designed upright (0 deg),
+    never upside down. frontend/src/lib/rollfit.js mirrors this rule.
     """
-    deg = opts["rotate"]
-    out = rotate(img, deg)
+    deg = opts["rotate"] % 360
     pw = opts["print_width_dots"]
-    if out.width > pw and opts["auto_rotate"] and out.height <= pw:
-        out = rotate(out, 90)
-        deg = (deg + 90) % 360
-    if out.width > pw:
-        dpmm = dots_per_mm(dpi)
-        paper = opts["paper_mm"]
-        msg = (f"This label is {out.width / dpmm:.1f} mm wide ({out.width} dots) but the printer prints "
-               f"{pw / dpmm:.1f} mm ({pw} dots) on {_a(paper)} {paper} mm roll.")
-        if out.height <= pw:
-            msg += f" Turn on '{LABELS['auto_rotate']}', set Rotate to 90°, or use a {pw / dpmm:g} mm template."
-        else:
-            msg += f" Use a template that is at most {pw / dpmm:g} mm wide."
-        raise LabelTooWide(msg)
-    return out, deg
+    w, h = (height, width) if deg % 180 else (width, height)
+    if w <= pw:
+        return deg
+    if opts["auto_rotate"] and h <= pw:
+        cw, ccw = (deg + 90) % 360, (deg + 270) % 360
+        return cw if tilt(cw) <= tilt(ccw) else ccw
+    return None
+
+
+def too_wide_advice(width: int, height: int, opts: dict, dpi: int = 203) -> str:
+    """Why a label of this size (as designed) does not fit, and what helps (see orientation())."""
+    dpmm = dots_per_mm(dpi)
+    pw, paper, deg = opts["print_width_dots"], opts["paper_mm"], opts["rotate"] % 360
+    shown = height if deg % 180 else width  # its width after Rotate
+    msg = (f"This label is {shown / dpmm:.1f} mm wide ({shown} dots) but the printer prints "
+           f"{pw / dpmm:.1f} mm ({pw} dots) on {_a(paper)} {paper} mm roll.")
+    if width <= pw:  # fits as designed: the printer's Rotate (90 or 270, auto-rotate off) turns it sideways
+        return msg + (f" The printer's Rotate setting ({deg}°) turns it sideways: turn on '{LABELS['auto_rotate']}' "
+                      "(it then prints upright) or set Rotate to 0°.")
+    if height <= pw:  # fits turned
+        tips = [] if opts["auto_rotate"] else [f"turn on '{LABELS['auto_rotate']}'"]
+        if deg % 180 == 0:
+            tips.append("set Rotate to 90°")
+        tips.append(f"use a {pw / dpmm:g} mm template")
+        text = tips[0] if len(tips) == 1 else ", ".join(tips[:-1]) + ", or " + tips[-1]
+        return msg + " " + text[0].upper() + text[1:] + "."
+    return msg + f" Use a template that is at most {pw / dpmm:g} mm wide."
+
+
+def orient(img: Image.Image, opts: dict, dpi: int = 203) -> tuple[Image.Image, int]:
+    """Turn the label as orientation() decides. Returns (image, total rotation in degrees).
+    Raises LabelTooWide with advice for the user."""
+    deg = orientation(img.width, img.height, opts)
+    if deg is None:
+        raise LabelTooWide(too_wide_advice(img.width, img.height, opts, dpi))
+    return rotate(img, deg), deg
 
 
 def _ink(gray: Image.Image, threshold: int) -> Image.Image:

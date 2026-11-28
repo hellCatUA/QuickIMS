@@ -363,8 +363,9 @@ def print_labels(body: PrintIn, db: Session = Depends(get_db), cfg: SystemConfig
 
 
 @router.post("/labels/escpos")
-def escpos_job(body: PrintIn, db: Session = Depends(get_db), cfg: SystemConfig = Depends(get_cfg), user: User = Depends(require_editor)):
-    """The ESC/POS bytes for these labels; the browser sends them (BIXOLON Web Print SDK)."""
+def escpos_job(body: PrintIn, db: Session = Depends(get_db), cfg: SystemConfig = Depends(get_cfg), _u: User = Depends(require_editor)):
+    """The ESC/POS bytes for these labels; the browser sends them (BIXOLON Web Print SDK) and then
+    reports the finished print with POST /api/labels/printed (nothing is recorded here)."""
     refs = Refs(db)
     printer = db.get(Printer, body.printer_id)
     if printer is None or not printer.is_active:
@@ -374,10 +375,23 @@ def escpos_job(body: PrintIn, db: Session = Depends(get_db), cfg: SystemConfig =
     jobs = _jobs(db, refs, cfg, body.targets, body.template_id or printer.default_template_id)
     images = _printer_images(printer, jobs)
     payload = _escpos_bytes(printer, images, body.copies, _escpos_opts(printer))
-    _record_printed(db, jobs, printer, user, body.copies, " via this computer")
-    db.commit()
     return _bytes_response(payload, f"labels-{datetime.now().strftime('%Y%m%d-%H%M%S')}",
                            {"X-Labels": str(len(images) * body.copies)})
+
+
+@router.post("/labels/printed")
+def labels_printed(body: PrintIn, db: Session = Depends(get_db), cfg: SystemConfig = Depends(get_cfg), user: User = Depends(require_editor)):
+    """The browser printed these labels through BIXOLON Web Print SDK (the SDK answered "success"):
+    record them in the item / location history, as /labels/print does for server printers."""
+    printer = db.get(Printer, body.printer_id)
+    if printer is None or not printer.is_active:
+        raise HTTPException(404, "Printer not found")
+    if printer.kind != "escpos_sdk":
+        raise HTTPException(400, "Only printers that print from the browser (BIXOLON Web Print SDK) report prints here")
+    jobs = _jobs(db, Refs(db), cfg, body.targets, body.template_id or printer.default_template_id)
+    _record_printed(db, jobs, printer, user, body.copies, " via this computer")
+    db.commit()
+    return {"ok": True, "labels": len(jobs) * body.copies}
 
 
 class BlankIn(BaseModel):

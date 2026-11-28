@@ -197,6 +197,65 @@ def test_rotation_and_auto_rotate():
     assert "on an 80 mm roll" in str(exc.value)
 
 
+# Item 32x40 - 40 mm roll: 256 x 320 dots, fits the 256-dot window as designed. Rotate 90/270 turn it sideways
+# (320 wide); auto-rotate then turns it back upright, never a second quarter turn the same way (180 deg).
+@pytest.mark.parametrize("rotate,auto,want", [
+    (0, True, 0), (90, True, 0), (180, True, 180), (270, True, 0),
+    (0, False, 0), (90, False, None), (180, False, 180), (270, False, None),
+])
+def test_tall_label_with_rotate(rotate, auto, want):
+    tall = gray_label(256, 320, [(0, 0, 9, 9)])  # mark in the top-left corner
+    o = opts(rotate=rotate, auto_rotate=auto)
+    assert escpos.orientation(256, 320, o) == want
+    if want is None:
+        with pytest.raises(escpos.LabelTooWide) as exc:
+            escpos.build_job([tall], o)
+        assert str(exc.value) == (
+            "This label is 40.0 mm wide (320 dots) but the printer prints 32.0 mm (256 dots) on a 40 mm roll. "
+            f"The printer's Rotate setting ({rotate}°) turns it sideways: turn on 'Rotate labels that are too wide' "
+            "(it then prints upright) or set Rotate to 0°.")
+        return
+    out = rasters(escpos.build_job([tall], o))[0]
+    assert out.size == (576, 320)
+    assert out.crop((160, 0, 416, 320)).getbbox() == {0: (0, 0, 10, 10), 180: (246, 310, 256, 320)}[want]
+    img = render_label(32, 40, next(t for t in PRESETS["roll40"]["templates"] if t["name"] == "Item 32x40 - 40 mm roll")["elements"],
+                       sample_context("item", "Example"), 203, threshold=None)
+    assert escpos.layout_info(img, o)["rotation"] == want
+
+
+# A wide label (50x25 mm, 400 x 200 dots) keeps the turn it always had: 90 deg clockwise from Rotate 0, 270 from 180.
+@pytest.mark.parametrize("rotate,auto,want", [
+    (0, True, 90), (90, True, 90), (180, True, 270), (270, True, 270),
+    (0, False, None), (90, False, 90), (180, False, None), (270, False, 270),
+])
+def test_wide_label_with_rotate(rotate, auto, want):
+    o = opts(rotate=rotate, auto_rotate=auto)
+    assert escpos.orientation(400, 200, o) == want
+    if want is None:
+        with pytest.raises(escpos.LabelTooWide) as exc:
+            escpos.build_job([gray_label(400, 200)], o)
+        assert str(exc.value).endswith("Turn on 'Rotate labels that are too wide', set Rotate to 90°, or use a 32 mm template.")
+    # too wide both ways: only a narrower template helps, whatever Rotate says
+    assert escpos.orientation(400, 400, o) is None
+    assert escpos.too_wide_advice(400, 400, o).endswith("Use a template that is at most 32 mm wide.")
+
+
+def test_too_wide_advice_never_suggests_what_is_already_set():
+    turned = opts(rotate=90, auto_rotate=False)
+    msg = escpos.too_wide_advice(256, 320, turned)
+    assert "set Rotate to 90°" not in msg and "32 mm template" not in msg
+    msg = escpos.too_wide_advice(400, 200, opts(rotate=180, auto_rotate=False))
+    assert "set Rotate to 90°" in msg and "32 mm template" in msg
+
+
+def test_calibrated_flag():
+    assert escpos.defaults()["calibrated"] is False
+    assert escpos.normalize_options({"calibrated": True})["calibrated"] is True
+    assert escpos.normalize_options({"calibrated": "false"})["calibrated"] is False
+    with pytest.raises(escpos.OptionError):
+        escpos.normalize_options({"calibrated": "maybe"})
+
+
 def test_copies_and_cut_modes():
     a, b = gray_label(256, 16, [(0, 0, 3, 3)]), gray_label(256, 24, [(10, 0, 13, 3)])
     ops = escpos.decode_job(escpos.build_job([a, b], opts(), copies=2))
@@ -452,6 +511,105 @@ def test_tcp_printer_closing_early_is_an_error_without_retry(fast):
         p.close()
 
 
+def label_job(copies: int = 1) -> bytes:
+    """A real one-label job (Item 32x20 - 40 mm roll): about 11.5 KB, small enough for our own send buffer."""
+    img = render_label(ITEM_32x20["width_mm"], ITEM_32x20["height_mm"], ITEM_32x20["elements"],
+                       sample_context("item", "Example"), 203, threshold=None)
+    return escpos.build_job([img], opts(), copies=copies)
+
+
+def test_tcp_reset_mid_job_is_an_error(fast):
+    # The whole job is in our send buffer when sendall() returns; the printer hangs up a moment later,
+    # as it does on a real network. That used to be reported as printed.
+    job = label_job()
+    assert 10_000 < len(job) < 20_000
+    for status_check in (True, False):
+        p = FakeSRP(close_after=3000, reset_delay=0.3)
+        try:
+            with pytest.raises(escpos_transport.PrinterTransportError) as exc:
+                escpos_transport.send_tcp("127.0.0.1", p.port, job, status_check=status_check,
+                                          sleep=lambda d: pytest.fail("must not retry after the job started"))
+            msg = exc.value.message
+            assert "closed the connection before the whole job arrived" in msg or "after the job had started" in msg, msg
+            assert "check what was printed" in msg
+        finally:
+            p.close()
+
+
+def test_tcp_printer_that_stops_reading_times_out(fast):
+    job = label_job()
+    p = FakeSRP(stall_after=0)  # accepts, never reads: e.g. out of paper with a full buffer
+    try:
+        t0 = time.monotonic()
+        with pytest.raises(escpos_transport.PrinterTransportError) as exc:
+            escpos_transport.send_tcp("127.0.0.1", p.port, job, timeout=1, status_check=False)
+        assert time.monotonic() - t0 < 5
+        assert "stopped taking data" in exc.value.message and f"of {len(job)} bytes" in exc.value.message
+    finally:
+        p.close()
+
+
+def test_tcp_reset_after_the_whole_job_arrived_is_fine(fast):
+    # a printer that hangs up with a reset when we close: every byte was acknowledged, so the job arrived
+    p = FakeSRP(reset_at_end=True)
+    try:
+        assert escpos_transport.send_tcp("127.0.0.1", p.port, JOB)["status"]["raw"] == "12 12 12"
+        p.wait()
+        assert p.received == [QUERIES + JOB]
+    finally:
+        p.close()
+
+
+def test_tcp_without_the_send_queue_count_keeps_working(fast, monkeypatch):
+    monkeypatch.setattr(escpos_transport, "_OUTQ", None)  # e.g. not Linux: no delivery check, as before
+    p = FakeSRP()
+    try:
+        escpos_transport.send_tcp("127.0.0.1", p.port, JOB)
+        p.wait()
+        assert p.received == [QUERIES + JOB]
+    finally:
+        p.close()
+
+
+def test_connect_errors_say_what_to_check(monkeypatch):
+    calls = []
+
+    def no_answer(*a, **k):
+        calls.append(a)
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr(escpos_transport.socket, "create_connection", no_answer)
+    with pytest.raises(escpos_transport.PrinterTransportError) as exc:
+        escpos_transport.send_tcp("192.168.1.50", 9100, JOB, sleep=lambda d: None)
+    assert len(calls) == 3  # a printer busy with another computer may not answer at first
+    msg = exc.value.message
+    assert msg.startswith("Could not connect to the printer at 192.168.1.50:9100 (no answer). Is the printer switched on")
+    assert "network (Ethernet or Wi-Fi) card" in msg and "address" in msg and "Print its network settings" in msg
+    r = escpos_transport.check_tcp("192.168.1.50", 9100, sleep=lambda d: None)
+    assert r["message"].startswith("Cannot connect to 192.168.1.50:9100 (no answer). Is the printer switched on")
+
+    calls.clear()
+
+    def unreachable(*a, **k):
+        calls.append(a)
+        raise OSError(errno.EHOSTUNREACH, "No route to host")
+
+    monkeypatch.setattr(escpos_transport.socket, "create_connection", unreachable)
+    with pytest.raises(escpos_transport.PrinterTransportError) as exc:
+        escpos_transport.send_tcp("192.168.1.50", 9100, JOB, sleep=lambda d: pytest.fail("no retry: nothing is there"))
+    assert len(calls) == 1
+    assert exc.value.message.startswith("Could not connect to the printer at 192.168.1.50:9100 (No route to host). "
+                                        "Is the printer switched on")
+
+    def refused(*a, **k):
+        raise ConnectionRefusedError(errno.ECONNREFUSED, "Connection refused")
+
+    monkeypatch.setattr(escpos_transport.socket, "create_connection", refused)
+    r = escpos_transport.check_tcp("192.168.1.50", 9100, sleep=lambda d: None)
+    assert r["message"] == ("Cannot connect to 192.168.1.50:9100 (connection refused - is another computer printing, "
+                            "or is it the wrong port or address?)")
+
+
 def test_tcp_check_reports_model_firmware_and_status(fast):
     p = FakeSRP()
     try:
@@ -537,7 +695,8 @@ def test_usb_errors(tmp_path, any_device, monkeypatch):
     missing = str(tmp_path / "lp9")
     with pytest.raises(escpos_transport.PrinterTransportError) as exc:
         escpos_transport.send_usb(missing, JOB)
-    assert exc.value.message == f"No printer at {missing} - is it plugged in and passed into the container?"
+    assert exc.value.message == (f"No printer at {missing} - is it plugged in and switched on, and passed into the "
+                                 "container (USB_PRINTER in docker-compose.yml, see docs/printing.md)?")
     assert escpos_transport.check_usb(missing)["ok"] is False
     dev = tmp_path / "lp0"
     dev.write_bytes(b"")
@@ -555,6 +714,21 @@ def test_usb_errors(tmp_path, any_device, monkeypatch):
 
     monkeypatch.setattr(escpos_transport.os, "open", busy)
     assert "busy" in escpos_transport.check_usb(str(dev))["message"]
+    def cgroup(*a, **k):  # a device node the container's device rules do not allow
+        raise PermissionError(errno.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr(escpos_transport.os, "open", cgroup)
+    assert "device_cgroup_rules" in escpos_transport.check_usb(str(dev))["message"]
+
+    def no_printer(*a, **k):  # USB_PRINTER made the node, the printer is off or unplugged
+        raise OSError(errno.ENODEV, "No such device")
+
+    monkeypatch.setattr(escpos_transport.os, "open", no_printer)
+    assert escpos_transport.check_usb(str(dev))["message"] == (
+        f"No printer is connected at {dev} - is it switched on and plugged into the QuickIMS server?")
+    with pytest.raises(escpos_transport.PrinterTransportError) as exc:
+        escpos_transport.send_usb(str(dev), JOB)
+    assert exc.value.message.startswith(f"No printer is connected at {dev}")
     monkeypatch.setattr(escpos_transport.os, "access", lambda p, m: False)
     assert "No permission" in escpos_transport.check_usb(str(dev))["message"]
 
