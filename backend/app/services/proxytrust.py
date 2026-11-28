@@ -216,8 +216,9 @@ class ProxyMonitor:
         return (
             f"Requests forwarded by {peer} say X-Forwarded-Proto: https, but {peer} is not in FORWARDED_ALLOW_IPS "
             f"({self.trusted.value or 'empty'}), so QuickIMS ignores their forwarded headers: every user appears with "
-            "the proxy's address (10 failed sign-ins for one user name, by anyone, then pause it for everyone), and "
-            "requests count as plain HTTP (cookies stay Secure only at the saved https:// QuickIMS address). If "
+            "the proxy's address (10 failed sign-ins for one user name, or 50 for any names, by anyone, then pause "
+            "local sign-in for everyone), and requests count as plain HTTP (cookies stay Secure only at the saved "
+            "https:// QuickIMS address). If "
             f"{peer} is your reverse proxy, add it to FORWARDED_ALLOW_IPS in .env and run docker compose up -d "
             "(docs/deployment.md, Reverse proxy headers)."
         )

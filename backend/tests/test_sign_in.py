@@ -80,18 +80,48 @@ def test_per_username_limit_holds_with_rotating_addresses(make_app, caplog):
         assert codes == [401] * 10 + [429]
 
 
-def test_per_username_limit_counts_real_accounts_only(make_app):
-    """Made-up names (cheap: no password hash to check) must not crowd the real account out of the table."""
+def test_per_username_limit_does_not_tell_which_usernames_exist(make_app, monkeypatch):
+    """The per-username pause and the time an answer takes are the same for an existing local account and for a
+    made-up name: neither tells an attacker which usernames to guess passwords for."""
     from app.routers import auth
 
+    checked = []
+    verify = auth.verify_password
+    monkeypatch.setattr(auth, "verify_password", lambda password, stored: checked.append(stored) or verify(password, stored))
     app = make_app(ADMIN)
     proxied = ProxyHeadersMiddleware(app, trusted_hosts="*")
     with TestClient(proxied) as c:
-        for n in range(40):
-            assert _login(c, username="nobody", password="x" * 8, **{"X-Forwarded-For": f"203.0.113.{n}"}).status_code == 401
-        assert "nobody" not in auth._user_throttle._hits
-        for n in range(5):
-            _login(c, password="wrong-pass-1", **{"X-Forwarded-For": f"198.51.100.{n}"})
+        answers = {}
+        for name in ("admin", "nobody"):
+            codes = [_login(c, username=name, password="wrong-pass-1", **{"X-Forwarded-For": f"203.0.{n % 3}.{n}"}).status_code
+                     for n in range(30)]
+            assert codes == [401] * 30, name
+            r = _login(c, username=name, password="wrong-pass-1", **{"X-Forwarded-For": "198.51.100.9"})
+            answers[name] = (r.status_code, r.json()["detail"])
+        assert answers["admin"] == answers["nobody"] and answers["admin"][0] == 429
+    # a password hash was checked for every attempt, also for the name without an account
+    assert len(checked) == 60 and checked.count(auth._NO_ACCOUNT_HASH) == 30
+
+
+def test_per_address_limit_across_usernames(make_app):
+    """One address cannot try name after name: 50 failures (any names) pause sign-in there for new browsers."""
+    app = make_app(ADMIN)
+    proxied = ProxyHeadersMiddleware(app, trusted_hosts="127.0.0.1,172.16.0.0/12")
+    with TestClient(proxied, client=("172.18.0.1", 50000)) as c, TestClient(proxied, client=("172.18.0.1", 50001)) as known:
+        xff = {"X-Forwarded-For": "198.51.100.5"}
+        assert _login(known, **xff).status_code == 200  # a browser that signed in from there before
+        codes = [_login(c, username=f"user{n}", password="wrong-pass-1", **xff).status_code for n in range(50)]
+        assert codes == [401] * 50
+        r = _login(c, username="user99", **xff)
+        assert r.status_code == 429 and "from this address" in r.json()["detail"]
+        assert _login(c, **xff).status_code == 429  # the right password too, in a new browser
+        assert _login(known, **{**xff, "Origin": "http://testserver"}).status_code == 200  # the known browser
+        assert _login(c, **{"X-Forwarded-For": "198.51.100.6"}).status_code == 200  # another address
+
+
+def test_made_up_names_cannot_crowd_a_real_account_out(make_app):
+    from app.routers import auth
+
     throttle = auth._Throttle(limit=30, window=900.0)
     throttle.MAX_KEYS = 10
     for _ in range(5):

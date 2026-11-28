@@ -23,7 +23,7 @@ def _fresh_sign_in_throttles():
     """The sign-in throttles live in the process (like in the server): start every test without failures."""
     from app.routers import auth
 
-    for throttle in (auth._throttle, auth._user_throttle):
+    for throttle in (auth._throttle, auth._addr_throttle, auth._user_throttle):
         throttle._hits.clear()
     auth._user_warned.clear()
     # so do the sign-in window's codes and states (auth/handoff.py)

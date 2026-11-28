@@ -294,12 +294,18 @@ class _Throttle:
 # Per address and username: a person who mistypes. Its address comes from X-Forwarded-For, which a
 # client can forge when FORWARDED_ALLOW_IPS trusts more than the proxy hop.
 _throttle = _Throttle(limit=10, window=600.0)
-# Per local account, from any address: limits guessing however many (or forged) addresses are used.
+# Per address, any usernames: one address cannot try name after name (each try costs a password hash).
+_addr_throttle = _Throttle(limit=50, window=600.0)
+# Per username, from any address: limits guessing however many (or forged) addresses are used.
 # Browsers that signed in as that user before are let through (the known-browser cookie), so an attack
 # cannot lock the administrator out of the local account that still works when single sign-on breaks.
-# Only names of existing accounts are counted: made-up names cannot crowd the real ones out.
+# Every name is counted, existing or not, and a name without an account costs a password hash too: neither
+# the answer nor the time tells which usernames exist. The table keeps the names with the most failures
+# when it is full, so made-up names cannot crowd a real one out (_Throttle.fail).
 _user_throttle = _Throttle(limit=30, window=900.0)
 _user_warned: dict[str, float] = {}
+# what a username without a local account is checked against: a password nobody knows
+_NO_ACCOUNT_HASH = hash_password(secrets.token_urlsafe(24))
 
 KNOWN_COOKIE = "qims_known"
 _KNOWN_PATH = "/api/auth/login"  # sent with sign-in requests only
@@ -345,18 +351,25 @@ def local_login(body: LocalLogin, request: Request, db: Session = Depends(get_db
     if not cfg["local_login"]:
         raise HTTPException(403, "Local sign-in is disabled. Use single sign-on.")
     name = body.username.strip().lower()  # one key per account, however the name is spelled
-    ip_key = f"{_client_ip(request)}|{name}"
+    ip = _client_ip(request)
+    ip_key = f"{ip}|{name}"
+    known = name in known_usernames(request)
     if _throttle.blocked(ip_key):
         raise HTTPException(429, "Too many failed attempts. Wait a few minutes.")
-    if _user_throttle.blocked(name) and name not in known_usernames(request):
+    if _addr_throttle.blocked(ip) and not known:
+        raise HTTPException(429, "Too many failed attempts from this address. Wait a few minutes.")
+    if _user_throttle.blocked(name) and not known:
         raise HTTPException(
             429, "Too many failed attempts for this username. Wait a few minutes, or sign in from a browser "
                  "that signed in with it before."
         )
     user = db.scalar(select(User).where(User.subject == f"local:{body.username.strip()}"))
-    if user is None or not user.is_active or not verify_password(body.password, user.password_hash):
+    stored = user.password_hash if user is not None and user.password_hash else _NO_ACCOUNT_HASH
+    password_ok = verify_password(body.password, stored) and user is not None
+    if user is None or not user.is_active or not password_ok:
         _throttle.fail(ip_key)
-        if user is not None and _user_throttle.fail(name) >= _user_throttle.limit:
+        _addr_throttle.fail(ip)
+        if _user_throttle.fail(name) >= _user_throttle.limit and user is not None:
             now = time.monotonic()
             if now - _user_warned.get(name, -_user_throttle.window) >= _user_throttle.window:
                 if len(_user_warned) > 1000:

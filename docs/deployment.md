@@ -98,8 +98,8 @@ docker network inspect quickims_default --format '{{(index .IPAM.Config 0).Gatew
 ```
 
 If the proxy's address is not trusted, QuickIMS ignores these headers: everyone shares the proxy's
-address (10 failed sign-ins for one user name, by anyone, then pause it for everyone), and HTTPS
-requests count as plain HTTP (cookies stay `Secure` only at the saved `https://` QuickIMS address).
+address (10 failed sign-ins for one user name, or 50 for any names, by anyone, then pause local
+sign-in for everyone), and HTTPS requests count as plain HTTP (cookies stay `Secure` only at the saved `https://` QuickIMS address).
 Administration → System and the log then name the address: "Requests forwarded by 172.18.0.1 say
 X-Forwarded-Proto: https, but 172.18.0.1 is not in FORWARDED_ALLOW_IPS". Add it in `.env` and run
 `docker compose up -d`.
@@ -153,10 +153,19 @@ Infrastructure-only variables, also set in `.env`:
   `https://inventory.example.com/login?manual=1`. After *Sign out* the page shows the form anyway.
   Or set `SSO_AUTO_LOGIN=false` in `.env` and run `docker compose up -d`.
 - **"Too many failed attempts"**: 10 failed sign-ins for one user name from one address pause that
-  user name there for up to 10 minutes. 30 failed sign-ins for one local account within 15 minutes, from
-  any addresses, pause the account for up to 15 minutes in every browser that never signed in with
-  it (the log says "Local sign-in as '…' is paused"); a browser that signed in with it before still
-  gets in. Wait, or run `docker compose restart quickims` (the counts are kept in memory only).
+  user name there for up to 10 minutes, and 50 from one address, whatever the user names, pause local
+  sign-in from that address. 30 failed sign-ins for one user name within 15 minutes, from any
+  addresses, pause that name for up to 15 minutes in every browser that never signed in with it (for
+  an existing account the log says "Local sign-in as '…' is paused"); a browser that signed in with it
+  before still gets in. Names without an account are counted and answered the same way (and take as
+  long), so the answers do not tell which user names exist. Wait, or run
+  `docker compose restart quickims` (the counts are kept in memory only).
+- **What that pause costs**: anyone who can open the sign-in page and knows or guesses a local user
+  name can keep it paused for new browsers with 30 wrong passwords every 15 minutes. A new device, a
+  cleared browser and QuickIMS inside Nextcloud (the frame keeps cookies of its own) then cannot sign
+  in with that name until the attempts stop. Use a browser that signed in with it before, or single
+  sign-on; a local administrator name that is hard to guess (it is chosen in First Setup) makes this
+  harder; the log line names the last address, which you can block in the proxy.
 - Lost the password, or local sign-in is off: set `ADMIN_USERNAME` and `ADMIN_PASSWORD` (and
   `LOCAL_LOGIN=true` if you had disabled local sign-in), run `docker compose up -d`, sign in, fix the
   problem, remove the variables again.
