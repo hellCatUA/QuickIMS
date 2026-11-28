@@ -11,7 +11,9 @@ from __future__ import annotations
 import io
 import socket
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageChops
+
+from .render import to_mono
 
 
 def to_png(img: Image.Image) -> bytes:
@@ -30,9 +32,10 @@ def to_pdf(images: list[Image.Image], dpi: int) -> bytes:
 
 
 def _gfa(img: Image.Image) -> tuple[int, int, str]:
-    mono = img.convert("1")
+    # Threshold, never dither (convert("1") would speckle anti-aliased text edges).
+    mono = to_mono(img)
     # In PIL mode "1" a set bit is white; ZPL wants set bits = black.
-    inverted = ImageOps.invert(mono.convert("L")).convert("1")
+    inverted = ImageChops.invert(mono)
     data = inverted.tobytes()  # rows are padded to whole bytes
     bytes_per_row = (mono.width + 7) // 8
     return len(data), bytes_per_row, data.hex().upper()

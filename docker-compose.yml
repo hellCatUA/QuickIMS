@@ -34,6 +34,13 @@ services:
       # Recovery: creates/resets this local administrator at every start.
       ADMIN_USERNAME: ${ADMIN_USERNAME:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      # USB printer on this server (BIXOLON SRP "USB on the QuickIMS server"): numeric group(s)
+      # that may write to the device, comma-separated. Check on the host with
+      #   stat -c %g /dev/usb/lp0      (often 7 = lp)
+      # and uncomment `devices:` below as well.
+      # EXTRA_GIDS: "7"
+    # devices:
+    #   - "/dev/usb/lp0:/dev/usb/lp0"
     # If the container cannot reach Nextcloud by its public name (hairpin NAT, Tailscale
     # MagicDNS), point that name at the Docker host, where the reverse proxy listens:
     # extra_hosts:

@@ -27,10 +27,12 @@ class SecurityHeaders(BaseHTTPMiddleware):
         response = await call_next(request)
         cfg = request.app.state.config.get()
         ancestors = " ".join(cfg.frame_ancestors)
+        # + the BIXOLON Web Print SDK service of escpos_sdk printers (the page posts print jobs to it)
+        connect = " ".join(["'self'", *getattr(request.app.state, "connect_origins", ())])
         if "content-security-policy" not in response.headers:
             response.headers["Content-Security-Policy"] = (
                 "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; "
-                "img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; "
+                f"img-src 'self' data: blob:; media-src 'self' blob:; connect-src {connect}; font-src 'self' data:; "
                 "worker-src 'self' blob:; manifest-src 'self'; frame-src 'self' blob:; object-src 'none'; "
                 f"base-uri 'self'; form-action 'self'; frame-ancestors {ancestors}"
             )
@@ -65,6 +67,8 @@ def create_app(boot: BootSettings | None = None) -> FastAPI:
     app.state.engine = engine
     app.state.SessionLocal = SessionLocal
     app.state.config = config
+    with SessionLocal() as db:
+        app.state.connect_origins = labels.sdk_origins(db)
 
     cfg = config.get()
     if not cfg["setup_completed"]:

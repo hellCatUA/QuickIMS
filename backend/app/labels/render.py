@@ -5,7 +5,8 @@ Template format (all positions/sizes in millimetres, text sizes in points)::
     {"width_mm": 50, "height_mm": 25, "elements": [
       {"type": "qr", "x": 1.5, "y": 1.5, "size": 22, "data": "{{code}}", "ecc": "M", "quiet": 1},
       {"type": "text", "x": 25, "y": 2, "w": 24, "h": 10, "text": "{{name}}", "size": 9,
-       "bold": true, "align": "left", "valign": "top", "max_lines": 2, "font": "sans"},
+       "bold": true, "align": "left", "valign": "top", "max_lines": 2, "font": "sans",
+       "shrink": true, "min_size": 6},
       {"type": "code128", "x": 25, "y": 18, "w": 24, "h": 5, "data": "{{code}}"},
       {"type": "line", "x": 25, "y": 13, "w": 24, "h": 0, "thickness": 0.3},
       {"type": "rect", "x": 0.5, "y": 0.5, "w": 49, "h": 24, "thickness": 0.3, "fill": false}
@@ -188,7 +189,8 @@ def _draw_text(img: Image.Image, el: dict, ctx: dict, dpi: int) -> None:
     if el.get("bold"):
         family += "-bold"
     px = max(4, int(round(_num(el, "size", 8) * dpi / 72)))
-    min_px = max(4, int(round(4 * dpi / 72)))
+    # "min_size" (pt): shrink long text no further than this, then cut it with "…" (default 4 pt)
+    min_px = max(4, int(round(max(1.0, _num(el, "min_size", 4)) * dpi / 72)))
     max_lines_cfg = int(_num(el, "max_lines", 0))
     shrink = el.get("shrink", True)
     while True:
@@ -255,7 +257,28 @@ def validate_template(width_mm: Any, height_mm: Any, elements: Any) -> list[dict
     return clean
 
 
-def render_label(width_mm: float, height_mm: float, elements: list[dict], ctx: dict, dpi: int = 203) -> Image.Image:
+DEFAULT_THRESHOLD = 140
+
+
+def to_mono(img: Image.Image, threshold: int = DEFAULT_THRESHOLD) -> Image.Image:
+    """1-bit image by a fixed threshold, never dithered: pixels darker than ``threshold`` turn black.
+
+    ``Image.convert("1")`` would Floyd-Steinberg-dither the anti-aliased edges of text into
+    speckles; a plain threshold keeps text and codes crisp on thermal printers.
+    """
+    if img.mode == "1":
+        return img
+    if "A" in img.getbands():  # flatten transparency onto white paper
+        flat = Image.new("RGBA", img.size, (255, 255, 255, 255))
+        flat.alpha_composite(img.convert("RGBA"))
+        img = flat
+    return img.convert("L").point(lambda v: 0 if v < threshold else 255, mode="1")
+
+
+def render_label(width_mm: float, height_mm: float, elements: list[dict], ctx: dict, dpi: int = 203,
+                 *, threshold: int | None = DEFAULT_THRESHOLD) -> Image.Image:
+    """Draw a label. Returns a 1-bit image, or the anti-aliased grayscale ("L") drawing when
+    ``threshold`` is None (the ESC/POS output applies the printer's own threshold later)."""
     W, H = mm2px(width_mm, dpi), mm2px(height_mm, dpi)
     if W <= 0 or H <= 0:
         raise LabelError("Invalid label size")
@@ -272,7 +295,9 @@ def render_label(width_mm: float, height_mm: float, elements: list[dict], ctx: d
             _draw_line(img, el, dpi)
         elif kind == "rect":
             _draw_rect(img, el, dpi)
-    return img.point(lambda v: 0 if v < 140 else 255, mode="1")
+    if threshold is None:
+        return img
+    return to_mono(img, threshold)
 
 
 def rotate(img: Image.Image, degrees: int) -> Image.Image:

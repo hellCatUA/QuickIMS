@@ -6,11 +6,13 @@ Received -> Installed -> RMA -> Shipped, plus hand-over to people and consumable
 
 from __future__ import annotations
 
+import copy
 import logging
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from ..labels.presets import PRESETS
 from ..models import Category, ItemType, LabelTemplate, LocationType, Status, Workflow
 from .workflows import normalize_options
 
@@ -58,6 +60,13 @@ def seed_if_empty(db: Session, preset: str = "lifecycle") -> bool:
     t_blank = LabelTemplate(name="Blank QR 50x25", target="blank", width_mm=50, height_mm=25, elements=BLANK_LABEL, is_default=True)
     t_small = LabelTemplate(name="Small 30x20", target="any", width_mm=30, height_mm=20, elements=SMALL_LABEL)
     db.add_all([t_item, t_loc, t_blank, t_small])
+    # 32 mm wide templates for a 40 mm roll (BIXOLON SRP-S300); not default - Settings -> Labels
+    # or the setup wizard can make them the defaults (POST /api/label-templates/presets).
+    db.add_all([
+        LabelTemplate(name=t["name"], target=t["target"], width_mm=t["width_mm"], height_mm=t["height_mm"],
+                      elements=copy.deepcopy(t["elements"]), is_default=False)
+        for t in PRESETS["roll40"]["templates"]
+    ])
 
     # Location types
     lt = {}
