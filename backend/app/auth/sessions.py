@@ -79,6 +79,24 @@ def delete_user_sessions(db: Session, user_id: int) -> None:
     db.commit()
 
 
+def _mark_partitioned(response: Response, name: str) -> None:
+    """Add the ``Partitioned`` attribute to the Set-Cookie header just written for ``name``.
+
+    Starlette's ``partitioned=True`` needs Python 3.14 (``http.cookies`` learned the attribute
+    there) and raises ValueError on older versions - the Docker image runs Python 3.13, so every
+    sign-in over HTTPS failed with a 500. Browsers read it as a plain attribute, so we append it
+    ourselves and get the same header on every Python version.
+    """
+    prefix = f"{name}=".encode("latin-1")
+    for i in range(len(response.raw_headers) - 1, -1, -1):
+        key, value = response.raw_headers[i]
+        if key == b"set-cookie" and value.startswith(prefix):
+            if b"; partitioned" not in value.lower():
+                response.raw_headers[i] = (key, value + b"; Partitioned")
+            return
+    raise RuntimeError(f"Set-Cookie header for {name} not found")  # pragma: no cover - set just above
+
+
 def set_cookie(response: Response, name: str, value: str, cfg: SystemConfig, request: Request, max_age: int) -> None:
     attrs = cfg.cookie_attrs(request_is_https(request))
     response.set_cookie(
@@ -89,11 +107,13 @@ def set_cookie(response: Response, name: str, value: str, cfg: SystemConfig, req
         httponly=True,
         secure=attrs["secure"],
         samesite=attrs["samesite"],
-        partitioned=attrs["partitioned"],
     )
+    if attrs["partitioned"]:
+        _mark_partitioned(response, name)
 
 
 def clear_cookie(response: Response, name: str, cfg: SystemConfig, request: Request) -> None:
+    # A partitioned cookie is only removed by a Set-Cookie that is partitioned as well.
     attrs = cfg.cookie_attrs(request_is_https(request))
     response.delete_cookie(
         name,
@@ -101,5 +121,6 @@ def clear_cookie(response: Response, name: str, cfg: SystemConfig, request: Requ
         httponly=True,
         secure=attrs["secure"],
         samesite=attrs["samesite"],
-        partitioned=attrs["partitioned"],
     )
+    if attrs["partitioned"]:
+        _mark_partitioned(response, name)
