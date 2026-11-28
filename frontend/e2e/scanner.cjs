@@ -293,7 +293,7 @@ const allEnd = (cmds, ch) => cmds.length > 0 && cmds.every((c) => c.endsWith(ch)
 // setup
 // ================================================================================================
 async function setup(page) {
-  await page.goto(BASE + '/login')
+  await page.goto(BASE + '/login?manual=1') // the local form also where single sign-on signs in automatically
   await page.fill('#u', process.env.USER || 'admin')
   await page.fill('#p', process.env.PASS || 'correct-horse-1')
   await page.click('button[type=submit]')

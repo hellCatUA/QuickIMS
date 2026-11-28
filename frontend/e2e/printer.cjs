@@ -345,7 +345,7 @@ async function api(page, method, url, body) {
   }, { method, url, body })
 }
 async function login(page) {
-  await page.goto(BASE + '/login')
+  await page.goto(BASE + '/login?manual=1') // the local form also where single sign-on signs in automatically
   await page.fill('#u', USER)
   await page.fill('#p', PASS)
   await page.click('button[type=submit]')
