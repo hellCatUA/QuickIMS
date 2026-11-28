@@ -103,3 +103,51 @@ def test_secret_never_returned(admin):
     # empty value in a form keeps the stored secret
     admin.put("/api/admin/system", json={"changes": {"oidc_client_secret": ""}})
     assert admin.get("/api/admin/system").json()["settings"]["oidc_client_secret"]["is_set"] is True
+
+
+def _set_cookie_headers(response, name):
+    return [v for k, v in response.headers.multi_items() if k == "set-cookie" and v.startswith(f"{name}=")]
+
+
+def test_sign_in_cycle_over_https(make_app):
+    """Behind the reverse proxy (X-Forwarded-Proto: https) the session cookie is Secure,
+    SameSite=None and Partitioned. Starlette only writes Partitioned on Python 3.14+ and raised
+    on 3.13 (the Docker image), so setup, sign-in and sign-out all failed with a 500."""
+    app = make_app()
+    with TestClient(app, base_url="https://inv.example.com", raise_server_exceptions=True) as c:
+        r = c.post("/api/setup/admin", json={"token": app.state.boot.setup_token, "username": "https-admin", "password": PASSWORD})
+        assert r.status_code == 200, r.text
+        (cookie,) = _set_cookie_headers(r, "qims_session")
+        attrs = [a.strip().lower() for a in cookie.split(";")]
+        for wanted in ("secure", "httponly", "samesite=none", "partitioned", "path=/"):
+            assert wanted in attrs, cookie
+        me = c.get("/api/me")
+        assert me.status_code == 200 and me.json()["role"] == "admin"
+        c.headers["X-CSRF-Token"] = me.json()["csrf_token"]
+
+        out = c.post("/api/auth/logout")
+        assert out.status_code == 200, out.text
+        (gone,) = _set_cookie_headers(out, "qims_session")
+        assert "partitioned" in gone.lower() and "max-age=0" in gone.lower()
+        assert c.get("/api/me").status_code == 401
+
+        assert c.post("/api/auth/login", json={"username": "https-admin", "password": "wrong-pass-1"}).status_code == 401
+        r = c.post("/api/auth/login", json={"username": "https-admin", "password": PASSWORD})
+        assert r.status_code == 200, r.text
+        assert "partitioned" in _set_cookie_headers(r, "qims_session")[0].lower()
+        assert c.get("/api/me").status_code == 200
+
+
+def test_cookie_attributes_follow_settings_over_https(make_app):
+    app = make_app({"COOKIE_PARTITIONED": "false"})
+    with TestClient(app, base_url="https://inv.example.com") as c:
+        r = c.post("/api/setup/admin", json={"token": app.state.boot.setup_token, "username": "cookie-admin", "password": PASSWORD})
+        assert r.status_code == 200, r.text
+        (cookie,) = _set_cookie_headers(r, "qims_session")
+        assert "partitioned" not in cookie.lower() and "samesite=none" in cookie.lower() and "secure" in cookie.lower()
+    app = make_app({"COOKIE_SAMESITE": "lax"})  # same data dir: the administrator above exists
+    with TestClient(app, base_url="https://inv.example.com") as c:
+        r = c.post("/api/auth/login", json={"username": "cookie-admin", "password": PASSWORD})
+        assert r.status_code == 200, r.text
+        (cookie,) = _set_cookie_headers(r, "qims_session")
+        assert "partitioned" not in cookie.lower() and "samesite=lax" in cookie.lower()
