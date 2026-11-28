@@ -17,7 +17,8 @@ ASSET = "assets/index-abc123.js"
 
 
 @pytest.fixture
-def web(tmp_path, make_app):  # make_app: clean environment
+def web(tmp_path, make_app, monkeypatch):  # make_app: clean environment
+    monkeypatch.delenv("API_DOCS", raising=False)
     static = tmp_path / "static"
     (static / "assets").mkdir(parents=True)
     (static / "index.html").write_text("<!doctype html><title>QuickIMS</title><div id=app></div>")
