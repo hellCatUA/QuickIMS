@@ -1,15 +1,20 @@
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import sqlite3
+import stat
 import tarfile
 import tempfile
+import time
+from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from functools import cached_property
+from typing import Any, BinaryIO, Iterator
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -25,6 +30,7 @@ from ..services import importer
 from ..services.sysconfig import SystemConfig
 from ..services.users import active_admin_count, user_dict
 
+log = logging.getLogger("quickims.backup")
 router = APIRouter(prefix="/api/admin")
 
 
@@ -32,6 +38,7 @@ router = APIRouter(prefix="/api/admin")
 
 def _system_payload(request: Request, cfg: SystemConfig) -> dict:
     attrs = cfg.cookie_attrs(request.url.scheme == "https")
+    proxy = request.app.state.proxy_monitor.report(request.scope, cfg["public_url"])
     return {
         "settings": cfg.admin_dict(),
         "derived": {
@@ -42,6 +49,12 @@ def _system_payload(request: Request, cfg: SystemConfig) -> dict:
             if cfg["nextcloud_url"] else "",
             "detected_url": str(request.base_url).rstrip("/"),
             "request_scheme": request.url.scheme,
+            # reverse proxy trust (FORWARDED_ALLOW_IPS): what is trusted, where that came from, proxies
+            # whose headers were ignored, and what this request looked like
+            "proxy": proxy,
+            # [{code, message}] to show as warnings on this page (codes: proxy_not_trusted,
+            # proxy_headers_ignored, proxy_trusts_everyone, request_not_https)
+            "warnings": list(proxy["warnings"]),
         },
     }
 
@@ -158,27 +171,150 @@ def _sqlite_path(request: Request) -> str:
     return url[len("sqlite:///"):]
 
 
+_BLOCK = tarfile.BLOCKSIZE  # 512
+_RECORD = tarfile.RECORDSIZE  # 10240: tar pads the archive to whole records
+_CHUNK = 1024 * 1024
+
+
+@dataclass
+class _Member:
+    info: tarfile.TarInfo
+    path: str | None = None  # regular file to read while streaming
+    fileobj: BinaryIO | None = None  # or an already open file (the database snapshot)
+
+    @cached_property
+    def header(self) -> bytes:
+        return self.info.tobuf(tarfile.PAX_FORMAT, "utf-8", "surrogateescape")
+
+    @property
+    def length(self) -> int:
+        return len(self.header) + self.info.size + (-self.info.size % _BLOCK)
+
+
+def _info(name: str, st: os.stat_result, kind: bytes) -> tarfile.TarInfo:
+    info = tarfile.TarInfo(name)
+    info.type = kind
+    info.mode = stat.S_IMODE(st.st_mode)
+    info.mtime = int(st.st_mtime)
+    info.uid, info.gid = st.st_uid, st.st_gid
+    info.size = st.st_size if kind == tarfile.REGTYPE else 0
+    return info
+
+
+def _attachment_members(root: str) -> list[_Member]:
+    """attachments/ as tar members: directories and regular files only (no links, sockets, ...)."""
+    members = [_Member(_info("attachments", os.lstat(root), tarfile.DIRTYPE))]
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames.sort()
+        rel = os.path.relpath(dirpath, root)
+        prefix = "attachments" if rel == "." else f"attachments/{rel.replace(os.sep, '/')}"
+        for name in list(dirnames):
+            st = os.lstat(os.path.join(dirpath, name))
+            if stat.S_ISDIR(st.st_mode):
+                members.append(_Member(_info(f"{prefix}/{name}", st, tarfile.DIRTYPE)))
+            else:
+                dirnames.remove(name)
+        for name in sorted(filenames):
+            path = os.path.join(dirpath, name)
+            st = os.lstat(path)
+            if stat.S_ISREG(st.st_mode):
+                members.append(_Member(_info(f"{prefix}/{name}", st, tarfile.REGTYPE), path=path))
+            else:
+                log.warning("Backup skips %s (not a regular file)", path)
+    return members
+
+
+def _archive_size(members: list[_Member]) -> int:
+    size = sum(m.length for m in members) + 2 * _BLOCK
+    return size + (-size % _RECORD)
+
+
+def _stream_tar(members: list[_Member], workdir: str, total: int) -> Iterator[bytes]:
+    """The tar archive, produced while it is sent: the first bytes leave within moments however large
+    the attachments folder is, so a reverse proxy's read timeout (NPM: 90 s) never fires."""
+    sent = 0
+    started = time.monotonic()
+    try:
+        for m in members:
+            yield m.header
+            sent += len(m.header)
+            if m.info.type == tarfile.REGTYPE:
+                left = m.info.size
+                try:
+                    f = m.fileobj or open(m.path, "rb")  # noqa: SIM115 - closed below
+                except OSError as exc:  # deleted since the listing: keep the archive readable
+                    log.warning("Backup: %s is gone (%s); stored as zeros", m.path, exc)
+                    f = None
+                try:
+                    while left > 0 and f is not None:
+                        chunk = f.read(min(_CHUNK, left))
+                        if not chunk:
+                            break  # shrank since the listing
+                        left -= len(chunk)
+                        sent += len(chunk)
+                        yield chunk
+                finally:
+                    if f is not None:
+                        f.close()
+                while left > 0:
+                    pad = min(_CHUNK, left)
+                    left -= pad
+                    sent += pad
+                    yield bytes(pad)
+                pad = -m.info.size % _BLOCK
+                if pad:
+                    sent += pad
+                    yield bytes(pad)
+        yield bytes(total - sent)  # two zero blocks, then up to a whole record
+        log.info("Backup sent: %d files, %.1f MB in %.1f s", sum(1 for m in members if m.info.type == tarfile.REGTYPE),
+                 total / 1e6, time.monotonic() - started)
+    finally:
+        for m in members:
+            if m.fileobj is not None and not m.fileobj.closed:
+                m.fileobj.close()
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
 @router.get("/backup")
-def backup(request: Request, background: BackgroundTasks, include_files: bool = True, _u: User = Depends(require_admin)):
-    """Consistent snapshot of the database (and attachments) as .tar.gz."""
+def backup(request: Request, include_files: bool = True, user: User = Depends(require_admin)):
+    """Consistent snapshot of the database (and the attachments) as a .tar archive, streamed.
+
+    The database is copied with SQLite's online backup first; the attachments are read while the
+    archive is sent. Photos and PDFs are compressed already, so the archive is not gzipped.
+    """
     boot = request.app.state.boot
     workdir = tempfile.mkdtemp(dir=boot.tmp_dir)
-    background.add_task(shutil.rmtree, workdir, True)
-    snapshot = os.path.join(workdir, "quickims.db")
-    src = sqlite3.connect(_sqlite_path(request))
-    dst = sqlite3.connect(snapshot)
     try:
-        src.backup(dst)
-    finally:
-        dst.close()
-        src.close()
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    archive = os.path.join(workdir, f"quickims-backup-{stamp}.tar.gz")
-    with tarfile.open(archive, "w:gz") as tar:
-        tar.add(snapshot, arcname="quickims.db")
+        snapshot = os.path.join(workdir, "quickims.db")
+        src = sqlite3.connect(_sqlite_path(request))
+        dst = sqlite3.connect(snapshot)
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+            src.close()
+        db_file = open(snapshot, "rb")  # noqa: SIM115 - closed by _stream_tar
+        # Linux keeps an open file readable after it is deleted: nothing is left in tmp/ even if the
+        # download is cancelled (elsewhere the folder is removed when the stream ends).
+        shutil.rmtree(workdir, ignore_errors=True)
+        st = os.fstat(db_file.fileno())
+        info = _info("quickims.db", st, tarfile.REGTYPE)
+        info.mtime = int(time.time())
+        members = [_Member(info, fileobj=db_file)]
         if include_files and boot.attachments_dir.exists():
-            tar.add(boot.attachments_dir, arcname="attachments")
-    return FileResponse(archive, media_type="application/gzip", filename=os.path.basename(archive))
+            members += _attachment_members(str(boot.attachments_dir))
+    except BaseException:
+        shutil.rmtree(workdir, ignore_errors=True)
+        raise
+    total = _archive_size(members)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    name = f"quickims-backup-{stamp}.tar" if include_files else f"quickims-database-{stamp}.tar"
+    log.info("Backup for %s: %d entries, %.1f MB", user.username, len(members), total / 1e6)
+    return StreamingResponse(
+        _stream_tar(members, workdir, total),
+        media_type="application/x-tar",
+        headers={"Content-Disposition": f'attachment; filename="{name}"', "Content-Length": str(total)},
+    )
 
 
 # ---- import ------------------------------------------------------------------------------------

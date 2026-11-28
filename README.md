@@ -184,6 +184,10 @@ BASE=http://127.0.0.1:8000 USER=admin PASS=correct-horse-1 PRINTER_PORT=8891 nod
 BASE=http://127.0.0.1:8000 USER=admin PASS=correct-horse-1 node e2e/scanner.cjs
 ```
 
+```bash
+BASE=http://127.0.0.1:8000 QUICKIMS_USER=admin PASS=correct-horse-1 node e2e/proxy-down.cjs
+```
+
 - `tour.cjs` opens every page and runs Receive, Audit, Consume and a CSV import. It names what it adds
   (a location, items, an unreachable printer, which it deletes again) anew on every run, so it can run
   again on the same instance.
@@ -192,6 +196,15 @@ BASE=http://127.0.0.1:8000 USER=admin PASS=correct-horse-1 node e2e/scanner.cjs
   and expects nothing on `PRINTER_PORT + 2`. At the end it deletes **every printer that points at
   `PRINTER_HOST:PRINTER_PORT`**, also ones it did not create. On an instance that is not set up yet,
   give `TOKEN=<setup token>` as well: it then runs First Setup with the SRP-S300 itself.
+- `proxy-down.cjs` checks QuickIMS being down behind a reverse proxy that answers 502 itself: scans
+  are looked up on the device and queued, then sent once QuickIMS is back; a reload opens the saved
+  app; errors without a JSON detail get readable messages. It imitates the proxy in the browser, or,
+  with `DOWN_CMD` and `UP_CMD` (shell commands that stop and start QuickIMS), uses a real one at an
+  `https://` `BASE` whose certificate the browser trusts (`CHROME_ARGS` adds Chromium arguments).
+- `scanner.cjs` drives the scanner pages with the simulated Honeywell scanner of
+  `e2e/honeywell-sim.js`: `SECTIONS=sounds,photo` runs only some sections, `VARIANT=0` skips the second
+  run with the other reply framing, `SIM_OPTS='{"chunkSize":1}'` passes simulator options.
+
 Sign-in and First Setup paths that must not be a dead end (an administrator that already exists,
 Sign out with "Sign in automatically", the local account during automatic sign-in), on another
 instance that is **not set up yet**, opened at an http:// address:
@@ -211,9 +224,6 @@ BASE=http://127.0.0.1:8000 QUICKIMS_USER=admin PASS=correct-horse-1 FRAME_PORT=8
   starting fails anyway), that only a frame is in embedded mode and "Open in new tab" drops
   `?embedded=1`, and that Copy works inside the frame. Single sign-on inside Nextcloud on another
   site (the sign-in window) needs HTTPS and an identity provider; it is not covered here.
-- `scanner.cjs` drives the scanner pages with the simulated Honeywell scanner of
-  `e2e/honeywell-sim.js`: `SECTIONS=sounds,photo` runs only some sections, `VARIANT=0` skips the second
-  run with the other reply framing, `SIM_OPTS='{"chunkSize":1}'` passes simulator options.
 
 ## Licenses
 

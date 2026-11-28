@@ -1,13 +1,18 @@
 from __future__ import annotations
 
+import base64
+import hashlib
+import json
 import logging
 import os
+import re
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES
 
 from . import __version__
 from .config import BootSettings, load_boot_settings
@@ -15,15 +20,22 @@ from .db import make_engine, make_sessionmaker, run_migrations
 from .deps import csrf_protect
 from .routers import admin, attachments, auth, bootstrap, items, labels, locations, lookup, meta, setup, workflows
 from .services.attachments import init_storage
+from .services.proxytrust import ProxyMonitor
 from .services.seed import seed_if_empty
 from .services.sysconfig import ConfigStore
 from .services.users import ensure_local_admin
 
 log = logging.getLogger("quickims")
 
+# Every response that QuickIMS itself sends carries this header. The web app uses it to tell its own
+# errors (a printer that is unreachable answers 502 with a JSON detail) from the reverse proxy's error
+# pages (Nginx Proxy Manager answers 502/504 while QuickIMS is restarting): those mean "offline".
+MARKER_HEADER = "X-QuickIMS"
+
 
 class SecurityHeaders(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
+        request.app.state.proxy_monitor.observe(request.scope)
         response = await call_next(request)
         cfg = request.app.state.config.get()
         ancestors = " ".join(cfg.frame_ancestors)
@@ -39,9 +51,87 @@ class SecurityHeaders(BaseHTTPMiddleware):
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "same-origin")
         response.headers.setdefault("Permissions-Policy", "camera=(self), microphone=(), geolocation=()")
+        response.headers.setdefault(MARKER_HEADER, __version__)
         if request.url.path.startswith("/api/"):
             response.headers.setdefault("Cache-Control", "no-store")
         return response
+
+
+class _HeadDone(Exception):
+    """Raised into the app once a HEAD response is complete, so a file or a stream is not read to the end."""
+
+
+class HeadAsGet:
+    """Answers HEAD like GET, without the body (FastAPI's GET routes do not accept HEAD).
+
+    curl -I, uptime monitors and link checkers then see the real status and headers
+    (Content-Length and Content-Type included) of every page, static file, /healthz and API GET.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] != "HEAD":
+            await self.app(scope, receive, send)
+            return
+        done = False
+
+        async def headers_only(message):
+            nonlocal done
+            kind = message["type"]
+            if kind == "http.response.start":
+                await send(message)
+            elif kind in ("http.response.body", "http.response.pathsend") and not done:
+                done = True
+                await send({"type": "http.response.body", "body": b"", "more_body": False})
+                if message.get("more_body", False):
+                    raise _HeadDone()
+            elif done and kind == "http.response.body":
+                raise _HeadDone()
+
+        try:
+            # a copy: the server keeps its own scope (method HEAD) and sends no body either
+            await self.app(dict(scope, method="GET"), receive, headers_only)
+        except _HeadDone:
+            pass
+
+
+def _env_flag(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+# Swagger UI for /api/docs (only with API_DOCS=true). Pinned files from the npm package
+# swagger-ui-dist 5.34.1 via jsDelivr, with Subresource Integrity checked against the npm tarball,
+# so the browser runs nothing but those exact files.
+_SWAGGER = "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.34.1"
+_SWAGGER_JS_SRI = "sha384-XFYN47VzPiDY6qPtxYKg0nqUeW/upo20xf1j2SUE7gT/i35FJB4cuS/71Iegzk8Z"
+_SWAGGER_CSS_SRI = "sha384-4c3vsE5f+trhFyHrFrLM1fFGUn531NIaC7dcqEWIJdoRQJ5CkJbSuSCwXLpaS1KF"
+
+
+def _api_docs_page(openapi_url: str) -> tuple[str, str]:
+    """(HTML, Content-Security-Policy) for the Swagger UI page: a policy for this one route."""
+    options = json.dumps({"url": openapi_url, "dom_id": "#swagger-ui", "deepLinking": True, "validatorUrl": None})
+    # script text is not HTML-decoded: keep "</" out of it instead of escaping, and hash exactly this text
+    script = f"SwaggerUIBundle({options});".replace("</", "<\\/")
+    digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
+    page = (
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>QuickIMS API</title>"
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+        f"<link rel=\"icon\" href=\"/icon.svg\"><link rel=\"stylesheet\" href=\"{_SWAGGER}/swagger-ui.css\" "
+        f"integrity=\"{_SWAGGER_CSS_SRI}\" crossorigin=\"anonymous\"></head><body><div id=\"swagger-ui\"></div>"
+        f"<script src=\"{_SWAGGER}/swagger-ui-bundle.js\" integrity=\"{_SWAGGER_JS_SRI}\" crossorigin=\"anonymous\"></script>"
+        f"<script>{script}</script></body></html>"
+    )
+    csp = (
+        f"default-src 'self'; script-src 'self' {_SWAGGER}/swagger-ui-bundle.js 'sha256-{digest}'; "
+        f"style-src 'self' 'unsafe-inline' {_SWAGGER}/swagger-ui.css; img-src 'self' data:; connect-src 'self'; "
+        "font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+    )
+    return page, csp
+
+
+_FILE_LIKE = re.compile(r"\.[A-Za-z0-9]+$")
 
 
 def create_app(boot: BootSettings | None = None) -> FastAPI:
@@ -62,11 +152,16 @@ def create_app(boot: BootSettings | None = None) -> FastAPI:
 
     config = ConfigStore(SessionLocal, boot.overrides)
 
-    app = FastAPI(title="QuickIMS", version=__version__, docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
+    # /api/docs is off unless API_DOCS=true: nothing links to it, and it publishes the whole API schema.
+    docs = _env_flag("API_DOCS")
+    openapi_url = "/api/openapi.json" if docs else None
+    app = FastAPI(title="QuickIMS", version=__version__, docs_url=None, redoc_url=None, openapi_url=openapi_url)
     app.state.boot = boot
     app.state.engine = engine
     app.state.SessionLocal = SessionLocal
     app.state.config = config
+    app.state.proxy_monitor = ProxyMonitor()
+    app.state.proxy_monitor.startup_log()
     with SessionLocal() as db:
         app.state.connect_origins = labels.sdk_origins(db)
 
@@ -79,7 +174,10 @@ def create_app(boot: BootSettings | None = None) -> FastAPI:
         log.warning("=" * 72)
 
     app.add_middleware(SecurityHeaders)
-    app.add_middleware(GZipMiddleware, minimum_size=1024)
+    # the backup is a .tar of photos and PDFs that are compressed already: gzip would only cost CPU time
+    app.add_middleware(GZipMiddleware, minimum_size=1024,
+                       exclude_content_types=(*DEFAULT_EXCLUDED_CONTENT_TYPES, "application/x-tar"))
+    app.add_middleware(HeadAsGet)  # outermost
 
     protected = [Depends(csrf_protect)]
     for module in (auth, setup, bootstrap, meta, locations, items, lookup, attachments, labels, workflows, admin):
@@ -89,6 +187,13 @@ def create_app(boot: BootSettings | None = None) -> FastAPI:
     def healthz():
         return {"ok": True, "version": __version__}
 
+    if docs:
+        page, csp = _api_docs_page(openapi_url)
+
+        @app.get("/api/docs", include_in_schema=False)
+        def api_docs():
+            return HTMLResponse(page, headers={"Content-Security-Policy": csp, "Cache-Control": "no-store"})
+
     @app.api_route("/api/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"], include_in_schema=False)
     def api_not_found(rest: str):
         return JSONResponse({"detail": "Not found"}, status_code=404)
@@ -97,9 +202,14 @@ def create_app(boot: BootSettings | None = None) -> FastAPI:
     if static_dir and (static_dir / "index.html").exists():
         index_file = static_dir / "index.html"
         root = static_dir.resolve()
+        worker = root / "sw.js"
 
         @app.get("/{path:path}", include_in_schema=False)
         def spa(path: str):
+            if path == "sw" and worker.is_file():
+                # The service worker, registered without a file extension so that a proxy cache for
+                # *.js (Nginx Proxy Manager's "Cache Assets") never keeps an old one after an update.
+                return FileResponse(worker, media_type="text/javascript", headers={"Cache-Control": "no-cache"})
             if path:
                 candidate = (root / path).resolve()
                 if candidate.is_file() and root in candidate.parents:
@@ -111,6 +221,11 @@ def create_app(boot: BootSettings | None = None) -> FastAPI:
                         cache = "public, max-age=3600"
                     media = "application/wasm" if candidate.suffix == ".wasm" else None
                     return FileResponse(candidate, media_type=media, headers={"Cache-Control": cache})
+                # A file that does not exist (an asset of an older build, /favicon.ico, ...): 404, never
+                # index.html - a cache would otherwise keep the page under the .js name.
+                if path.startswith("assets/") or _FILE_LIKE.search(path.rsplit("/", 1)[-1]):
+                    return Response("Not found", status_code=404, media_type="text/plain",
+                                    headers={"Cache-Control": "no-store"})
             return FileResponse(index_file, headers={"Cache-Control": "no-cache"})
     else:
 
