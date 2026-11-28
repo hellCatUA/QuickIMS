@@ -51,6 +51,9 @@ async function load() {
     })
   } catch (e) {
     if (e?.name === 'AbortError' || mine.signal.aborted) return
+    // No picture of the last settings that worked next to the error: it would contradict it.
+    if (url.value) URL.revokeObjectURL(url.value)
+    url.value = ''
     error.value = e.message
     emit('info', null)
   } finally {

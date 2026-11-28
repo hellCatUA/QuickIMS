@@ -81,7 +81,9 @@ async function generate() {
           </select>
         </div>
       </div>
-      <button class="btn primary" type="button" :disabled="busy || count < 1" @click="generate"><Icon name="printer" size="sm" /> Print {{ count }} labels</button>
+      <button class="btn primary" type="button" :disabled="busy || count < 1" data-testid="blank-print" @click="generate">
+        <Icon :name="busy ? 'sync' : 'printer'" size="sm" :class="{ spin: busy }" /> {{ busy ? (printerId === 'pdf' ? 'Making the PDF…' : 'Printing…') : `Print ${count} labels` }}
+      </button>
       <p v-if="lastBatch?.batch" class="small muted mt">Batch {{ lastBatch.batch }}<template v-if="lastBatch.codes"> · {{ lastBatch.codes[0] }} … {{ lastBatch.codes.at(-1) }}</template></p>
     </div>
     <div class="card">

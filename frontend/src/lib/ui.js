@@ -1,5 +1,5 @@
 // Toasts, confirm dialogs, theme, scan feedback (sound / vibration), formatting helpers.
-import { reactive } from 'vue'
+import { reactive, ref } from 'vue'
 
 // ---- toasts ---------------------------------------------------------------------------
 export const toasts = reactive([])
@@ -16,10 +16,49 @@ export function dismissToast(id) {
 }
 export const toastError = (e) => toast(e?.message || String(e), 'err')
 
+// Toasts never cover the buttons of a sticky bar at the bottom (scanner Save / Discard, item selection): such
+// bars carry v-lift-toasts, and App.vue lifts the toasts by the height of the tallest one (--toast-lift).
+export const toastLift = ref(0)
+const liftBars = new Map()
+let liftObserver = null
+function updateLift() {
+  toastLift.value = Math.max(0, ...liftBars.values())
+}
+export const vLiftToasts = {
+  mounted(el) {
+    if (!liftObserver && typeof ResizeObserver !== 'undefined') {
+      liftObserver = new ResizeObserver((entries) => {
+        for (const e of entries) if (liftBars.has(e.target)) liftBars.set(e.target, e.target.offsetHeight)
+        updateLift()
+      })
+    }
+    liftBars.set(el, el.offsetHeight)
+    liftObserver?.observe(el)
+    updateLift()
+  },
+  unmounted(el) {
+    liftObserver?.unobserve(el)
+    liftBars.delete(el)
+    updateLift()
+  },
+}
+
+// While a modal is open (a bottom sheet on narrow screens), toasts move to the top of the screen
+// (styles.css body.modal-open), so they do not cover the sheet's text and buttons. Nested modals count.
+let openModals = 0
+export function modalOpened() {
+  openModals++
+  document.body.classList.add('modal-open')
+}
+export function modalClosed() {
+  openModals = Math.max(0, openModals - 1)
+  if (!openModals) document.body.classList.remove('modal-open')
+}
+
 // ---- confirm dialog -------------------------------------------------------------------
-export const dialog = reactive({ open: false, title: '', message: '', confirmText: 'OK', danger: false, resolve: null })
-export function confirmDialog(title, message = '', { confirmText = 'OK', danger = false } = {}) {
-  return new Promise((resolve) => Object.assign(dialog, { open: true, title, message, confirmText, danger, resolve }))
+export const dialog = reactive({ open: false, title: '', message: '', confirmText: 'OK', cancelText: 'Cancel', danger: false, resolve: null })
+export function confirmDialog(title, message = '', { confirmText = 'OK', cancelText = 'Cancel', danger = false } = {}) {
+  return new Promise((resolve) => Object.assign(dialog, { open: true, title, message, confirmText, cancelText, danger, resolve }))
 }
 export function closeDialog(result) {
   const r = dialog.resolve

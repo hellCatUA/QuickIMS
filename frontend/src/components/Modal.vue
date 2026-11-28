@@ -1,14 +1,21 @@
 <script setup>
 import { onBeforeUnmount, onMounted } from 'vue'
 import Icon from './Icon.vue'
+import { modalClosed, modalOpened } from '@/lib/ui'
 
 defineProps({ title: { type: String, default: '' }, wide: { type: Boolean, default: false } })
 const emit = defineEmits(['close'])
 const onKey = (e) => {
   if (e.key === 'Escape') emit('close')
 }
-onMounted(() => window.addEventListener('keydown', onKey))
-onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
+onMounted(() => {
+  window.addEventListener('keydown', onKey)
+  modalOpened()
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKey)
+  modalClosed()
+})
 </script>
 
 <template>

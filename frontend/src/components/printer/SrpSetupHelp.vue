@@ -39,6 +39,10 @@ defineProps({ open: { type: Boolean, default: false } })
         <li>The factory setting is DHCP. Reserve the printer's address in the router (DHCP reservation) so QuickIMS always finds it.</li>
         <li>The printer serves one computer at a time. If several computers print to it, set <strong>Inactivity Time</strong> (for example 5 seconds) on the printer's web page or with Net Configuration Tool.</li>
       </ul>
+      <h4>Then in QuickIMS</h4>
+      <ul>
+        <li>Administration → Printers → <strong>Calibrate</strong>: QuickIMS prints an alignment frame, you measure the blank paper left and right of it, and QuickIMS centers the labels on the roll. Until then the printer list shows it as <em>not calibrated</em>.</li>
+      </ul>
       <p class="muted mb0">The printer's own printouts (self-test, VMSM menu, network settings) do not know about the 40 mm partitions, so part of them may print beside the paper. QuickIMS never prints outside the printable width set here.</p>
     </div>
   </details>

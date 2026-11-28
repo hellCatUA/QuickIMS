@@ -4,6 +4,8 @@
 // horizontal offset of the printable window is measured: 1) alignment print (a frame exactly on the printable
 // width), 2) measure the blank paper left (L) and right (R) of the frame, new offset = offset + (R - L) / 2 mm,
 // 3) save and print again. Also takes the measured blank at the top of each piece (top margin).
+// Saving a measured offset marks the printer as calibrated (options.calibrated, shown in the printer list).
+// The steps say what happened, so there are no extra toasts over this sheet (they would cover it on phones).
 import { computed, reactive, ref } from 'vue'
 import Icon from '@/components/Icon.vue'
 import Modal from '@/components/Modal.vue'
@@ -21,6 +23,7 @@ const step = ref(1)
 const busy = ref(false)
 const problem = ref(null) // {message, hint, code}
 const printedAgain = ref(false)
+const promptHint = ref('') // Web Print SDK: the browser may ask for local network access
 const m = reactive({ left: '', right: '', top: '', missing: null })
 
 const o = computed(() => current.value.options || {})
@@ -50,9 +53,12 @@ const centered = computed(() => {
   const R = num(m.right)
   return !m.missing && L !== null && R !== null && Math.abs(R - L) <= 0.5
 })
+// L and R were measured (not "side missing"): the saved offset is then a calibration.
+const measured = computed(() => !!proposal.value && !m.missing)
 const topValue = computed(() => num(m.top))
 const topError = computed(() => (topValue.value !== null && (topValue.value < 0 || topValue.value > 50) ? 'Enter 0 to 50 mm' : ''))
-const canSave = computed(() => !busy.value && !topError.value && ((proposal.value && proposal.value.shiftDots !== 0) || topValue.value !== null))
+const canSave = computed(() => !busy.value && !topError.value
+  && ((proposal.value && (proposal.value.shiftDots !== 0 || (measured.value && !o.value.calibrated))) || topValue.value !== null))
 
 function direction(dots) {
   if (!dots) return 'stays where it is'
@@ -60,17 +66,19 @@ function direction(dots) {
 }
 const reload = () => location.reload()
 
+const onPrompt = (hint) => (promptHint.value = hint)
+
 async function alignmentPrint() {
   busy.value = true
   problem.value = null
   try {
-    const r = await printerAction(current.value, 'calibrate')
-    toast(r.message, 'ok')
+    await printerAction(current.value, 'calibrate', { onPrompt })
     step.value = 2
   } catch (e) {
     problem.value = { message: e.message, hint: e.hint || '', code: e.code || '' }
   } finally {
     busy.value = false
+    promptHint.value = ''
   }
 }
 
@@ -86,13 +94,13 @@ async function printAgain() {
   problem.value = null
   printedAgain.value = false
   try {
-    const r = await printerAction(current.value, 'calibrate')
-    toast(r.message, 'ok')
+    await printerAction(current.value, 'calibrate', { onPrompt })
     printedAgain.value = true
   } catch (e) {
     problem.value = { message: e.message, hint: e.hint || '', code: e.code || '' }
   } finally {
     busy.value = false
+    promptHint.value = ''
   }
 }
 
@@ -102,7 +110,10 @@ async function save(andPrint) {
   try {
     const p = current.value
     const options = { ...p.options }
-    if (proposal.value) options.offset_x_dots = proposal.value.next
+    if (proposal.value) {
+      options.offset_x_dots = proposal.value.next
+      options.calibrated = measured.value // "side missing" only moves the frame: measure again
+    }
     if (topValue.value !== null) options.top_margin_mm = topValue.value
     const saved = await put(`/api/printers/${p.id}`, {
       name: p.name, kind: p.kind, host: p.host, port: p.port, dpi: p.dpi, options,
@@ -111,9 +122,11 @@ async function save(andPrint) {
     current.value = saved
     await loadBootstrap()
     emit('saved', saved)
-    toast(`Saved: offset ${saved.options.offset_x_dots} dots`, 'ok')
     Object.assign(m, { left: '', right: '', missing: null, top: '' }) // saved values show as placeholders
-    if (!andPrint) return emit('close')
+    if (!andPrint) {
+      toast(`Saved: offset ${saved.options.offset_x_dots} dots`, 'ok') // the wizard closes: say it on the page
+      return emit('close')
+    }
     step.value = 3
     busy.value = false
     await printAgain()
@@ -141,9 +154,12 @@ async function save(andPrint) {
       <p class="small">QuickIMS prints a frame exactly on the printable width ({{ o.print_width_dots }} dots = {{ mm(o.print_width_dots) }} mm) with a millimeter scale and the current offset. It is about 24 mm long.</p>
       <RollPreview :kind="current.kind" :options="o" :dpi="current.dpi || 203" calibrate />
       <div class="btn-row mt">
-        <button class="btn primary" type="button" :disabled="busy" data-testid="calibrate-print" @click="alignmentPrint"><Icon name="printer" size="sm" /> Alignment print</button>
+        <button class="btn primary" type="button" :disabled="busy" data-testid="calibrate-print" @click="alignmentPrint">
+          <Icon :name="busy ? 'sync' : 'printer'" size="sm" :class="{ spin: busy }" /> {{ busy ? 'Printing…' : 'Alignment print' }}
+        </button>
         <button class="btn ghost" type="button" :disabled="busy" @click="step = 2">I already have one</button>
       </div>
+      <p v-if="busy && promptHint" class="small muted mb0">{{ promptHint }}</p>
     </div>
 
     <!-- 2. measure -->
@@ -171,7 +187,7 @@ async function save(andPrint) {
       <div v-if="proposal" class="notice small" :class="proposal.clamped ? 'warn' : 'info'" data-testid="calibrate-result">
         <Icon :name="proposal.clamped ? 'alert-outline' : 'information-outline'" size="sm" />
         <div>
-          <template v-if="centered && !proposal.shiftDots">The frame is centered. Nothing to change.</template>
+          <template v-if="centered && !proposal.shiftDots">The frame is centered.<template v-if="!o.calibrated"> Save marks the printer as calibrated.</template><template v-else> Nothing to change.</template></template>
           <template v-else>New offset <strong data-testid="calibrate-new-offset">{{ proposal.next }}</strong> dots ({{ mm(proposal.next) }} mm), was {{ proposal.offset }} dots: the print {{ direction(proposal.shiftDots) }}.<template v-if="centered"> The frame is already centered within 0.5 mm, so this is optional.</template></template>
           <div v-if="proposal.clamped">The print cannot move further: the printable width would leave the print line ({{ maxOffset }} dots at most). Check that both partitions sit at Positions #1 and #2, and the paper width in the printer settings.</div>
         </div>
@@ -189,6 +205,7 @@ async function save(andPrint) {
       <h3>3. Check the new print</h3>
       <p class="small">Saved: offset <strong data-testid="calibrate-saved-offset">{{ o.offset_x_dots }}</strong> dots ({{ mm(o.offset_x_dots) }} mm)<template v-if="o.top_margin_mm !== null && o.top_margin_mm !== undefined">, top blank {{ o.top_margin_mm }} mm</template>.
         <template v-if="busy"> Printing the frame again…</template><template v-else-if="printedAgain"> The frame was printed again: when the blank paper is about the same on both sides (within 0.5 mm), the position is right.</template><template v-else> The frame was not printed again (see above).</template></p>
+      <p v-if="busy && promptHint" class="small muted mb0">{{ promptHint }}</p>
     </div>
 
     <template #footer>

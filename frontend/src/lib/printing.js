@@ -9,6 +9,8 @@ import { api, post } from './api'
 import { toast } from './ui'
 import { PROMPT_HINT, webprintPermission, webprintSend, webprintStatus } from './webprint'
 
+export { rollFit, rollLayout } from './rollfit'
+
 export const ESCPOS_KINDS = ['escpos_tcp', 'escpos_usb', 'escpos_sdk']
 export const SERVER_KINDS = ['zpl_tcp', 'escpos_tcp', 'escpos_usb'] // the QuickIMS server sends the job
 
@@ -19,6 +21,19 @@ export const KIND_LABELS = {
   zpl_tcp: 'Label printer - network (ZPL, port 9100)',
   browser: 'Browser / PDF',
 }
+// For the Connection select: the words that tell the kinds apart come first, so a closed select on a
+// phone still shows which one is chosen; the groups carry the rest (KIND_GROUPS).
+export const SHORT_KIND_LABELS = {
+  escpos_tcp: 'Network (port 9100)',
+  escpos_usb: 'USB on the QuickIMS server',
+  escpos_sdk: 'USB on this computer (Web Print SDK)',
+  zpl_tcp: 'Label printer - network (ZPL, port 9100)',
+  browser: 'Browser / PDF',
+}
+export const KIND_GROUPS = [
+  { label: 'BIXOLON SRP receipt/linerless printer (ESC/POS)', kinds: ['escpos_tcp', 'escpos_usb', 'escpos_sdk'] },
+  { label: 'Other printers', kinds: ['zpl_tcp', 'browser'] },
+]
 
 /** BIXOLON SRP (ESC/POS raster) printer. */
 export const isEscpos = (p) => !!p && ESCPOS_KINDS.includes(p.kind)
@@ -77,11 +92,15 @@ async function openPdf(path, body) {
 }
 
 // The response holds the ESC/POS bytes built by the server; send them through Web Print SDK.
-// Call only from a click (Chrome may ask for local network access on the first request).
-async function sendFromBrowser(printer, res) {
+// Call only from a click (Chrome may ask for local network access on the first request). When the browser
+// may ask, PROMPT_HINT goes to onPrompt (a dialog shows it next to its busy button) or else into a toast.
+async function sendFromBrowser(printer, res, { onPrompt } = {}) {
   const o = printer.options || {}
   const bytes = await res.arrayBuffer()
-  if ((await webprintPermission()) === 'prompt') toast(PROMPT_HINT, '', { duration: 8000 })
+  if ((await webprintPermission()) === 'prompt') {
+    if (onPrompt) onPrompt(PROMPT_HINT)
+    else toast(PROMPT_HINT, '', { duration: 8000 })
+  }
   const r = await webprintSend({ url: o.sdk_url, printer: o.sdk_printer, bytes, checkStatus: o.status_check !== false })
   if (!r.ok) throw new PrintError(r.message, { hint: r.hint, code: r.code })
   return r
@@ -89,10 +108,11 @@ async function sendFromBrowser(printer, res) {
 
 /**
  * Print labels for items / locations.
- * @param {{printer: object|null, targets: {type: string, id?: number, code?: string}[], template_id?: number|null, copies?: number}} job
+ * @param {{printer: object|null, targets: {type: string, id?: number, code?: string}[], template_id?: number|null,
+ *   copies?: number, onPrompt?: (hint: string) => void}} job
  * @returns {Promise<{pdf: boolean, labels: number, message: string}>}
  */
-export async function printLabels({ printer, targets, template_id = null, copies = 1 }) {
+export async function printLabels({ printer, targets, template_id = null, copies = 1, onPrompt = null }) {
   if (!printsDirectly(printer)) {
     await openPdf('/api/labels/render', {
       targets, template_id: template_id || undefined, format: 'pdf', copies, dpi: printer?.dpi || 300,
@@ -104,7 +124,10 @@ export async function printLabels({ printer, targets, template_id = null, copies
   if (printsFromBrowser(printer)) {
     const res = await api('POST', '/api/labels/escpos', body, { raw: true })
     labels = Number(res.headers.get('X-Labels')) || targets.length * copies
-    await sendFromBrowser(printer, res)
+    await sendFromBrowser(printer, res, { onPrompt })
+    // The Web Print SDK printed it: only now does the item history record the print. Recording is best
+    // effort - a print that is done must not turn into an error.
+    await post('/api/labels/printed', body).catch(() => {})
   } else {
     labels = (await post('/api/labels/print', body)).labels
   }
@@ -139,12 +162,12 @@ const ACTIONS = { test: 'Test label', calibrate: 'Alignment print', 'feed-cut': 
  * only) or 'feed-cut' (feed to the cutter and cut, ESC/POS only).
  * @returns {Promise<{ok: true, status: object|null, message: string}>}
  */
-export async function printerAction(printer, action) {
+export async function printerAction(printer, action, { onPrompt = null } = {}) {
   if (!ACTIONS[action]) throw new Error(`Unknown printer action ${action}`)
   let status = null
   if (printsFromBrowser(printer)) {
     const res = await api('POST', `/api/printers/${printer.id}/${action}?bytes=1`, undefined, { raw: true })
-    await sendFromBrowser(printer, res)
+    await sendFromBrowser(printer, res, { onPrompt })
   } else {
     status = (await post(`/api/printers/${printer.id}/${action}`))?.status ?? null
   }
@@ -176,20 +199,3 @@ export function statusText(st) {
   return out.length ? out.join(', ') : 'ready'
 }
 
-/**
- * How a template fits the printable width of an ESC/POS printer, the way the server decides it
- * (backend escpos.orient: Rotate first, then a 90° turn if the label is too wide but fits turned).
- * 'fits' | 'turned' | 'too_wide'; null for other printers.
- */
-export function rollFit(template, printer) {
-  if (!isEscpos(printer) || !template) return null
-  const o = printer.options || {}
-  const dpi = printer.dpi || 203
-  const px = (mm) => Math.round((Number(mm) * dpi) / 25.4) // backend render.mm2px
-  let [w, h] = [px(template.width_mm), px(template.height_mm)]
-  if (Number(o.rotate || 0) % 180) [w, h] = [h, w]
-  const printable = Number(o.print_width_dots) || 256
-  if (w <= printable) return 'fits'
-  if (o.auto_rotate !== false && h <= printable) return 'turned'
-  return 'too_wide'
-}

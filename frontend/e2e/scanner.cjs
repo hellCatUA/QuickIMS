@@ -2121,6 +2121,31 @@ async function mobileSection(browser, state) {
     await page.click(tid('sounds-discard'))
     await page.waitForSelector(tid('sounds-savebar'), { state: 'detached' })
   })
+  await step('phone and narrow window: toasts appear above the save bar, never over its buttons', async () => {
+    for (const viewport of [{ width: 390, height: 844 }, { width: 800, height: 1000 }]) {
+      await page.setViewportSize(viewport)
+      await openTab(page, 'sounds')
+      await page.click(tid('good-preset-double')) // a draft: the save bar appears
+      await page.waitForSelector(tid('sounds-save'))
+      await page.click(tid('good-preview-silent'))
+      await expectToast(page, /Light only/)
+      await page.click(tid('sound-volume-0'))
+      await page.click(tid('good-preview'))
+      await expectToast(page, /The volume is Off/)
+      for (const id of ['sounds-save', 'sounds-discard']) {
+        const free = await page.evaluate((sel) => {
+          const el = document.querySelector(sel)
+          const r = el.getBoundingClientRect()
+          return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+        }, tid(id))
+        assert.ok(free, `${viewport.width} px wide: a toast covers ${id}`)
+      }
+      await shot(page, `73-savebar-toasts-${viewport.width}`)
+      await page.click(tid('sounds-discard'))
+      await page.waitForSelector(tid('sounds-savebar'), { state: 'detached' })
+    }
+    await page.setViewportSize({ width: 390, height: 844 })
+  })
   await context.close()
 }
 

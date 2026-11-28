@@ -1,12 +1,12 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import Icon from '@/components/Icon.vue'
 import SrpSetupHelp from '@/components/printer/SrpSetupHelp.vue'
-import { get, post, put } from '@/lib/api'
-import { checkPrinter, errorText, printerAction } from '@/lib/printing'
+import { del, get, post, put } from '@/lib/api'
+import { checkPrinter, errorText, printerAction, printerPlace } from '@/lib/printing'
 import { loadBootstrap, store } from '@/lib/store'
-import { copyText, toast, toastError } from '@/lib/ui'
+import { confirmDialog, copyText, toast, toastError } from '@/lib/ui'
 import { DEFAULT_SDK_URL, normalizeSdkUrl, sdkUrlError } from '@/lib/webprint'
 
 const router = useRouter()
@@ -30,6 +30,9 @@ const printer = reactive({
 })
 const testResult = ref(null)
 const printerId = ref(null)
+const savedPrinter = ref(null) // the printer this step saved (the default printer), for the Done step
+const printFailed = ref(false) // its last "Save and print ..." did not reach it
+const printerErr = ref(null) // the error notice next to the printer step's buttons
 const printedNote = ref(false)
 const srp = computed(() => printer.model === 'srp')
 const printerReady = computed(() => {
@@ -49,6 +52,9 @@ onMounted(async () => {
   status.value = await get('/api/setup/status').catch(() => null)
   urls.public_url = location.origin
   if (status.value?.signed_in_admin || store.me?.role === 'admin') {
+    // /setup is a public route, so after a reload nothing has loaded the session yet: without its CSRF token
+    // every save below would be refused (403)
+    if (!store.me) await loadBootstrap().catch(() => {})
     await loadSystem()
     step.value = 1
   } else if (status.value?.has_admin) {
@@ -164,19 +170,51 @@ async function savePrinter(test = false) {
     const body = printerBody()
     const p = printerId.value ? await put(`/api/printers/${printerId.value}`, body) : await post('/api/printers', body)
     printerId.value = p.id
+    savedPrinter.value = p
     if (srp.value && printer.rollTemplates) await post('/api/label-templates/presets', { preset: 'roll40', make_default: true })
     if (test) {
+      printFailed.value = true // until the print went out
       const c = await checkPrinter(p)
       if (!c.ok) throw new Error(c.message)
       const r = await printerAction(p, srp.value ? 'calibrate' : 'test')
+      printFailed.value = false
       toast(r.message, 'ok')
       printedNote.value = srp.value
     } else step.value = 4
   } catch (e) {
     err.value = errorText(e)
+    // next to the buttons that were pressed, also on a phone scrolled down to them
+    await nextTick()
+    printerErr.value?.scrollIntoView?.({ block: 'nearest' })
   } finally {
     busy.value = false
   }
+}
+
+// Skip after a failed alignment / test print: that printer is already saved as the default, so later prints
+// would go to it and fail instead of opening a PDF. Ask whether to keep it.
+async function skipPrinter() {
+  err.value = ''
+  if (printerId.value && printFailed.value) {
+    const p = savedPrinter.value
+    const templates = srp.value && printer.rollTemplates
+      ? '\n\nThe 40 mm roll templates stay the default templates (Administration → Label templates).' : ''
+    const remove = await confirmDialog('Keep the printer that did not answer?',
+      `${p.name} (${printerPlace(p)}) was saved as the default printer, but it did not answer. Keep it and fix it later under `
+      + `Administration → Printers, or remove it: labels then open as a PDF in the browser.${templates}`,
+      { confirmText: 'Remove printer', cancelText: 'Keep printer', danger: true })
+    if (remove) {
+      try {
+        await del(`/api/printers/${printerId.value}`)
+        printerId.value = null
+        savedPrinter.value = null
+        printFailed.value = false
+      } catch (e) {
+        return toastError(e)
+      }
+    }
+  }
+  step.value = 4
 }
 
 async function finish() {
@@ -200,7 +238,7 @@ const redirectUri = computed(() => sys.value?.derived?.redirect_uri || `${urls.p
     <div class="steps"><span v-for="(s, i) in STEPS" :key="s" :class="{ done: i <= step }"></span></div>
     <p class="muted small">Step {{ step + 1 }} of {{ STEPS.length }}: {{ STEPS[step] }}. Everything here can be changed later in Administration → System.</p>
 
-    <div v-if="err" class="notice error"><Icon name="alert-circle" size="sm" /><div>{{ err }}</div></div>
+    <div v-if="err && step !== 3" class="notice error"><Icon name="alert-circle" size="sm" /><div>{{ err }}</div></div>
 
     <!-- 1. admin -->
     <form v-if="step === 0" class="card" @submit.prevent="createAdmin">
@@ -300,7 +338,7 @@ const redirectUri = computed(() => sys.value?.derived?.redirect_uri || `${urls.p
     <!-- 4. printer -->
     <div v-if="step === 3" class="card" data-testid="setup-printer">
       <h2>Bixolon label printer</h2>
-      <p class="small">Choose the printer for QuickIMS labels. Without one, labels print from the browser as PDF - skip this step.</p>
+      <p class="small">Choose the printer for QuickIMS labels. No label printer yet? Skip this step: labels then open as a PDF in the browser, and a printer can be added later under Administration → Printers.</p>
       <div class="field">
         <label for="sw-model">Printer</label>
         <select id="sw-model" v-model="printer.model" data-testid="setup-printer-model" @change="modelChanged">
@@ -328,7 +366,7 @@ const redirectUri = computed(() => sys.value?.derived?.redirect_uri || `${urls.p
           </template>
           <div v-if="printer.kind === 'escpos_usb'" class="field">
             <label for="sw-device">Device on the QuickIMS server</label><input id="sw-device" v-model="printer.device" class="mono" placeholder="/dev/usb/lp0" />
-            <span class="help">Pass it into the container (docker-compose <code>devices:</code> and EXTRA_GIDS, see docs/printing.md).</span>
+            <span class="help">Set <code>USB_PRINTER</code> and <code>device_cgroup_rules</code> in docker-compose.yml (see docs/printing.md): QuickIMS then starts even while the printer is off. With <code>devices:</code> instead, Docker does not start QuickIMS while the printer is off or unplugged.</span>
           </div>
           <template v-if="printer.kind === 'escpos_sdk'">
             <div class="field"><label for="sw-sdk-url">Web Print SDK address</label><input id="sw-sdk-url" v-model="printer.sdk_url" class="mono" :placeholder="DEFAULT_SDK_URL" /></div>
@@ -346,13 +384,15 @@ const redirectUri = computed(() => sys.value?.derived?.redirect_uri || `${urls.p
         <div class="field"><label>Media</label><select v-model="printer.media"><option value="gap">Labels with gaps</option><option value="mark">Black mark</option><option value="continuous">Continuous</option><option value="">Printer setting</option></select></div>
       </div>
       <div v-if="printedNote" class="notice ok small"><Icon name="check-circle-outline" size="sm" /><div>Alignment frame printed. The paper's position across the print head differs from printer to printer: after setup, open Administration → Printers → Calibrate, measure the blank paper left and right of the frame and QuickIMS centers the labels.</div></div>
+      <div v-if="err" ref="printerErr" class="notice error small" data-testid="setup-printer-error"><Icon name="alert-circle" size="sm" /><div>{{ err }}</div></div>
       <div class="btn-row">
         <button v-if="!srp || printer.kind !== 'escpos_sdk'" class="btn" :disabled="busy || !printerReady" type="button" data-testid="setup-printer-test" @click="savePrinter(true)">
-          <Icon name="printer" size="sm" /> {{ srp ? 'Save and print alignment frame' : 'Save and print test label' }}
+          <Icon :name="busy ? 'sync' : 'printer'" size="sm" :class="{ spin: busy }" /> {{ busy ? 'Printing…' : srp ? 'Save and print alignment frame' : 'Save and print test label' }}
         </button>
-        <button class="btn primary" :disabled="busy || !printerReady" type="button" @click="savePrinter(false)">Save and continue</button>
-        <button class="btn ghost" type="button" @click="step = 4">Skip</button>
+        <button class="btn primary" :disabled="busy || !printerReady" type="button" data-testid="setup-printer-save" @click="savePrinter(false)">Save and continue</button>
+        <button class="btn ghost" type="button" :disabled="busy" data-testid="setup-printer-skip" @click="skipPrinter">Skip</button>
       </div>
+      <p v-if="busy && srp && printer.kind === 'escpos_tcp'" class="small muted mb0">If the printer does not answer, this takes up to about 20 seconds.</p>
       <SrpSetupHelp v-if="srp" class="mt" />
     </div>
 
@@ -361,6 +401,10 @@ const redirectUri = computed(() => sys.value?.derived?.redirect_uri || `${urls.p
       <h2>Done</h2>
       <p>Starter data is ready: statuses <strong>Received → Installed → RMA → Shipped</strong>, location types (Site, Room, Rack, Shelf, Box),
         a "Device" type with serial/MAC fields, workflows and label templates (50×25 mm, and 32 mm wide for a 40 mm roll). Change any of it in Administration.</p>
+      <p data-testid="setup-done-printer">
+        <template v-if="savedPrinter">Default printer: <strong>{{ savedPrinter.name }}</strong> ({{ printerPlace(savedPrinter) }}).<template v-if="printFailed"> It did not answer during setup: check it under Administration → Printers.</template></template>
+        <template v-else>No label printer: labels open as a PDF in the browser. Add a printer under Administration → Printers.</template>
+      </p>
       <h3>Show QuickIMS inside Nextcloud</h3>
       <ol class="small">
         <li>Install the Nextcloud app <strong>External sites</strong>.</li>
@@ -371,6 +415,6 @@ const redirectUri = computed(() => sys.value?.derived?.redirect_uri || `${urls.p
       <button class="btn primary large" :disabled="busy" type="button" @click="finish">Start using QuickIMS</button>
     </div>
 
-    <div v-if="step > 0 && step < 4" class="mt"><button class="btn ghost small" type="button" @click="step -= 1"><Icon name="arrow-left" size="sm" /> Back</button></div>
+    <div v-if="step > 0" class="mt"><button class="btn ghost small" type="button" data-testid="setup-back" :disabled="busy" @click="step -= 1"><Icon name="arrow-left" size="sm" /> Back</button></div>
   </div>
 </template>
