@@ -5,11 +5,11 @@ import logging
 import secrets
 import threading
 import time
-from urllib.parse import quote
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
-from itsdangerous import BadSignature, URLSafeTimedSerializer
+from itsdangerous import BadData, SignatureExpired, URLSafeTimedSerializer
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -19,9 +19,11 @@ from ..auth.passwords import hash_password, validate_new_password, verify_passwo
 from ..auth.sessions import (
     LOGIN_COOKIE,
     SESSION_COOKIE,
+    addressed_to_public_url,
     clear_cookie,
+    cookie_values,
     create_session,
-    delete_session,
+    delete_sessions,
     set_cookie,
 )
 from ..db import get_db
@@ -46,22 +48,46 @@ def safe_next(target: str | None) -> str:
     return target
 
 
+def encoded_next(target: str) -> str:
+    """``target`` with its query fully percent-encoded. Nginx Proxy Manager's "Block Common Exploits"
+    answers 403 for every URL whose query holds "=http://" - for example /scan?code=http://... after
+    scanning a QR code with a web address in it."""
+    parts = urlsplit(target)
+    query = urlencode(parse_qsl(parts.query, keep_blank_values=True))
+    return urlunsplit(("", "", parts.path, query, parts.fragment))
+
+
 def callback_url(cfg: SystemConfig, request: Request) -> str:
     base = cfg["public_url"].rstrip("/") if cfg["public_url"] else str(request.base_url).rstrip("/")
     return f"{base}/auth/callback"
 
 
 def _login_error(code: str, detail: str = "") -> RedirectResponse:
-    url = f"/login?error={quote(code)}"
+    url = f"/login?error={quote(code, safe='')}"
     if detail:
-        url += f"&detail={quote(detail[:300])}"
+        url += f"&detail={quote(detail[:500], safe='')}"
     return RedirectResponse(url, status_code=302)
 
 
 @router.get("/auth/login", include_in_schema=False)
-def sso_start(request: Request, next: str = "/", cfg: SystemConfig = Depends(get_cfg)):
+def sso_start(request: Request, next: str = "/", moved: bool = False, cfg: SystemConfig = Depends(get_cfg)):
     if not cfg.sso_enabled:
         return _login_error("sso_disabled", "Single sign-on is not configured yet.")
+    if cfg["public_url"] and not addressed_to_public_url(request, cfg):
+        if not moved:
+            # The identity provider sends the browser back to the QuickIMS address, where a login cookie
+            # set for this other address would be missing: start the sign-in there instead.
+            return RedirectResponse(
+                f"{cfg['public_url'].rstrip('/')}/auth/login?next={quote(safe_next(next), safe='')}&moved=1",
+                status_code=302,
+            )
+        # Already sent here by the redirect above: the proxy in front of QuickIMS passes another Host
+        # header than the browser's (nginx needs "proxy_set_header Host $host"). Go on rather than loop.
+        log.warning(
+            "Single sign-on started at the QuickIMS address %s, but the request names the host %r. If a "
+            "reverse proxy is in front of QuickIMS, let it pass the Host header on.",
+            cfg["public_url"], request.headers.get("host", ""),
+        )
     state, nonce, verifier = secrets.token_urlsafe(24), secrets.token_urlsafe(24), secrets.token_urlsafe(48)
     redirect_uri = callback_url(cfg, request)
     try:
@@ -87,18 +113,31 @@ def sso_callback(
 ):
     if error:
         return _login_error("sso_denied", error_description or error)
-    raw = request.cookies.get(LOGIN_COOKIE)
-    if not raw:
+    raws = cookie_values(request, LOGIN_COOKIE)
+    if not raws:
+        start = f"Start the sign-in at {cfg['public_url']}." if cfg["public_url"] else "Please try again."
         return _login_error(
             "login_cookie_missing",
-            "The browser did not keep the login cookie. If QuickIMS is embedded in Nextcloud on a "
-            "different domain, check Settings -> System -> Cookies, or open QuickIMS in its own tab.",
+            f"The browser did not keep the sign-in cookie. {start} If QuickIMS is shown inside Nextcloud on "
+            "another domain, open QuickIMS in its own tab, or check Administration → System → Addresses & "
+            "embedding in Nextcloud → Cookie SameSite and Partitioned cookie (CHIPS).",
         )
-    try:
-        payload = _serializer(request).loads(raw, max_age=_LOGIN_MAX_AGE)
-    except BadSignature:
+    payload, valid, expired = None, False, False
+    for raw in reversed(raws):  # newest first; a second copy can be left from other cookie settings
+        try:
+            p = _serializer(request).loads(raw, max_age=_LOGIN_MAX_AGE)
+        except SignatureExpired:
+            expired = True
+            continue
+        except BadData:
+            continue
+        valid = True
+        if isinstance(p, dict) and state and hmac.compare_digest(state.encode(), str(p.get("s", "")).encode()):
+            payload = p
+            break
+    if not valid and expired:
         return _login_error("login_expired", "The login took too long. Please try again.")
-    if not code or not state or not hmac.compare_digest(state, payload["s"]):
+    if not code or payload is None:
         return _login_error("state_mismatch", "Login state mismatch. Please try again.")
     try:
         identity = complete_login(cfg, code, payload["r"], payload["v"], payload["n"])
@@ -108,41 +147,98 @@ def sso_callback(
         return _login_error("sso_failed", str(exc))
     except AccessDenied as exc:
         return _login_error("access_denied", str(exc))
+    replace_sessions(db, request)
     token = create_session(db, user, request.headers.get("user-agent", ""), cfg["session_days"])
-    resp = RedirectResponse(payload["next"], status_code=302)
+    resp = RedirectResponse(encoded_next(safe_next(payload["next"])), status_code=302)
     clear_cookie(resp, LOGIN_COOKIE, cfg, request)
     set_cookie(resp, SESSION_COOKIE, token, cfg, request, cfg["session_days"] * 86400)
     log.info("User %s signed in via %s", user.username, cfg["sso_provider"])
     return resp
 
 
+def replace_sessions(db: Session, request: Request) -> None:
+    """A new sign-in replaces the sessions of every session cookie this browser still sends."""
+    delete_sessions(db, cookie_values(request, SESSION_COOKIE))
+
+
 # ---- local accounts ------------------------------------------------------------------
 
 class _Throttle:
-    """Tiny in-memory brute-force protection for local logins."""
+    """Tiny in-memory brute-force protection: at most ``limit`` failures per key within ``window`` seconds."""
 
-    def __init__(self, limit: int = 10, window: float = 600.0):
+    MAX_KEYS = 10_000  # rotating (forged) addresses make a key each: memory stays bounded
+
+    def __init__(self, limit: int, window: float):
         self.limit, self.window = limit, window
         self._hits: dict[str, list[float]] = {}
         self._lock = threading.Lock()
 
+    def _recent(self, key: str, now: float) -> list[float]:
+        return [t for t in self._hits.get(key, ()) if now - t < self.window]
+
     def blocked(self, key: str) -> bool:
+        with self._lock:
+            return len(self._recent(key, time.monotonic())) >= self.limit
+
+    def fail(self, key: str) -> int:
+        """Record a failure. Returns the failures within the window, this one included."""
         now = time.monotonic()
         with self._lock:
-            hits = [t for t in self._hits.get(key, []) if now - t < self.window]
+            hits = self._recent(key, now)
+            hits.append(now)
             self._hits[key] = hits
-            return len(hits) >= self.limit
-
-    def fail(self, key: str) -> None:
-        with self._lock:
-            self._hits.setdefault(key, []).append(time.monotonic())
+            if len(self._hits) > self.MAX_KEYS:
+                for k in [k for k, v in self._hits.items() if now - v[-1] >= self.window]:
+                    del self._hits[k]
+                if len(self._hits) > self.MAX_KEYS:  # keep the keys with the most (and latest) failures
+                    by_use = sorted(self._hits, key=lambda k: (len(self._hits[k]), self._hits[k][-1]))
+                    for k in by_use[: len(self._hits) - self.MAX_KEYS // 2]:
+                        del self._hits[k]
+            return len(hits)
 
     def reset(self, key: str) -> None:
         with self._lock:
             self._hits.pop(key, None)
 
 
-_throttle = _Throttle()
+# Per address and username: a person who mistypes. Its address comes from X-Forwarded-For, which a
+# client can forge when FORWARDED_ALLOW_IPS trusts more than the proxy hop.
+_throttle = _Throttle(limit=10, window=600.0)
+# Per local account, from any address: limits guessing however many (or forged) addresses are used.
+# Browsers that signed in as that user before are let through (the known-browser cookie), so an attack
+# cannot lock the administrator out of the local account that still works when single sign-on breaks.
+# Only names of existing accounts are counted: made-up names cannot crowd the real ones out.
+_user_throttle = _Throttle(limit=30, window=900.0)
+_user_warned: dict[str, float] = {}
+
+KNOWN_COOKIE = "qims_known"
+_KNOWN_PATH = "/api/auth/login"  # sent with sign-in requests only
+_KNOWN_MAX_AGE = 400 * 86400  # the longest browsers keep a cookie; renewed at every local sign-in
+_KNOWN_NAMES = 5
+
+
+def _known_serializer(request: Request) -> URLSafeTimedSerializer:
+    return URLSafeTimedSerializer(request.app.state.boot.secret_key, salt="qims-known-browser")
+
+
+def known_usernames(request: Request) -> list[str]:
+    """Usernames (lower case) this browser signed in with locally - from the signed, HttpOnly cookie."""
+    names: list[str] = []
+    for raw in cookie_values(request, KNOWN_COOKIE):
+        try:
+            data = _known_serializer(request).loads(raw, max_age=_KNOWN_MAX_AGE)
+        except BadData:
+            continue
+        if isinstance(data, list):
+            names += [n for n in data if isinstance(n, str) and n not in names]
+    return names
+
+
+def remember_browser(response: Response, request: Request, cfg: SystemConfig, username: str) -> None:
+    name = username.strip().lower()
+    names = [name] + [n for n in known_usernames(request) if n != name]
+    value = _known_serializer(request).dumps(names[:_KNOWN_NAMES])
+    set_cookie(response, KNOWN_COOKIE, value, cfg, request, _KNOWN_MAX_AGE, path=_KNOWN_PATH)
 
 
 class LocalLogin(BaseModel):
@@ -158,23 +254,42 @@ def _client_ip(request: Request) -> str:
 def local_login(body: LocalLogin, request: Request, db: Session = Depends(get_db), cfg: SystemConfig = Depends(get_cfg)):
     if not cfg["local_login"]:
         raise HTTPException(403, "Local sign-in is disabled. Use single sign-on.")
-    key = f"{_client_ip(request)}|{body.username.lower()}"
-    if _throttle.blocked(key):
+    name = body.username.strip().lower()  # one key per account, however the name is spelled
+    ip_key = f"{_client_ip(request)}|{name}"
+    if _throttle.blocked(ip_key):
         raise HTTPException(429, "Too many failed attempts. Wait a few minutes.")
+    if _user_throttle.blocked(name) and name not in known_usernames(request):
+        raise HTTPException(
+            429, "Too many failed attempts for this username. Wait a few minutes, or sign in from a browser "
+                 "that signed in with it before."
+        )
     user = db.scalar(select(User).where(User.subject == f"local:{body.username.strip()}"))
     if user is None or not user.is_active or not verify_password(body.password, user.password_hash):
-        _throttle.fail(key)
+        _throttle.fail(ip_key)
+        if user is not None and _user_throttle.fail(name) >= _user_throttle.limit:
+            now = time.monotonic()
+            if now - _user_warned.get(name, -_user_throttle.window) >= _user_throttle.window:
+                if len(_user_warned) > 1000:
+                    _user_warned.clear()
+                _user_warned[name] = now
+                log.warning(
+                    "Local sign-in as %r is paused for browsers that never signed in with it: %d failed attempts "
+                    "within %d minutes, the last one from %s. Someone may be guessing the password.",
+                    name, _user_throttle.limit, int(_user_throttle.window // 60), _client_ip(request),
+                )
         raise HTTPException(401, "Wrong username or password")
-    _throttle.reset(key)
+    _throttle.reset(ip_key)
+    replace_sessions(db, request)
     token = create_session(db, user, request.headers.get("user-agent", ""), cfg["session_days"])
     resp = JSONResponse({"ok": True})
     set_cookie(resp, SESSION_COOKIE, token, cfg, request, cfg["session_days"] * 86400)
+    remember_browser(resp, request, cfg, body.username)
     return resp
 
 
 @router.post("/api/auth/logout")
 def logout(request: Request, db: Session = Depends(get_db), cfg: SystemConfig = Depends(get_cfg)):
-    delete_session(db, request.cookies.get(SESSION_COOKIE))
+    replace_sessions(db, request)  # every session cookie the browser sent, not only the last one
     resp = JSONResponse({"ok": True})
     clear_cookie(resp, SESSION_COOKIE, cfg, request)
     return resp

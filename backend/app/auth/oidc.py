@@ -92,6 +92,17 @@ def pkce_challenge(verifier: str) -> str:
     return base64.urlsafe_b64encode(digest).decode().rstrip("=")
 
 
+def requested_scopes(cfg: SystemConfig, doc: dict) -> str:
+    """The scopes QuickIMS asks for: the configured ones. Only the default (an admin never set Scopes)
+    drops "groups" for a provider whose discovery lists its scopes without it, because some providers
+    refuse a sign-in that asks for a scope they do not know (Keycloak: invalid_scope)."""
+    scopes = cfg["oidc_scopes"] or "openid"
+    supported = doc.get("scopes_supported")
+    if cfg.sources.get("oidc_scopes", "default") == "default" and isinstance(supported, list) and "groups" not in supported:
+        scopes = " ".join(s for s in scopes.split() if s != "groups")
+    return scopes
+
+
 def authorize_url(cfg: SystemConfig, redirect_uri: str, state: str, nonce: str, verifier: str) -> str:
     provider = cfg["sso_provider"]
     if provider == "oidc":
@@ -100,7 +111,7 @@ def authorize_url(cfg: SystemConfig, redirect_uri: str, state: str, nonce: str, 
             "response_type": "code",
             "client_id": cfg["oidc_client_id"],
             "redirect_uri": redirect_uri,
-            "scope": cfg["oidc_scopes"] or "openid",
+            "scope": requested_scopes(cfg, doc),
             "state": state,
             "nonce": nonce,
             "code_challenge": pkce_challenge(verifier),
@@ -281,10 +292,17 @@ def complete_login(cfg: SystemConfig, code: str, redirect_uri: str, verifier: st
     raise SSOError("Single sign-on is not configured.")
 
 
+def groups_mapping_configured(cfg: SystemConfig) -> bool:
+    """Roles or sign-in permission depend on the user's groups."""
+    keys = ("role_admin_groups", "role_editor_groups", "role_viewer_groups", "allowed_groups")
+    return any(str(cfg[k] or "").strip() for k in keys) or cfg["default_role"] == "none"
+
+
 def test_configuration(cfg: SystemConfig) -> dict:
     """Used by the setup wizard: check the server can reach the identity provider."""
     if cfg["sso_provider"] == "oidc":
         doc = get_discovery(cfg, force=True)
+        scopes = requested_scopes(cfg, doc)
         return {
             "ok": True,
             "issuer": doc.get("issuer"),
@@ -293,6 +311,10 @@ def test_configuration(cfg: SystemConfig) -> dict:
             "userinfo_endpoint": doc.get("userinfo_endpoint"),
             "scopes_supported": doc.get("scopes_supported"),
             "groups_scope_supported": "groups" in (doc.get("scopes_supported") or []),
+            # what a sign-in asks for; without "groups" the Nextcloud OIDC app sends no groups (roles)
+            "scopes_requested": scopes,
+            "groups_scope_requested": "groups" in scopes.split(),
+            "groups_mapping": groups_mapping_configured(cfg),
         }
     if cfg["sso_provider"] == "nextcloud":
         base = nextcloud_base(cfg)

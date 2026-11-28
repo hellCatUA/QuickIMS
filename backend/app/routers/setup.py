@@ -22,13 +22,14 @@ from ..deps import AuthContext, get_auth, get_cfg, require_admin
 from ..models import User
 from ..services.sysconfig import SystemConfig
 from ..services.users import active_admin_count
+from .auth import remember_browser
 
 router = APIRouter(prefix="/api/setup")
 
 
 def _check_token(request: Request, token: str) -> None:
     expected = request.app.state.boot.setup_token
-    if not token or not hmac.compare_digest(token.strip(), expected):
+    if not token or not hmac.compare_digest(token.strip().encode(), expected.encode()):
         raise HTTPException(403, "Wrong setup token. Find it in the container log or in DATA_DIR/setup_token.")
 
 
@@ -63,13 +64,14 @@ class AdminBody(BaseModel):
 def create_admin(body: AdminBody, request: Request, db: Session = Depends(get_db), cfg: SystemConfig = Depends(get_cfg)):
     _check_token(request, body.token)
     if active_admin_count(db) > 0:
-        raise HTTPException(409, "An administrator already exists. Sign in instead.")
+        # "code" lets the wizard tell this apart from a taken username and send the browser to sign-in
+        raise HTTPException(409, {"code": "admin_exists", "message": "An administrator already exists. Sign in instead."})
     problem = validate_new_password(body.password)
     if problem:
         raise HTTPException(400, problem)
     subject = f"local:{body.username}"
     if db.scalar(select(User).where(User.subject == subject)):
-        raise HTTPException(409, "That username is taken")
+        raise HTTPException(409, {"code": "username_taken", "message": "That username is taken"})
     user = User(
         subject=subject,
         username=body.username,
@@ -78,11 +80,16 @@ def create_admin(body: AdminBody, request: Request, db: Session = Depends(get_db
         role="admin",
         role_locked=True,
     )
+    # One transaction: the administrator is only stored together with the session this response hands
+    # out. A failure on the way (like the 500 of the Partitioned cookie on Python 3.13) then leaves no
+    # administrator behind, and the wizard can simply be tried again.
     db.add(user)
-    db.commit()
-    token = create_session(db, user, request.headers.get("user-agent", ""), cfg["session_days"])
+    db.flush()
+    token = create_session(db, user, request.headers.get("user-agent", ""), cfg["session_days"], commit=False)
     resp = JSONResponse({"ok": True})
     set_cookie(resp, SESSION_COOKIE, token, cfg, request, cfg["session_days"] * 86400)
+    remember_browser(resp, request, cfg, body.username)
+    db.commit()
     return resp
 
 

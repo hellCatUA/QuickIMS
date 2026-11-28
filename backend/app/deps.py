@@ -15,6 +15,7 @@ from .models import AuthSession, User
 from .services.sysconfig import SystemConfig
 
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+SIGN_IN_PATH = "/api/auth/login"
 
 
 def get_cfg(request: Request) -> SystemConfig:
@@ -53,8 +54,15 @@ def csrf_protect(request: Request, auth: AuthContext = Depends(get_auth), cfg: S
             raise HTTPException(403, "Cross-origin request blocked")
     if auth.session is None:
         return  # unauthenticated: the endpoint's own auth check will reject it
+    if request.url.path == SIGN_IN_PATH:
+        # Signing in while a session cookie exists (an old tab, a bookmarked /login, an SSO error page):
+        # the new sign-in replaces that session, so its CSRF token is not needed - but the request must
+        # come from a QuickIMS page. Browsers send Origin (checked above) with every fetch() POST.
+        if origin or request.headers.get("sec-fetch-site") == "same-origin":
+            return
+        raise HTTPException(403, "Sign-in requests must come from the QuickIMS sign-in page.")
     sent = request.headers.get("x-csrf-token", "")
-    if not sent or not hmac.compare_digest(sent, auth.session.csrf_token):
+    if not sent or not hmac.compare_digest(sent.encode(), auth.session.csrf_token.encode()):
         raise HTTPException(403, "Missing or invalid CSRF token. Reload the page.")
 
 

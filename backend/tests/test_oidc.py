@@ -6,7 +6,7 @@ import base64
 import hashlib
 import json
 import time
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 import httpx
 import jwt
@@ -29,6 +29,7 @@ class FakeIdP:
         self.challenge = None
         self.groups = ["inventory-admins", "staff"]
         self.override_nonce = None
+        self.scopes_supported = ["openid", "profile", "email", "groups"]
 
     def id_token(self, aud="quickims"):
         now = int(time.time())
@@ -45,7 +46,7 @@ class FakeIdP:
                 "token_endpoint": f"{NC}/index.php/apps/oidc/token",
                 "userinfo_endpoint": f"{NC}/index.php/apps/oidc/userinfo",
                 "jwks_uri": f"{NC}/index.php/apps/oidc/jwks",
-                "scopes_supported": ["openid", "profile", "email", "groups"],
+                "scopes_supported": self.scopes_supported,
                 "token_endpoint_auth_methods_supported": ["client_secret_post", "client_secret_basic"],
             })
         if path.endswith("/jwks"):
@@ -123,6 +124,8 @@ def test_oidc_rejects_bad_state_and_nonce(app, admin, idp):
     c, state = _start(app, idp)
     r = c.get("/auth/callback?code=good-code&state=forged")
     assert "error=state_mismatch" in r.headers["location"]
+    r = c.get("/auth/callback?code=good-code&state=%C3%A9")  # not ASCII: no 500
+    assert r.status_code == 302 and "error=state_mismatch" in r.headers["location"]
     c, state = _start(app, idp)
     idp.override_nonce = "replayed"
     r = c.get(f"/auth/callback?code=good-code&state={state}")
@@ -142,3 +145,130 @@ def test_login_without_cookie_explains_embedding(app, admin, idp):
     c.cookies.clear()
     r = c.get(f"/auth/callback?code=good-code&state={state}")
     assert "error=login_cookie_missing" in r.headers["location"]
+
+
+# ---- scopes (HE-3, HA-6) ---------------------------------------------------------------------------------
+
+def _unset(app, key):
+    """Back to the default, as if an administrator had never saved the setting."""
+    from app.models import Setting
+
+    with app.state.SessionLocal() as db:
+        db.delete(db.get(Setting, f"sys.{key}"))
+        db.commit()
+    app.state.config.invalidate()
+
+
+def _authorize_scope(app, base_url="http://testserver") -> str:
+    c = TestClient(app, base_url=base_url, follow_redirects=False)
+    r = c.get("/auth/login")
+    assert r.status_code == 302, r.text
+    return parse_qs(urlparse(r.headers["location"]).query)["scope"][0]
+
+
+def test_default_scopes_ask_for_groups(app, admin, idp):
+    """The First Setup wizard of earlier versions saved 'openid profile email' (the old server default):
+    the Nextcloud OIDC app then sent no groups, and every Nextcloud admin became a viewer."""
+    _configure(admin)
+    _unset(app, "oidc_scopes")  # nothing typed: the default
+    s = admin.get("/api/admin/system").json()["settings"]["oidc_scopes"]
+    assert s["value"] == "openid profile email groups"
+    assert _authorize_scope(app) == "openid profile email groups"
+    t = admin.post("/api/admin/system/test-sso").json()
+    assert t["groups_scope_requested"] is True and t["groups_mapping"] is True
+
+
+def test_default_scopes_leave_groups_out_for_providers_without_it(app, admin, idp):
+    idp.scopes_supported = ["openid", "profile", "email"]  # e.g. Keycloak: invalid_scope for unknown scopes
+    _configure(admin)
+    _unset(app, "oidc_scopes")
+    assert _authorize_scope(app) == "openid profile email"
+    # a value an administrator typed is sent as it is
+    admin.put("/api/admin/system", json={"changes": {"oidc_scopes": "openid profile email groups"}})
+    assert _authorize_scope(app) == "openid profile email groups"
+
+
+def test_test_sso_reports_scopes_without_groups(app, admin, idp):
+    _configure(admin, oidc_scopes="openid profile email")
+    t = admin.post("/api/admin/system/test-sso").json()
+    assert t["groups_scope_supported"] is True and t["groups_scope_requested"] is False
+    assert t["groups_mapping"] is True and t["scopes_requested"] == "openid profile email"
+    _configure(admin, oidc_scopes="openid profile email", role_admin_groups="", role_editor_groups="")
+    assert admin.post("/api/admin/system/test-sso").json()["groups_mapping"] is False
+
+
+# ---- sign-in started at another address (HA-5, HS-8) -----------------------------------------------------
+
+def test_sso_started_at_another_address_goes_to_the_public_url_first(app, admin, idp):
+    _configure(admin, public_url="https://inv.example.com")
+    c = TestClient(app, base_url="http://10.0.0.5:8000", follow_redirects=False)  # e.g. http://<server-ip>:8000
+    r = c.get("/auth/login?next=/scan?code=http://example.com/device/42")
+    assert r.status_code == 302
+    assert r.headers["location"] == (
+        "https://inv.example.com/auth/login?next=%2Fscan%3Fcode%3Dhttp%3A%2F%2Fexample.com%2Fdevice%2F42&moved=1"
+    )
+    assert "qims_login" not in r.headers.get("set-cookie", "")
+    c = TestClient(app, base_url="https://inv.example.com", follow_redirects=False)
+    r = c.get("/auth/login?next=/items")
+    assert r.status_code == 302 and r.headers["location"].startswith(f"{NC}/index.php/apps/oidc/authorize?")
+    assert "qims_login=" in r.headers["set-cookie"]
+    # behind a proxy hop QuickIMS does not trust, the scheme looks like http: same host, no redirect loop
+    c = TestClient(app, base_url="http://inv.example.com", follow_redirects=False)
+    assert c.get("/auth/login").headers["location"].startswith(f"{NC}/")
+    # a direct http://<name>:8000 is another way in, also when the name is the same
+    c = TestClient(app, base_url="http://inv.example.com:8000", follow_redirects=False)
+    assert c.get("/auth/login").headers["location"].startswith("https://inv.example.com/auth/login?")
+
+
+def test_sso_start_host_without_port_and_redirect_loop_guard(app, admin, idp):
+    # Nginx Proxy Manager 2.12 sends "Host: $host" without the port of the address
+    _configure(admin, public_url="https://inv.example.com:8443")
+    c = TestClient(app, base_url="https://inv.example.com", follow_redirects=False)
+    assert c.get("/auth/login").headers["location"].startswith(f"{NC}/")
+    c = TestClient(app, base_url="https://inv.example.com:8443", follow_redirects=False)
+    assert c.get("/auth/login").headers["location"].startswith(f"{NC}/")
+    c = TestClient(app, base_url="https://inv.example.com:9443", follow_redirects=False)
+    assert c.get("/auth/login").headers["location"].startswith("https://inv.example.com:8443/auth/login?")
+    # a proxy that sends its own Host (nginx without "proxy_set_header Host"): redirected once, then go on
+    c = TestClient(app, base_url="http://127.0.0.1:8000", follow_redirects=False)
+    first = c.get("/auth/login?next=/items")
+    assert first.headers["location"] == "https://inv.example.com:8443/auth/login?next=%2Fitems&moved=1"
+    again = c.get("/auth/login?next=%2Fitems&moved=1")
+    assert again.status_code == 302 and again.headers["location"].startswith(f"{NC}/") and "qims_login=" in again.headers["set-cookie"]
+
+
+def test_login_cookie_missing_names_the_address_and_the_settings(app, admin, idp):
+    _configure(admin, public_url="https://inv.example.com")
+    c = TestClient(app, base_url="https://inv.example.com", follow_redirects=False)
+    r = c.get("/auth/callback?code=good-code&state=x")
+    assert r.status_code == 302
+    detail = parse_qs(urlparse(r.headers["location"]).query)["detail"][0]
+    assert "Start the sign-in at https://inv.example.com." in detail
+    assert "Administration → System → Addresses & embedding in Nextcloud → Cookie SameSite and Partitioned cookie (CHIPS)" in detail
+    assert "=http" not in r.headers["location"]
+
+
+# ---- NPM "Block Common Exploits" and http:// in the address (HA-11) ------------------------------------
+
+def test_callback_encodes_the_query_of_next(app, admin, idp):
+    """NPM's block-exploits.conf answers 403 for a query matching [a-zA-Z0-9_]=http:// ."""
+    _configure(admin)
+    target = "/scan?code=http://example.com/device/42&x=a b"
+    c, state = _start(app, idp, next_path=quote(target, safe=""))
+    r = c.get(f"/auth/callback?code=good-code&state={state}")
+    location = r.headers["location"]
+    assert r.status_code == 302 and "=http://" not in location and "http%3A%2F%2F" in location, location
+    parts = urlparse(location)
+    assert parts.path == "/scan" and parse_qs(parts.query) == {"code": ["http://example.com/device/42"], "x": ["a b"]}
+    assert c.get("/api/me").json()["username"] == "alice"
+
+
+def test_sso_sign_in_replaces_the_old_session(app, admin, idp):
+    _configure(admin)
+    c, state = _start(app, idp)
+    # this browser still sends the administrator's session (e.g. a copy from other cookie settings)
+    cookie = f"qims_login={c.cookies.get('qims_login')}; qims_session={admin.cookies.get('qims_session')}"
+    r = c.get(f"/auth/callback?code=good-code&state={state}", headers={"Cookie": cookie})
+    assert r.status_code == 302 and r.headers["location"] == "/items"
+    assert c.get("/api/me").json()["username"] == "alice"
+    assert admin.get("/api/me").status_code == 401  # that session was replaced

@@ -105,8 +105,10 @@ def test_secret_never_returned(admin):
     assert admin.get("/api/admin/system").json()["settings"]["oidc_client_secret"]["is_set"] is True
 
 
-def _set_cookie_headers(response, name):
-    return [v for k, v in response.headers.multi_items() if k == "set-cookie" and v.startswith(f"{name}=")]
+def _set_cookie_headers(response, name, deletions=False):
+    """The Set-Cookie headers for ``name`` that set it (or, with deletions=True, that expire it)."""
+    found = [v for k, v in response.headers.multi_items() if k == "set-cookie" and v.startswith(f"{name}=")]
+    return [v for v in found if ("max-age=0" in v.lower()) == deletions]
 
 
 def test_sign_in_cycle_over_https(make_app):
@@ -127,8 +129,9 @@ def test_sign_in_cycle_over_https(make_app):
 
         out = c.post("/api/auth/logout")
         assert out.status_code == 200, out.text
-        (gone,) = _set_cookie_headers(out, "qims_session")
-        assert "partitioned" in gone.lower() and "max-age=0" in gone.lower()
+        assert not _set_cookie_headers(out, "qims_session")
+        gone = _set_cookie_headers(out, "qims_session", deletions=True)  # the partitioned copy and a plain one
+        assert sorted("partitioned" in g.lower() for g in gone) == [False, True], gone
         assert c.get("/api/me").status_code == 401
 
         assert c.post("/api/auth/login", json={"username": "https-admin", "password": "wrong-pass-1"}).status_code == 401
