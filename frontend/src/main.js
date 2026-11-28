@@ -31,8 +31,10 @@ setUnauthorizedHandler(() => {
   router.push({ name: 'login', query: { next: router.currentRoute.value.fullPath } })
 })
 
+// /sw is /sw.js served without the file extension, so a reverse-proxy cache for *.js files (Nginx Proxy
+// Manager's "Cache Assets") never keeps an old service worker after an update.
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
-  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}))
+  window.addEventListener('load', () => navigator.serviceWorker.register('/sw').catch(() => {}))
 }
 
 createApp(App).use(router).mount('#app')
