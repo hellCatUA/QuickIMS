@@ -2193,11 +2193,20 @@ async function unsupportedSection(browser, state) {
     const { context, page } = await openPage(browser, { viewport: { width: 390, height: 844 }, sim: { granted: true }, storageState: cookiesOnly(state), init: policy })
     current = page
     await step('inside the Nextcloud frame: the page explains how to open QuickIMS in its own tab', async () => {
-      await page.goto(BASE + '/me/scanner?embedded=1')
-      await page.waitForSelector(tid('scanner-unsupported'))
-      assert.match(await text(page, 'scanner-unsupported'), /blocked inside the Nextcloud frame/)
-      assert.ok(await count(page, 'text=Open QuickIMS in a new tab'))
-      await noHScroll(page, 'phone, unsupported')
+      // A real frame, as Nextcloud's External sites shows QuickIMS: only a frame is embedded (?embedded=1 in a
+      // tab of its own is a normal tab). The test serves the page around it on QuickIMS's origin, so the
+      // session cookie and frame-ancestors 'self' let it in; the policy above blocks Web Serial in the frame.
+      await page.route(BASE + '/e2e-nextcloud-frame', (route) => route.fulfill({
+        contentType: 'text/html',
+        body: '<!doctype html><title>Nextcloud</title><body style="margin:0">'
+          + '<iframe src="/me/scanner?embedded=1" style="border:0;display:block;width:100vw;height:100vh"></iframe></body>',
+      }))
+      await page.goto(BASE + '/e2e-nextcloud-frame')
+      const frame = await (await page.waitForSelector('iframe')).contentFrame()
+      await frame.waitForSelector(tid('scanner-unsupported'))
+      assert.match(await text(frame, 'scanner-unsupported'), /blocked inside the Nextcloud frame/)
+      assert.ok(await count(frame, 'text=Open QuickIMS in a new tab'))
+      await noHScroll(frame, 'phone, unsupported')
     })
     await context.close()
   }
