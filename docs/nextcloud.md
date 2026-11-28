@@ -62,8 +62,9 @@ claim name.
 - **Sign out** stays signed out: the sign-in page then shows *You have been signed out*, the
   single sign-on button and the local account form, and does not sign in again by itself.
   Nextcloud keeps its own session - on a shared device, sign out of Nextcloud as well.
-- The local account form is always at **`/login?manual=1`** (also inside Nextcloud: the sign-in
-  page there shows the form under the single sign-on button). To turn automatic sign-in off,
+- The local account form is always at **`/login?manual=1`**. Inside Nextcloud, where no address
+  can be typed, the sign-in page on another site shows the form under the single sign-on button;
+  on the same site the *Sign in with a local account* button leads to it. To turn automatic sign-in off,
   untick *Sign in automatically* in Administration → System, or set `SSO_AUTO_LOGIN=false` (see
   [deployment.md](deployment.md), *Locked out?*).
 - **Start the sign-in at the QuickIMS address.** Started at another address (`http://<server-ip>:8000`,
