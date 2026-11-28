@@ -62,15 +62,16 @@ Because NPM runs with `network_mode: host`, it reaches QuickIMS at `127.0.0.1:80
 ### Reverse proxy headers (`FORWARDED_ALLOW_IPS`)
 
 QuickIMS learns from the proxy that the browser used HTTPS (`X-Forwarded-Proto`; cookies then get
-`Secure` and, for the Nextcloud frame, `SameSite=None`) and which address the request came from
-(`X-Forwarded-For`; the limit on failed sign-ins and the logs use it). It takes these headers only
-from the addresses in `FORWARDED_ALLOW_IPS`.
+`Secure` and, for the Nextcloud frame, `SameSite=None` - requests to the saved `https://` QuickIMS
+address get them in any case) and which address the request came from (`X-Forwarded-For`; the limit
+on failed sign-ins and the logs use it). It takes these headers only from the addresses in
+`FORWARDED_ALLOW_IPS`.
 
 Never set it to `*`: NPM passes on an `X-Forwarded-Proto` the client sends, and it **appends** the
 real address to the `X-Forwarded-For` the client sends. With `*`, anyone could choose the address
-QuickIMS sees and get around the limit on failed sign-ins. With a list, QuickIMS reads
-`X-Forwarded-For` from the right and takes the first address that is not trusted - the one NPM
-appended.
+QuickIMS sees and get around the limit on failed sign-ins per address (only the limit per local
+account would be left). With a list, QuickIMS reads `X-Forwarded-For` from the right and takes the
+first address that is not trusted - the one NPM appended.
 
 Leave `FORWARDED_ALLOW_IPS` empty: QuickIMS then trusts `127.0.0.1` and the Docker networks of its
 container, worked out at every start - the start-up log shows the list ("Reverse proxy headers are
@@ -83,8 +84,8 @@ trusted from: …"). That is exactly the proxy hop:
 This holds whatever address pool Docker uses, including a custom `default-address-pools` in
 `/etc/docker/daemon.json` (for example `10.20.0.0/16`). Clients on your LAN or the internet are
 never in that list. (NPM itself still takes the address from an `X-Real-IP` header sent from a
-private address, so a client on your LAN can choose the address QuickIMS sees; the limit on failed
-sign-ins per user name applies anyway.)
+private address, so a client on your LAN can choose the address QuickIMS sees; the limit per local
+account applies anyway - see *Locked out?* below.)
 
 Set it yourself only for other set-ups, as IP addresses or networks separated by commas - for
 example with `network_mode: host` for QuickIMS (only `127.0.0.1` is trusted then), macvlan, or a
@@ -95,10 +96,12 @@ proxy on another machine. The gateway of QuickIMS's network (named after the fol
 docker network inspect quickims_default --format '{{(index .IPAM.Config 0).Gateway}}'
 ```
 
-If the proxy's address is not trusted, QuickIMS treats HTTPS requests as plain HTTP (sign-in inside
-Nextcloud fails, everyone shares the proxy's address). Administration → System and the log then
-name the address: "Requests forwarded by 172.18.0.1 say X-Forwarded-Proto: https, but 172.18.0.1 is
-not in FORWARDED_ALLOW_IPS". Add it in `.env` and run `docker compose up -d`.
+If the proxy's address is not trusted, QuickIMS ignores these headers: everyone shares the proxy's
+address (10 failed sign-ins for one user name, by anyone, then pause it for everyone), and HTTPS
+requests count as plain HTTP (cookies stay `Secure` only at the saved `https://` QuickIMS address).
+Administration → System and the log then name the address: "Requests forwarded by 172.18.0.1 say
+X-Forwarded-Proto: https, but 172.18.0.1 is not in FORWARDED_ALLOW_IPS". Add it in `.env` and run
+`docker compose up -d`.
 
 ## Tailscale
 
@@ -144,9 +147,15 @@ Infrastructure-only variables, also set in `.env`:
 
 ### Locked out?
 
-- **Sign in automatically** is on and you need the local administrator: use *Sign in with a local
-  account* on the sign-in page, or open `https://inventory.example.com/login?manual=1`. Or set
-  `SSO_AUTO_LOGIN=false` in `.env` and run `docker compose up -d`.
+- **Sign in automatically** is on and you need the local administrator: press *Sign in with a local
+  account* while the sign-in page says *Signing in automatically…*, or open
+  `https://inventory.example.com/login?manual=1`. After *Sign out* the page shows the form anyway.
+  Or set `SSO_AUTO_LOGIN=false` in `.env` and run `docker compose up -d`.
+- **"Too many failed attempts"**: 10 failed sign-ins for one user name from one address pause that
+  user name there for up to 10 minutes. 30 failed sign-ins for one local account within 15 minutes, from
+  any addresses, pause the account for up to 15 minutes in every browser that never signed in with
+  it (the log says "Local sign-in as '…' is paused"); a browser that signed in with it before still
+  gets in. Wait, or run `docker compose restart quickims` (the counts are kept in memory only).
 - Lost the password, or local sign-in is off: set `ADMIN_USERNAME` and `ADMIN_PASSWORD` (and
   `LOCAL_LOGIN=true` if you had disabled local sign-in), run `docker compose up -d`, sign in, fix the
   problem, remove the variables again.

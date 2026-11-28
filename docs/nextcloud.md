@@ -66,7 +66,7 @@ claim name.
   can be typed, the sign-in page on another site shows the form under the single sign-on button;
   on the same site the *Sign in with a local account* button leads to it. To turn automatic sign-in off,
   untick *Sign in automatically* in Administration → System, or set `SSO_AUTO_LOGIN=false` (see
-  [deployment.md](deployment.md), *Locked out?*).
+  [deployment.md](deployment.md#locked-out), *Locked out?*).
 - **Start the sign-in at the QuickIMS address.** Started at another address (`http://<server-ip>:8000`,
   another name), QuickIMS first moves to the QuickIMS address, because Nextcloud sends the browser
   back there.
