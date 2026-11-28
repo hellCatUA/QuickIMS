@@ -9,6 +9,7 @@ import { closeDialog, dialog, dismissToast, theme, applyTheme, toasts } from './
 import { queue } from './lib/offline/queue'
 import { codeIndex, refreshIndex } from './lib/offline/codeindex'
 import { emitScan } from './lib/scanner/bus'
+import { hw } from './lib/scanner/honeywell'
 import { serial } from './lib/scanner/serial'
 import { wedgeState } from './lib/scanner/wedge'
 
@@ -54,6 +55,26 @@ function openStandalone() {
   window.open(location.href, '_blank', 'noopener')
 }
 const themeIcon = computed(() => ({ auto: 'theme-light-dark', light: 'white-balance-sunny', dark: 'weather-night' })[theme.mode])
+
+// Top-bar scanner indicator: the COM (USB Serial) scanner's state when one is connected, else
+// whether a keyboard-mode scanner types into this window. Links to the scanner settings.
+const COM_STATUS = { disconnected: 'Not connected', checking: 'Checking…', ready: 'Ready', 'no-reply': 'Connected — no replies to commands', error: 'Error' }
+const COM_LED = { ready: 'var(--success)', checking: 'var(--warning)', 'no-reply': 'var(--warning)', error: 'var(--danger)' }
+const scannerTitle = computed(() => {
+  const lines = []
+  if (serial.connected) {
+    lines.push(`COM scanner: ${COM_STATUS[hw.status] || hw.status}`)
+    const id = hw.identity
+    const name = [id?.model, id?.serialNumber && `S/N ${id.serialNumber}`].filter(Boolean).join(' · ')
+    if (name) lines.push(name)
+  } else {
+    if (serial.supported) lines.push('COM scanner: Not connected')
+    lines.push(wedgeState.focused ? 'Keyboard-mode scanner input goes to this window' : 'Click into QuickIMS so a keyboard-mode scanner types here')
+  }
+  lines.push(serial.supported ? 'Open the scanner settings' : 'Open the device settings')
+  return lines.join('\n')
+})
+const scannerLed = computed(() => (serial.connected ? { background: COM_LED[hw.status] || 'var(--border-strong)' } : null))
 </script>
 
 <template>
@@ -65,17 +86,23 @@ const themeIcon = computed(() => ({ auto: 'theme-light-dark', light: 'white-bala
       <header class="topbar">
         <RouterLink to="/" class="brand"><img src="/icon.svg" alt="" /> <span class="hide-mobile">{{ store.config.org_name || 'QuickIMS' }}</span></RouterLink>
         <div class="search">
-          <ScanField v-model="search" placeholder="Search or scan…" :camera="false" :replace-on-scan="true" @enter="onSearchEnter" @scan="onSearchScan" />
+          <ScanField v-model="search" placeholder="Search or scan…" :camera="false" :replace-on-scan="true" :trigger-into-field="false" @enter="onSearchEnter" @scan="onSearchScan" />
         </div>
         <RouterLink v-if="queue.pending || queue.errors || !net.online" to="/queue" class="btn ghost small" :title="net.online ? 'Sync queue' : 'Offline'">
           <Icon :name="net.online ? 'cloud-sync' : 'cloud-off-outline'" size="sm" />
           <span v-if="queue.pending" class="badge" style="background: var(--warning)">{{ queue.pending }}</span>
           <span v-if="queue.errors" class="badge">{{ queue.errors }}</span>
         </RouterLink>
-        <span class="scanner-status hide-mobile" :title="wedgeState.focused ? 'Scanner input goes to this window' : 'Click here so the scanner types into QuickIMS'">
-          <span class="led" :class="{ on: wedgeState.focused }"></span>
+        <RouterLink
+          class="scanner-status hide-mobile"
+          data-testid="topbar-scanner"
+          :to="serial.supported ? '/me/scanner' : '/me'"
+          :title="scannerTitle"
+          :aria-label="scannerTitle.replace(/\n/g, '. ')"
+        >
+          <span class="led" :class="{ on: !serial.connected && wedgeState.focused }" :style="scannerLed"></span>
           <Icon :name="serial.connected ? 'serial-port' : 'barcode-scan'" size="sm" />
-        </span>
+        </RouterLink>
         <button v-if="store.embedded" class="btn ghost icon-only small" type="button" title="Open in new tab (needed for the camera)" @click="openStandalone">
           <Icon name="open-in-new" size="sm" />
         </button>
@@ -99,6 +126,7 @@ const themeIcon = computed(() => ({ auto: 'theme-light-dark', light: 'white-bala
           <RouterLink to="/queue"><Icon name="cloud-sync" /> Sync <span v-if="queue.pending + queue.errors" class="badge">{{ queue.pending + queue.errors }}</span></RouterLink>
           <div class="section">You</div>
           <RouterLink to="/me"><Icon name="cog" /> This device</RouterLink>
+          <RouterLink v-if="serial.supported" to="/me/scanner" data-testid="nav-scanner"><Icon name="serial-port" /> Scanner</RouterLink>
           <RouterLink v-if="can.admin()" to="/settings"><Icon name="shield-account" /> Administration</RouterLink>
           <a href="#" @click.prevent="cycleTheme"><Icon :name="themeIcon" /> Theme: {{ theme.mode }}</a>
           <a href="#" @click.prevent="logout"><Icon name="logout" /> Sign out <span class="muted small truncate">{{ store.me?.display_name }}</span></a>
@@ -128,6 +156,10 @@ const themeIcon = computed(() => ({ auto: 'theme-light-dark', light: 'white-bala
             <RouterLink class="list-item" to="/activity"><Icon name="history" /> Activity</RouterLink>
             <RouterLink class="list-item" to="/queue"><Icon name="cloud-sync" /> Sync queue <span v-if="queue.pending + queue.errors" class="badge">{{ queue.pending + queue.errors }}</span></RouterLink>
             <RouterLink class="list-item" to="/me"><Icon name="cog" /> This device (scanner, printer)</RouterLink>
+            <RouterLink v-if="serial.supported" class="list-item" to="/me/scanner" data-testid="menu-scanner">
+              <Icon name="serial-port" /> <span class="grow">Scanner settings (sounds, photo, lab)</span>
+              <span v-if="serial.connected" class="chip tiny" :class="{ ok: hw.status === 'ready', warn: hw.status === 'no-reply' || hw.status === 'checking', err: hw.status === 'error' }">{{ COM_STATUS[hw.status] || hw.status }}</span>
+            </RouterLink>
             <RouterLink v-if="can.admin()" class="list-item" to="/settings"><Icon name="shield-account" /> Administration</RouterLink>
             <a class="list-item" href="#" @click.prevent="cycleTheme"><Icon :name="themeIcon" /> Theme: {{ theme.mode }}</a>
             <a class="list-item" href="#" @click.prevent="logout"><Icon name="logout" /> Sign out ({{ store.me?.display_name }})</a>

@@ -19,6 +19,7 @@ const routes = [
   { path: '/labels', name: 'labels', component: () => import('./views/LabelsView.vue') },
   { path: '/activity', name: 'activity', component: () => import('./views/ActivityView.vue') },
   { path: '/me', name: 'me', component: () => import('./views/DeviceSettings.vue') },
+  { path: '/me/scanner', name: 'scanner', component: () => import('./views/ScannerView.vue') },
   {
     path: '/settings',
     component: () => import('./views/settings/SettingsLayout.vue'),

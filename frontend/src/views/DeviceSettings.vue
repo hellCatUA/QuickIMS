@@ -5,6 +5,7 @@ import Icon from '@/components/Icon.vue'
 import { post } from '@/lib/api'
 import { codeIndex, refreshIndex } from '@/lib/offline/codeindex'
 import { onScan, scanLog } from '@/lib/scanner/bus'
+import { hw } from '@/lib/scanner/honeywell'
 import { connectSerial, disconnectSerial, serial, serialAllowedHere } from '@/lib/scanner/serial'
 import { ALL_FORMATS, resetScanSettings, scanSettings } from '@/lib/scanner/settings'
 import { device, saveDevice, store } from '@/lib/store'
@@ -15,6 +16,14 @@ const fb = reactive(feedbackSettings())
 watch(fb, (v) => localStorage.setItem('qims.feedback', JSON.stringify(v)), { deep: true })
 const pw = reactive({ current: '', next: '' })
 const serialOk = computed(() => serial.supported && serialAllowedHere())
+// State of the Honeywell layer on top of the serial port (lib/scanner/honeywell).
+const COM_STATUS = { disconnected: 'Not connected', checking: 'Checking…', ready: 'Ready', 'no-reply': 'Connected — no replies to commands', error: 'Error' }
+const comStatus = computed(() => (serial.connected ? COM_STATUS[hw.status] || hw.status : 'Not connected'))
+const comChip = computed(() => (!serial.connected ? '' : { ready: 'ok', checking: 'info', 'no-reply': 'warn', error: 'err' }[hw.status] || ''))
+const comIdentity = computed(() => {
+  const id = hw.identity
+  return id ? [id.model, id.serialNumber && `S/N ${id.serialNumber}`, id.firmware].filter(Boolean).join(' · ') : ''
+})
 
 // Show raw scans here instead of opening the scan page.
 let off = null
@@ -87,11 +96,20 @@ const testSound = ref('ok')
     <div class="card">
       <h2>Scanner over USB serial (COM port)</h2>
       <template v-if="serialOk">
-        <p class="small muted">For a scanner set to "USB Serial / COM port emulation". Chrome or Edge on a computer; not inside the Nextcloud frame.</p>
-        <div class="row">
-          <span class="chip" :class="serial.connected ? 'ok' : ''"><Icon name="serial-port" size="sm" /> {{ serial.connected ? `Connected · ${serial.info}` : 'Not connected' }}</span>
+        <p class="small muted">For a scanner set to "USB Serial / COM port emulation" (Honeywell: scan the "USB Serial" code, User Guide p. 12). Chrome or Edge on a computer; not inside the Nextcloud frame.
+          In this mode QuickIMS can also change the scanner's sounds and settings and take photos with it.</p>
+        <div class="row wrap">
+          <span class="chip" :class="comChip" data-testid="device-scanner-status"><Icon name="serial-port" size="sm" /> {{ comStatus }}</span>
           <button v-if="!serial.connected" class="btn small" type="button" :disabled="serial.connecting" @click="connectSerial()">Connect…</button>
           <button v-else class="btn small" type="button" @click="disconnectSerial()">Disconnect</button>
+          <RouterLink class="btn small primary" to="/me/scanner" data-testid="device-scanner-settings"><Icon name="tune" size="sm" /> Scanner settings</RouterLink>
+        </div>
+        <div v-if="serial.connected" class="small" style="margin-top: 0.5rem; overflow-wrap: anywhere" data-testid="device-scanner-identity">
+          Connected · {{ serial.info }}<template v-if="comIdentity"> · {{ comIdentity }}</template>
+        </div>
+        <div v-if="serial.connected && hw.status === 'no-reply'" class="notice warn small mt">
+          <Icon name="alert" size="sm" />
+          <span>Scans arrive, but the scanner does not answer commands (another interface mode, or not a Honeywell scanner). Scanner settings explains the setup steps.</span>
         </div>
         <label class="check mt"><input v-model="scanSettings.serialAutoConnect" type="checkbox" /> Reconnect automatically</label>
         <div v-if="serial.error" class="error small mt">{{ serial.error }}</div>

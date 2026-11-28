@@ -5,13 +5,19 @@
 //   and emits "scan".
 // - code-mode: every key is mapped to the US layout (for serial numbers, codes, MACs).
 // - Optional camera button scans into the field.
-import { nextTick, ref } from 'vue'
+// - Honeywell scanner in USB Serial mode and ready: a button triggers a scan from QuickIMS; the
+//   code it reads goes into this field (like the camera button), or to the normal scan handling
+//   with :trigger-into-field="false".
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import Modal from './Modal.vue'
 import CameraScanner from './CameraScanner.vue'
+import { onScan } from '@/lib/scanner/bus'
+import { hw, hwSettings, trigger } from '@/lib/scanner/honeywell'
 import { charFromEvent } from '@/lib/scanner/keymap'
 import { scanSettings } from '@/lib/scanner/settings'
 import { looksLikeScan } from '@/lib/scanner/wedge'
+import { toast } from '@/lib/ui'
 
 const model = defineModel({ type: String, default: '' })
 const props = defineProps({
@@ -25,6 +31,7 @@ const props = defineProps({
   type: { type: String, default: 'text' },
   inputmode: { type: String, default: undefined },
   id: { type: String, default: undefined },
+  triggerIntoField: { type: Boolean, default: true },
 })
 const emit = defineEmits(['scan', 'enter'])
 const el = ref(null)
@@ -72,6 +79,47 @@ function onCamera({ value }) {
   emit('scan', value)
 }
 
+// ---- trigger the serial scanner from this field ----------------------------------------------
+const showTrigger = computed(() => hw.status === 'ready' && hwSettings.triggerButton)
+const armed = ref(false)
+let offTrigger = null
+let triggerTimer = null
+function disarm() {
+  offTrigger?.()
+  offTrigger = null
+  clearTimeout(triggerTimer)
+  triggerTimer = null
+  armed.value = false
+}
+async function onTrigger() {
+  if (armed.value) {
+    // pressed again while the scanner is still looking: stop the scan
+    disarm()
+    await trigger(false)
+    return
+  }
+  if (props.triggerIntoField) {
+    offTrigger = onScan(
+      ({ value }) => {
+        disarm()
+        model.value = value
+        emit('scan', value)
+      },
+      { allowRepeat: true },
+    )
+    armed.value = true
+    // the scanner gives up after its read time-out (TRGSTO, default 30 s, User Guide p. 84)
+    const ms = Number(hw.values.TRGSTO)
+    triggerTimer = setTimeout(disarm, (Number.isFinite(ms) && ms > 0 ? Math.min(ms, 300000) : 30000) + 1500)
+  }
+  if (!(await trigger(true))) {
+    disarm()
+    toast('Could not trigger the scanner', 'err')
+  }
+}
+watch(showTrigger, (on) => on || disarm()) // scanner gone or button turned off
+onBeforeUnmount(disarm)
+
 function focus() {
   el.value?.focus()
 }
@@ -97,6 +145,18 @@ defineExpose({ focus, el })
     />
     <button v-if="clearable && model" class="btn ghost icon-only" type="button" title="Clear" @click="model = ''; focus()">
       <Icon name="close" size="sm" />
+    </button>
+    <button
+      v-if="showTrigger"
+      class="btn icon-only"
+      :class="{ primary: armed }"
+      type="button"
+      data-testid="scanfield-trigger"
+      :title="armed ? 'Scanning… click to stop' : 'Trigger the scanner'"
+      :aria-pressed="armed"
+      @click="onTrigger"
+    >
+      <Icon name="gesture-tap-button" size="sm" />
     </button>
     <button v-if="camera" class="btn icon-only" type="button" title="Scan with camera" @click="showCamera = true">
       <Icon name="camera" size="sm" />

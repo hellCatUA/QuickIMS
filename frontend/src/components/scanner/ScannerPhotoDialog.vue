@@ -1,6 +1,11 @@
 <script>
 // Helpers shared with the Photo tab (ScannerPhotoSettings.vue).
 
+// After a cancelled or timed-out "wait for the trigger" photo. The User Guide documents no way to
+// cancel it (p. 217), so the scanner may still take a picture on the next trigger pull.
+export const STILL_WAITING =
+  'The scanner may still be waiting for its trigger. If your next trigger pull does not read a code, pull it again - QuickIMS ignores that picture.'
+
 /** User-facing text for a capturePhoto() error (err.code: timeout | incomplete | refused | disconnected). */
 export function photoErrorMessage(err, { waitForTrigger = false, timeoutMs = 60000 } = {}) {
   switch (err?.code) {
@@ -38,7 +43,7 @@ import Modal from '@/components/Modal.vue'
 import { net } from '@/lib/api'
 import { onScan } from '@/lib/scanner/bus'
 import { cancelCapture, capturePhoto, hw, hwSettings } from '@/lib/scanner/honeywell'
-import { downloadBlob } from '@/lib/ui'
+import { downloadBlob, toast } from '@/lib/ui'
 
 const props = defineProps({
   upload: { type: Function, required: true }, // (File) => Promise, rejects on failure
@@ -61,6 +66,9 @@ let offScan = null
 
 const ready = computed(() => hw.status === 'ready')
 const secondsLeft = computed(() => Math.max(0, Math.ceil((deadline.value - now.value) / 1000)))
+// The picture is arriving: more than a stray line end (the core uses the same 256-byte mark for
+// hw.photo.waiting). hw.photo.received is reset only when a capture really starts.
+const receiving = computed(() => hw.photo.capturing && hw.photo.received > 256)
 const receivedKb = computed(() => Math.max(1, Math.round((hw.photo.received || 0) / 1024)))
 const fileName = computed(() => (photo.value ? photoFileName(photo.value.format, takenAt.value) : ''))
 const details = computed(() => {
@@ -91,7 +99,8 @@ async function take() {
   phase.value = 'capturing'
   waiting.value = !!hwSettings.photo.waitForTrigger
   const timeoutMs = waiting.value ? Number(hwSettings.photo.timeoutMs) || 60000 : 10000
-  deadline.value = Date.now() + timeoutMs
+  now.value = Date.now()
+  deadline.value = now.value + timeoutMs
   try {
     const p = await capturePhoto()
     if (!alive) {
@@ -116,7 +125,10 @@ async function take() {
 
 function cancel() {
   if (phase.value === 'uploading') return // the result is on its way; the dialog closes by itself
-  if (phase.value === 'capturing') cancelCapture()
+  if (phase.value === 'capturing') {
+    cancelCapture()
+    if (waiting.value && !receiving.value) toast(`Photo cancelled. ${STILL_WAITING}`, '', { duration: 7000 })
+  }
   emit('close')
 }
 
@@ -169,7 +181,7 @@ onBeforeUnmount(() => {
     <div data-testid="scanner-photo-dialog">
       <div v-if="phase === 'capturing'" class="col" style="align-items: center; text-align: center; padding: 1.25rem 0" aria-live="polite">
         <Icon name="camera-iris" size="lg" class="muted" />
-        <template v-if="hw.photo.received > 0">
+        <template v-if="receiving">
           <div class="strong">Receiving the picture…</div>
           <div class="muted small">{{ receivedKb }} KB so far</div>
         </template>
@@ -192,7 +204,7 @@ onBeforeUnmount(() => {
         <Icon name="alert-circle" size="sm" />
         <div>
           <div>{{ error }}</div>
-          <div v-if="waiting && errorCode === 'timeout'" class="tiny muted">The scanner may still be waiting for its trigger: the next trigger pull can take a picture instead of reading a code (QuickIMS ignores that picture).</div>
+          <div v-if="waiting && errorCode === 'timeout'" class="small muted" style="margin-top: 0.25rem">{{ STILL_WAITING }}</div>
         </div>
       </div>
       <div v-if="uploadError" class="notice error mt" data-testid="scanner-photo-upload-error"><Icon name="alert-circle" size="sm" /><span>{{ uploadError }}</span></div>

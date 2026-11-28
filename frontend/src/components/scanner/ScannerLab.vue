@@ -35,13 +35,13 @@ const PROBE_ICONS = {
   photo: 'camera-iris',
   trigger: 'gesture-tap-button',
 }
-// What to watch for while a test asks a question, and what "do it again" repeats.
+// Help under a test's question, and what "do it again" repeats (for answers the user missed).
 const ASK_HINTS = {
-  bel: { icon: 'bell-ring', watch: 'Listen to the scanner.', repeat: 'Beep again' },
-  belBeepOff: { icon: 'bell-ring', watch: 'Listen to the scanner.', repeat: 'Beep again' },
-  menuSound: { icon: 'music-note', watch: 'Listen to the scanner. The setup-code sound is what you hear when you scan a programming barcode from the User Guide.' },
-  errorTone: { icon: 'alert', watch: 'Scan the code below with the scanner, then answer.' },
-  trigger: { icon: 'lightbulb', watch: 'Look at the front of the scanner.', repeat: 'Trigger again' },
+  bel: { icon: 'bell-ring', hint: 'Missed it? Press "Beep again" and listen to the scanner.', repeat: 'Beep again' },
+  belBeepOff: { icon: 'bell-ring', hint: 'Missed it? Press "Beep again" and listen to the scanner.', repeat: 'Beep again' },
+  menuSound: { icon: 'music-note', hint: 'The setup-code sound is what the scanner plays when you scan a programming barcode from the User Guide.' },
+  errorTone: { icon: 'alert', hint: 'Listen to the scanner while you scan the code.' },
+  trigger: { icon: 'lightbulb', hint: 'Missed it? Press "Trigger again" and look at the front of the scanner.', repeat: 'Trigger again' },
 }
 const ANSWER_ICONS = { yes: 'check', no: 'close', unsure: 'help-circle', skip: 'chevron-right' }
 
@@ -75,9 +75,34 @@ function canRun(p) {
 // ---- questions from the tests ----------------------------------------------------------------
 const askState = reactive({ open: false, probe: null, context: '', question: '', choices: [], testCode: false, resolve: null })
 
-// "QuickIMS just sent one BEL character. Did the scanner beep?" -> context + question
+// Plain-language wording for the questions of lib/scanner/honeywell/lab.js. Unknown questions are
+// shown as they are, split into what happened (context) and the question itself.
+const PLAIN = {
+  'QuickIMS just sent one BEL character. Did the scanner beep?': {
+    context: 'QuickIMS just asked the scanner to beep once (with a BEL signal).',
+    question: 'Did the scanner beep just now?',
+  },
+  'The good-read beep is off for this test. QuickIMS sent one BEL. Did the scanner beep?': {
+    context: 'For this test the normal scan beep is switched off for a moment. QuickIMS just asked the scanner to beep once.',
+    question: 'Did the scanner beep just now?',
+  },
+  'QuickIMS just sent a temporary command that changes nothing. Did the scanner play its setup-code sound?': {
+    context: 'QuickIMS just sent the scanner a setting that changes nothing (only until it is unplugged).',
+    question: 'Did the scanner play its setup-code sound just now?',
+  },
+  'And now (a saved command that changes nothing)?': {
+    context: 'QuickIMS sent the same setting again, this time saved in the scanner (it still changes nothing).',
+    question: 'Did the scanner play its setup-code sound this time?',
+  },
+  'QuickIMS started a scan. Did the scanner light up?': {
+    context: 'QuickIMS just started a scan, as if the trigger had been pulled.',
+    question: 'Did the scanner light up just now?',
+  },
+}
 function splitQuestion(text) {
-  const parts = String(text || '').trim().split(/(?<=[.!?])\s+(?=[A-Z])/)
+  const t = String(text || '').trim()
+  if (PLAIN[t]) return PLAIN[t]
+  const parts = t.split(/(?<=[.!?])\s+(?=[A-Z])/)
   const question = parts.pop() || ''
   return { context: parts.join(' '), question }
 }
@@ -253,7 +278,7 @@ function downloadLog() {
 
 onBeforeUnmount(() => {
   if (askState.open) answer(null) // the running test is skipped and restores what it changed
-  restoreAllTests()
+  restoreAllTests().catch(() => {})
 })
 </script>
 
@@ -423,14 +448,13 @@ onBeforeUnmount(() => {
         <div class="row top" style="gap: 0.75rem">
           <Icon :name="askHint?.icon || 'help-circle'" size="lg" class="muted" />
           <div class="grow">
-            <p v-if="askHint?.watch" class="strong" style="margin-bottom: 0.35rem">{{ askHint.watch }}</p>
-            <p v-if="askState.context" class="small muted" style="margin-bottom: 0.5rem">{{ askState.context }}</p>
-            <p style="font-size: 1.15rem; font-weight: 700" data-testid="lab-ask-question">{{ askState.question }}</p>
+            <p v-if="askState.context" style="margin-bottom: 0.4rem">{{ askState.context }}</p>
+            <p style="font-size: 1.2rem; font-weight: 700; margin-bottom: 0.4rem" data-testid="lab-ask-question">{{ askState.question }}</p>
+            <p v-if="askHint?.hint" class="small muted">{{ askHint.hint }}</p>
           </div>
         </div>
         <div v-if="askState.testCode" class="center mb">
           <img src="/scanner-test-code.svg" alt="Test code to scan" data-testid="lab-test-code" style="width: 200px; max-width: 70vw; background: #fff; padding: 10px; border-radius: var(--radius-sm)" />
-          <div class="tiny muted">Hold the scanner 10-15 cm (4-6 in) from the screen.</div>
         </div>
         <div class="btn-row" style="justify-content: center">
           <button

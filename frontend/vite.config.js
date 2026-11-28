@@ -14,7 +14,7 @@ function serviceWorker() {
     generateBundle(_options, bundle) {
       const files = Object.keys(bundle).filter((f) => !f.endsWith('.map'))
       const version = createHash('sha1').update(files.sort().join('|')).digest('hex').slice(0, 12)
-      const precache = ['/', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png', ...files.map((f) => '/' + f)]
+      const precache = ['/', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png', '/scanner-test-code.svg', ...files.map((f) => '/' + f)]
       const source = `// generated at build time
 const VERSION = ${JSON.stringify(version)};
 const CACHE = 'quickims-' + VERSION;
