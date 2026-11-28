@@ -5,7 +5,7 @@ import Icon from '@/components/Icon.vue'
 import { get, post } from '@/lib/api'
 import { clearSignedOut, isSignedOut, safeNext } from '@/lib/signin'
 import { standaloneUrl } from '@/lib/embedded'
-import { newAttempt } from '@/lib/handoff'
+import { newAttempt, windowNotice } from '@/lib/handoff'
 import { sameSite } from '@/lib/site'
 import { loadBootstrap, store } from '@/lib/store'
 
@@ -21,10 +21,10 @@ const AUTO_DELAY_MS = 1500
 // Nextcloud (a sub-domain) gets the cookie and signs in in place, automatically as before.
 // The server also says how far the window got: window.open() returns null both for a blocked pop-up and for a
 // window the browser cuts off from this page (Nextcloud sending Cross-Origin-Opener-Policy: same-origin), and a
-// window cut off on the way (same-origin-allow-popups on Nextcloud's pages) looks closed from here.
+// window cut off on the way (same-origin-allow-popups on Nextcloud's pages) looks closed from here, just like one
+// the user closed - until it signs in without passing the sign-in here (lib/handoff.js windowNotice).
 const WINDOW_NAME = 'qims-sso'
 const HANDOFF_MESSAGE = 'qims-sso-handoff'
-const BLOCKED_AFTER_MS = 3000 // no request from the window by then: the browser blocked it
 const GRACE_MS = 2500 // the window signed in (or failed) but its message did not come
 const POLL_FOR_MS = 15 * 60 * 1000 // the window's login cookie lasts as long
 
@@ -134,13 +134,10 @@ async function pollWindow(a) {
   if (a !== attempt) return
   const now = Date.now()
   const state = st?.state || 'unknown'
-  if (a.win?.closed && windowState.value === 'open' && state !== 'done' && state !== 'failed') {
-    // A window cut off on its way through Nextcloud looks closed from here, within a second or so of opening;
-    // nobody closes it that fast. Later, closed is closed (and a sign-in that still arrives says otherwise).
-    // Signed in or failed: the window closed itself after its message, or the grace below decides.
-    windowState.value = now - a.started < BLOCKED_AFTER_MS && state === 'opened' ? 'detached' : 'closed'
-    canShowWindow.value = false
-  }
+  const shown = windowNotice({ state, shown: windowState.value, handle: !!a.win, closed: !!a.win?.closed, blocked: a.blocked, age: now - a.started })
+  if (shown === 'blocked') a.blocked = true
+  if (shown === 'closed') canShowWindow.value = false
+  windowState.value = shown
   if (state === 'failed') {
     a.failedAt ||= now
     if (now - a.failedAt >= GRACE_MS) {
@@ -152,20 +149,15 @@ async function pollWindow(a) {
   } else if (state === 'done') {
     a.doneAt ||= now
     if (now - a.doneAt >= GRACE_MS) {
+      // signed in, but its message never came: the window cannot reach this page (also one that looked closed)
       stopAttempt()
       windowState.value = 'detached'
       return
     }
-  } else if (state === 'opened' && !a.win && (windowState.value === 'checking' || windowState.value === 'blocked')) {
-    // opened although window.open() gave nothing: cut off from this page at once - unless it opened only
-    // later, after the user allowed the blocked pop-up
-    windowState.value = a.blocked ? 'open' : 'detached'
-  } else if (state === 'unknown' && windowState.value === 'checking' && now - a.started >= BLOCKED_AFTER_MS) {
-    windowState.value = 'blocked'
-    a.blocked = true
   }
   if (now - a.started > POLL_FOR_MS) return stopAttempt()
-  a.timer = setTimeout(() => pollWindow(a), now - a.started < 120000 && windowState.value !== 'closed' ? 1000 : 4000)
+  // as often while the window looks closed: it may be one cut off on its way, still in use
+  a.timer = setTimeout(() => pollWindow(a), now - a.started < 120000 ? 1000 : 4000)
 }
 function showSignInWindow() {
   try {

@@ -72,3 +72,25 @@ export function newAttempt() {
   const secret = base64url(crypto.getRandomValues(new Uint8Array(32)))
   return { secret, proof: proofOf(secret) }
 }
+
+// No request from the sign-in window by then: the browser blocked it.
+export const BLOCKED_AFTER_MS = 3000
+
+/**
+ * The frame's notice for its sign-in window after a look at what the server says of it (GET
+ * /api/auth/handoff/status: state 'unknown' | 'opened' | 'done' | 'failed'), for a window that cannot report back
+ * itself. shown: the notice now ('checking' | 'open' | 'blocked' | ...); handle: window.open() returned the
+ * window; closed: that handle says it is closed; blocked: the frame said "blocked" before; age: milliseconds
+ * since the window was opened. Done and failed are the caller's: after a grace for the window's own message.
+ */
+export function windowNotice({ state, shown, handle, closed, blocked, age }) {
+  // Closed by the user - or cut off on its way through Nextcloud (Cross-Origin-Opener-Policy:
+  // same-origin-allow-popups on its pages), which looks just the same from here, even a second after opening.
+  // Only a sign-in that such a window finishes without passing it here tells the two apart ('done').
+  if (handle && closed && shown === 'open' && state !== 'done' && state !== 'failed') return 'closed'
+  // opened although window.open() gave nothing: cut off from this page as it opened (Cross-Origin-Opener-Policy:
+  // same-origin) - unless it opened only later, after the user allowed the blocked pop-up
+  if (state === 'opened' && !handle && (shown === 'checking' || shown === 'blocked')) return blocked ? 'open' : 'detached'
+  if (state === 'unknown' && shown === 'checking' && age >= BLOCKED_AFTER_MS) return 'blocked'
+  return shown
+}

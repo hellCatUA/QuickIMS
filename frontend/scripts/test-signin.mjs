@@ -1,9 +1,9 @@
 // node scripts/test-signin.mjs - the sign-in page's helpers: src/lib/handoff.js (the secret and proof of a
-// sign-in through the pop-up window inside Nextcloud: SHA-256 without crypto.subtle) and safeNext() of
-// src/lib/signin.js (?next= must stay on this site, as the server's safe_next).
+// sign-in through the pop-up window inside Nextcloud: SHA-256 without crypto.subtle; the frame's notice for
+// that window) and safeNext() of src/lib/signin.js (?next= must stay on this site, as the server's safe_next).
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
-import { base64url, newAttempt, proofOf, sha256 } from '../src/lib/handoff.js'
+import { BLOCKED_AFTER_MS, base64url, newAttempt, proofOf, sha256, windowNotice } from '../src/lib/handoff.js'
 import { safeNext } from '../src/lib/signin.js'
 
 let failed = 0
@@ -47,6 +47,30 @@ await test('proof: base64url(SHA-256(secret)) without padding, as the server com
   const a = newAttempt()
   const b = newAttempt()
   assert.notEqual(a.secret, b.secret)
+})
+
+await test('window notice: a window that looks closed is "closed", also right after it opened', () => {
+  // the user closed it (quickly, on Nextcloud's consent page) - or Cross-Origin-Opener-Policy cut it off on its
+  // way: the frame cannot tell, so it blames no header until such a window signs in ('done', the caller)
+  const open = { shown: 'open', handle: true, closed: true, blocked: false }
+  for (const age of [400, 1000, BLOCKED_AFTER_MS - 1, 6000, 600000]) {
+    for (const state of ['unknown', 'opened']) assert.equal(windowNotice({ ...open, state, age }), 'closed', `${state}, ${age} ms`)
+  }
+  // signed in or failed: the window closed itself after its message, or the caller decides after a grace
+  for (const state of ['done', 'failed']) assert.equal(windowNotice({ ...open, state, age: 1000 }), 'open')
+  assert.equal(windowNotice({ ...open, closed: false, state: 'opened', age: 1000 }), 'open')
+  assert.equal(windowNotice({ ...open, shown: 'closed', state: 'opened', age: 9000 }), 'closed')
+})
+
+await test('window notice: blocked, or cut off as it opened (no handle)', () => {
+  const none = { shown: 'checking', handle: false, closed: false, blocked: false }
+  assert.equal(windowNotice({ ...none, state: 'unknown', age: BLOCKED_AFTER_MS - 1 }), 'checking')
+  assert.equal(windowNotice({ ...none, state: 'unknown', age: BLOCKED_AFTER_MS }), 'blocked')
+  // the server saw the window, but window.open() gave nothing: Cross-Origin-Opener-Policy: same-origin
+  assert.equal(windowNotice({ ...none, state: 'opened', age: 500 }), 'detached')
+  // ... unless it opened only after the user allowed the blocked pop-up
+  assert.equal(windowNotice({ ...none, shown: 'blocked', blocked: true, state: 'opened', age: 9000 }), 'open')
+  assert.equal(windowNotice({ ...none, shown: 'blocked', blocked: true, state: 'unknown', age: 9000 }), 'blocked')
 })
 
 await test('safeNext: paths on this site only', () => {

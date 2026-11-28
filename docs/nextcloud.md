@@ -113,7 +113,9 @@ the frame although the user is signed in to Nextcloud. QuickIMS avoids that:
   proxy in front of Nextcloud may add one: with `same-origin` the browser cuts the window off as it
   opens, with `same-origin-allow-popups` as soon as it reaches a Nextcloud page. Sign-in inside the
   frame needs Nextcloud's pages without that header (or with `unsafe-none`); until then use QuickIMS
-  in its own tab.
+  in its own tab. A window cut off on its way looks closed to the frame, just like a window you
+  closed: the frame says *"The sign-in window was closed before the sign-in finished"* until that
+  window has signed in, and only then names the header.
 - The hand-off is safe to expose: the window passes a one-time code (60 seconds, single use) only
   to a QuickIMS page in the same browser, never in an address, and the code works only together with
   a secret that stays in the frame that opened the window (the window's address carries just its
