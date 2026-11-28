@@ -44,8 +44,9 @@ Because NPM runs with `network_mode: host`, it reaches QuickIMS at `127.0.0.1:80
      own copy for 30 minutes and tells browsers to keep files until 00:30, so after an update a
      device can get old files.
    - Block Common Exploits: on. It rejects (403) a page address whose query holds a lower-case
-     `http://` - for example `/scan?code=http://…` after scanning a third-party QR code that holds
-     a web address, when that page is reloaded. Turn it off if this gets in the way.
+     `http://`. QuickIMS encodes such values in its own addresses (`/scan?code=http%3A%2F%2F…`
+     after scanning a QR code that holds a web address, also on reload and after sign-in), so only
+     an address typed or bookmarked with a plain `=http://` in it gets NPM's 403.
    - Websockets Support: not needed (on or off both work).
 2. **SSL**: request a certificate, enable *Force SSL* and *HTTP/2*.
 3. **Advanced**: nothing needed.
