@@ -79,13 +79,14 @@ Manual V1.04 p.7: IFJ-E or IFJ-EL for Ethernet, IFJ-WDa for Wi-Fi). Look at the 
   to Ethernet, the printer's own USB port is disabled;
 - only a USB socket: no network card.
 
-Then choose in Administration → Printers → *Printer* → *Connection*:
+Then choose in Administration → Printers → *Printer* → *Connection*, group *BIXOLON SRP
+receipt/linerless printer (ESC/POS)*:
 
 | Connection | When | Who sends the job |
 | --- | --- | --- |
-| *BIXOLON SRP receipt/linerless printer - network (ESC/POS, port 9100)* | Ethernet or Wi-Fi card | the QuickIMS server, raw TCP |
-| *BIXOLON SRP receipt/linerless printer - USB on the QuickIMS server* | USB cable to the machine that runs QuickIMS | the QuickIMS server, device file `/dev/usb/lp0` |
-| *BIXOLON SRP receipt/linerless printer - USB on this computer (BIXOLON Web Print SDK)* | USB cable to a Windows or macOS computer | the browser, through BIXOLON Web Print SDK on that computer |
+| *Network (port 9100)* | Ethernet or Wi-Fi card | the QuickIMS server, raw TCP |
+| *USB on the QuickIMS server* | USB cable to the machine that runs QuickIMS | the QuickIMS server, device file `/dev/usb/lp0` |
+| *USB on this computer (Web Print SDK)* | USB cable to a Windows or macOS computer | the browser, through BIXOLON Web Print SDK on that computer |
 
 The model code on the printer's model label tells the variant (spec sheet, Dec 2025): L or T =
 linerless restick, LX or TX = linerless extreme ("linerless permanent"), R = receipt paper only. T
@@ -153,10 +154,10 @@ defaults*) and prints the alignment frame.
 | *Paper width (roll)* | 40 mm | 40 / 58 / 62 / 80 / 83 mm; sets the printable width from User's Manual p.41: 40 → 32 mm (256 dots), 58 → 48 mm (384), 62 → 60 mm (480), 80 and 83 → 72 mm (576). A new paper width centers the window again: calibrate afterwards. |
 | *Printable width (dots)* | 256 | a multiple of 8, never more than the paper allows |
 | *Horizontal offset (dots)* | 160 | left edge of the printable window in the print line; *−1 mm* / *+1 mm* move it 8 dots. *Calibrate* measures it. |
-| *Print line width (dots)* | 576 | dots per raster row (72 mm) |
+| *Print line width (dots)* | 576 | dots per raster row (72 mm): the printer's own print line (BIXOLON Utility *Printing Width Selection*), not the paper width. Changing it keeps the calibrated offset where the window still fits, restores it when you go back, and otherwise warns how far the labels move: calibrate again after saving |
 | *Label position* | center | where a narrower label sits in the window: center, left, right |
 | *Rotate* | 0° | 0 / 90 / 180 / 270°, clockwise |
-| *Rotate labels that are too wide* | on | a label wider than the window that fits when turned is turned 90° clockwise |
+| *Rotate labels that are too wide* | on | a label wider than the window that fits when turned gets a quarter turn: 90° clockwise with *Rotate* 0° (270° with 180°); with *Rotate* 90° or 270°, a label that fits as designed prints upright (never upside down). The print dialog says which (*turned to fit*, *prints upright*) |
 | *Cut* | partial | *Partial cut* (GS V 65 n, one small uncut point), *Full cut* (BS V 66 n), *No cut (tear off)* |
 | *Several labels* | cut after each label | or *One strip, cut after the last label*, with *Gap between labels* (3 mm, a dashed line to cut along) |
 | *Feed before cut (mm)* | 1 | blank paper after each label, in 0.0625 mm steps (16 per mm) |
@@ -172,6 +173,12 @@ expected paper strip (39.5 mm, User's Manual p.41), blue lines = the printable w
 (dashed = partial), orange = end of the tear-off feed. Below it QuickIMS estimates the paper length
 for the chosen template: per piece, per label in a strip, or per label without a cut. Settings are
 previewed before they are saved.
+
+A new BIXOLON SRP printer is marked *not calibrated* in the list (and the form offers *Calibrate*
+right after the first save) until the calibration wizard has saved a measured offset; a new paper
+width or print line, or moving the window, marks it again. A printer whose *Active* box is off stays
+in the list, marked *inactive*: it is not offered in print dialogs or as a device's default, and
+*Edit* switches it on again.
 
 Buttons in the printer list:
 
@@ -231,38 +238,59 @@ that your unit does it.
 ### USB on the QuickIMS server (Docker)
 
 Plug the printer into the machine that runs QuickIMS. Linux's `usblp` driver normally creates
-`/dev/usb/lp0` (not tested with this printer; BIXOLON's CUPS driver lists it as USB device
-1504:0052). On the host, check the device and its group:
+`/dev/usb/lp0` while the printer is switched on and plugged in (not tested with this printer;
+BIXOLON's CUPS driver lists it as USB device 1504:0052). On the host, with the printer on:
 
 ```bash
 ls -l /dev/usb/lp*
 ```
 
-```bash
-stat -c %g /dev/usb/lp0
-```
-
-In `docker-compose.yml`, uncomment the `devices:` entry and `EXTRA_GIDS` and put in that group number
-(often 7, the `lp` group):
+The line for the printer starts like `crw-rw---- 1 root lp 180, 0`: character device 180, number
+0 for `lp0` (1 for `lp1`, ...). In `docker-compose.yml`, uncomment `USB_PRINTER` and
+`device_cgroup_rules`:
 
 ```yaml
 services:
   quickims:
     environment:
-      EXTRA_GIDS: "7"
-    devices:
-      - "/dev/usb/lp0:/dev/usb/lp0"
+      USB_PRINTER: /dev/usb/lp0
+    device_cgroup_rules:
+      - "c 180:0 rmw"
 ```
 
-The container's start script drops root and keeps only the groups listed in `EXTRA_GIDS`
-(comma-separated numbers, for example `7,20`); `group_add` alone does not reach QuickIMS. Then add
-the printer with *USB on the QuickIMS server*, device `/dev/usb/lp0` (only `/dev/usb/lpN` and
-`/dev/lpN` are accepted).
+```bash
+docker compose up -d
+```
 
-- *No printer at /dev/usb/lp0 - is it plugged in and passed into the container?*: the device is
-  missing in the container. Docker sets up `devices:` when the container starts; a printer that was
-  unplugged may come back as `/dev/usb/lp1`. Check on the host, then restart the container.
-- *No permission to write to /dev/usb/lp0*: `EXTRA_GIDS` is not the device's group.
+The container's start script creates `/dev/usb/lp0` inside the container as character device 180, 0
+(`lpN` = 180, N: the numbers Linux gives USB printers), and `device_cgroup_rules` lets the container
+use that one device (`c 180:1 rmw` for `lp1`, and so on). So QuickIMS starts while the printer is
+switched off or unplugged and reaches it as soon as it is on, without a restart. Then add the
+printer with *USB on the QuickIMS server*, device `/dev/usb/lp0` (only `/dev/usb/lpN` and
+`/dev/lpN` are accepted), and press *Check*. Not tested with an SRP-S300 yet: if *Check* or a
+test print fails, compare the numbers from `ls -l` above with 180 and the N of `lpN`.
+
+Do not pass the printer in with `devices: ["/dev/usb/lp0:/dev/usb/lp0"]`: Docker looks up that
+path every time the container starts, and when the printer is switched off or unplugged at that
+moment (host boot, `docker compose up`), QuickIMS does not start at all:
+
+```
+Error response from daemon: error gathering device information while adding custom device "/dev/usb/lp0": no such file or directory
+```
+
+If you use it anyway, switch the printer on before `docker compose up -d`, set `EXTRA_GIDS` to the
+device's group (`stat -c %g /dev/usb/lp0`, often 7, the `lp` group; the start script keeps only the
+groups listed there, so `group_add` alone does not reach QuickIMS), and remove the entry when the
+printer is moved elsewhere.
+
+- *No printer is connected at /dev/usb/lp0*: the printer is off or unplugged, or it came back as
+  `/dev/usb/lp1` (`ls -l /dev/usb/lp*` on the host; then use that name for `USB_PRINTER` and in the
+  printer settings).
+- *The container may not use /dev/usb/lp0*: `device_cgroup_rules` is missing or names another
+  number.
+- *No printer at /dev/usb/lp0 - ... passed into the container*: `USB_PRINTER` is not set (or names
+  another device).
+- *No permission to write to /dev/usb/lp0*: with `devices:`, `EXTRA_GIDS` is not the device's group.
 - */dev/usb/lp0 is busy*: another program on the host, for example CUPS, uses the printer.
 - *The printer at /dev/usb/lp0 stopped taking data*: out of paper or cover open. USB gives QuickIMS
   no status, so it cannot check before printing.
@@ -278,11 +306,15 @@ printer.
 1. Install Web Print SDK on every computer that prints (BIXOLON download centre) and add the printer
    there with a **Logical name** (Windows manual V1.27, 3-3-1 p.14-15). Leave *Check duplicated
    request* off (the default, 3-4-3 p.18).
-2. In QuickIMS add the printer with *USB on this computer (BIXOLON Web Print SDK)*: the *Web Print SDK
+2. In QuickIMS add the printer with *USB on this computer (Web Print SDK)*: the *Web Print SDK
    address* and the *Logical name*, the same on every computer (case-sensitive; the SDK address is
-   case-sensitive too, API reference 3-3 p.14).
+   case-sensitive too, API reference 3-3 p.14). The address must be on the computer that prints
+   (`127.0.0.1`, `localhost` or `[::1]`): QuickIMS adds it to the Content-Security-Policy of every
+   page, so it accepts no other host.
 3. **Reload the page** after saving: the browser only lets the page reach the Web Print SDK addresses
-   that were saved when the page was loaded (QuickIMS adds them to its Content-Security-Policy).
+   that were saved when the page was loaded (QuickIMS adds them to its Content-Security-Policy). Pages
+   that were already open elsewhere say *This printer was set up after this page was opened. Reload
+   the page and try again.*
 4. *Check*, then *Alignment print* and *Calibrate* as above.
 
 Browser requirements:
@@ -306,8 +338,8 @@ Good to know:
 - QuickIMS never adds the SDK's *cutPaper* (its bytes are not documented, 4-2-6 p.23): the job
   already ends with the documented feed-and-cut command.
 - After a timeout QuickIMS does not retry: check the printer first, the label may have printed.
-- The item history says *... via this computer* as soon as QuickIMS hands the job to the browser,
-  before the SDK has confirmed it.
+- The item history records *... via this computer* only after the SDK has answered *success*; a print
+  that failed or was refused leaves no entry.
 - If a print was interrupted (cable pulled, paper ran out in the middle of a label), switch the
   printer off and on before printing again.
 
@@ -320,7 +352,13 @@ Good to know:
 - **Nothing prints over the network:**
   - *Check* says it cannot connect: wrong address (DHCP gave the printer a new one - print the
     network settings, reserve the address), wrong port, or another computer holds the connection
-    (one host at a time; set *Inactivity Time*). QuickIMS tries again after 1 and 2 seconds.
+    (one host at a time; set *Inactivity Time*). QuickIMS tries again after 1 and 2 seconds, so a
+    printer that does not answer at all can take up to about 20 seconds (*no answer*: is it switched
+    on, does it have a network card, is the address right?).
+  - *The printer ... closed the connection before the whole job arrived* or *stopped taking data*:
+    QuickIMS waits until the printer has taken every byte of the job; this one hung up or stopped
+    reading in the middle. Check what was printed (switch the printer off and on after a broken
+    label) before printing again.
   - The first job after a pause gets lost: the printer goes to power saving after 20 seconds by
     default, and BIXOLON lists serial, parallel, USB, the cover and FEED - not Ethernet - as wake-up
     sources (Command Manual p.122-123). Whether that matters for the network cards is not
