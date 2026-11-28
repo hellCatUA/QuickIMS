@@ -154,3 +154,46 @@ def test_cookie_attributes_follow_settings_over_https(make_app):
         assert r.status_code == 200, r.text
         (cookie,) = _set_cookie_headers(r, "qims_session")
         assert "partitioned" not in cookie.lower() and "samesite=lax" in cookie.lower()
+
+
+# ---- an .env written for older versions, whose docker-compose.yml did not pass it on --------------------------
+
+def test_database_url_outside_the_data_folder_is_logged(tmp_path, caplog):
+    import logging
+
+    from app.config import load_boot_settings
+
+    caplog.set_level(logging.WARNING, logger="quickims")
+    data = tmp_path / "data"
+    load_boot_settings(data, env={"DATABASE_URL": f"sqlite:///{data / 'quickims.db'}"})
+    load_boot_settings(data, env={})
+    assert not [r for r in caplog.records if "DATABASE_URL" in r.getMessage()]
+    for url in ("sqlite:///./data/quickims.db", f"sqlite:///{tmp_path / 'elsewhere.db'}"):
+        caplog.clear()
+        load_boot_settings(data, env={"DATABASE_URL": url})
+        warned = [r.getMessage() for r in caplog.records if "DATABASE_URL" in r.getMessage()]
+        assert len(warned) == 1 and "outside the data folder" in warned[0], url
+
+
+def test_ca_bundle_that_is_not_there_is_left_out(tmp_path, monkeypatch, caplog):
+    """SSO_CA_BUNDLE with a path on the host (or a typo): the standard certificate authorities are checked, and the
+    log says so once - single sign-on does not break because a file is missing."""
+    import logging
+
+    from app.auth import oidc
+
+    caplog.set_level(logging.WARNING, logger="quickims.sso")
+    monkeypatch.setattr(oidc, "_ca_warned", set())
+    monkeypatch.delenv("SSO_TLS_VERIFY", raising=False)
+    monkeypatch.delenv("SSO_CA_BUNDLE", raising=False)
+    assert oidc.tls_verify() is True
+    monkeypatch.setenv("SSO_CA_BUNDLE", "/home/owner/nextcloud-ca.pem")
+    assert oidc.tls_verify() is True and oidc.tls_verify() is True
+    warned = [r.getMessage() for r in caplog.records if "SSO_CA_BUNDLE" in r.getMessage()]
+    assert len(warned) == 1 and "/data/" in warned[0]
+    bundle = tmp_path / "nextcloud-ca.pem"
+    bundle.write_text("-----BEGIN CERTIFICATE-----\n")
+    monkeypatch.setenv("SSO_CA_BUNDLE", str(bundle))
+    assert oidc.tls_verify() == str(bundle)
+    monkeypatch.setenv("SSO_TLS_VERIFY", "false")
+    assert oidc.tls_verify() is False

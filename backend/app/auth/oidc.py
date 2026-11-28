@@ -46,13 +46,33 @@ class Identity:
     groups: list[str] = field(default_factory=list)
 
 
-def _http() -> httpx.Client:
-    verify: bool | str = True
+_ca_warned: set[str] = set()
+
+
+def tls_verify() -> bool | str:
+    """How QuickIMS checks the identity provider's certificate: SSO_TLS_VERIFY, SSO_CA_BUNDLE (a file in the
+    container, such as /data/nextcloud-ca.pem). A bundle that is not there - a path on the host, written into
+    .env when older versions did not pass it on - is logged and left out: the standard certificate authorities
+    are still checked, and single sign-on keeps working for a Nextcloud with a public certificate."""
     if os.environ.get("SSO_TLS_VERIFY", "").strip().lower() in ("0", "false", "no", "off"):
-        verify = False
-    elif os.environ.get("SSO_CA_BUNDLE"):
-        verify = os.environ["SSO_CA_BUNDLE"]
-    return httpx.Client(timeout=15.0, follow_redirects=True, verify=verify)
+        return False
+    bundle = os.environ.get("SSO_CA_BUNDLE", "").strip()
+    if not bundle:
+        return True
+    if os.path.isfile(bundle) and os.access(bundle, os.R_OK):
+        return bundle
+    if bundle not in _ca_warned:
+        _ca_warned.add(bundle)
+        log.warning(
+            "SSO_CA_BUNDLE=%s: no readable file at that path inside the container, so it is not used (the "
+            "standard certificate authorities are). For a private CA, put the file into the data folder and set "
+            "SSO_CA_BUNDLE=/data/<file name> in .env (docs/deployment.md).", bundle,
+        )
+    return True
+
+
+def _http() -> httpx.Client:
+    return httpx.Client(timeout=15.0, follow_redirects=True, verify=tls_verify())
 
 
 def nextcloud_base(cfg: SystemConfig) -> str:

@@ -30,6 +30,15 @@ docker compose logs quickims | grep -A1 "setup token"
 - Use **one** container/worker (SQLite and in-process caches).
 - Update: `git pull` then `docker compose up -d --build`. Database migrations run automatically.
   After editing `.env`, run `docker compose up -d` (it recreates the container).
+- **Updating from a version whose `docker-compose.yml` has no `env_file:`**: those versions passed
+  only some variables from `.env` to QuickIMS, now every one counts. Read `.env` before the update
+  and remove what you do not mean: settings that can also be edited in the app (`OIDC_SCOPES`,
+  `COOKIE_SAMESITE`, `SSO_AUTO_LOGIN`, …) then win over the saved values and show read-only in the
+  app; `SECRET_KEY` replaces the generated key (everyone signs in again); `SSO_TLS_VERIFY=false`
+  turns the certificate check for Nextcloud off; `FORWARDED_ALLOW_IPS` is best left empty (see
+  Reverse proxy headers below); `SSO_CA_BUNDLE` must name a file inside the container (`/data/…`;
+  one that is not there is left out, with a warning in the log); `DATABASE_URL` must point into
+  `/data` (QuickIMS warns in the log otherwise).
 
 ## Nginx Proxy Manager (host network mode)
 

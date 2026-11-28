@@ -15,6 +15,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES
 
 from . import __version__
+from .auth.oidc import tls_verify as oidc_tls_verify
 from .config import BootSettings, load_boot_settings
 from .db import make_engine, make_sessionmaker, run_migrations
 from .deps import csrf_protect
@@ -162,6 +163,7 @@ def create_app(boot: BootSettings | None = None) -> FastAPI:
     app.state.config = config
     app.state.proxy_monitor = ProxyMonitor()
     app.state.proxy_monitor.startup_log()
+    oidc_tls_verify()  # logs an SSO_CA_BUNDLE that is not there, at start rather than at the first sign-in
     with SessionLocal() as db:
         app.state.connect_origins = labels.sdk_origins(db)
 
