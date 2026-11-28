@@ -62,7 +62,7 @@ window.addEventListener('keydown', unlock)
 
 function tone(freq, ms, when = 0, type = 'square', gain = 0.06) {
   const c = ctx()
-  if (!c) return
+  if (!c) return false
   const o = c.createOscillator()
   const g = c.createGain()
   o.type = type
@@ -75,6 +75,26 @@ function tone(freq, ms, when = 0, type = 'square', gain = 0.06) {
   g.gain.setValueAtTime(gain, t)
   g.gain.exponentialRampToValueAtTime(0.0001, t + ms / 1000)
   o.stop(t + ms / 1000 + 0.02)
+  return true
+}
+
+/** Play one tone on the computer speaker (shared audio context). -> false without Web Audio */
+export function playTone(freq, ms, when = 0, type = 'square', gain = 0.06) {
+  return tone(freq, ms, when, type, gain)
+}
+
+// Optional router for scan feedback (e.g. beeps on a serial scanner): fn(kind) -> { computer }.
+let soundRouter = null
+export function setSoundRouter(fn) {
+  soundRouter = typeof fn === 'function' ? fn : null
+}
+function computerSound(kind) {
+  if (!soundRouter) return true
+  try {
+    return soundRouter(kind)?.computer !== false
+  } catch {
+    return true
+  }
 }
 
 export function feedbackSettings() {
@@ -95,22 +115,22 @@ function vibrate(pattern) {
 }
 export const feedback = {
   read() {
-    if (feedbackSettings().sound === 'all') tone(2600, 70, 0, 'square', 0.05)
+    if (computerSound('read') && feedbackSettings().sound === 'all') tone(2600, 70, 0, 'square', 0.05)
     vibrate(40)
   },
   ok() {
-    if (feedbackSettings().sound === 'all') {
+    if (computerSound('ok') && feedbackSettings().sound === 'all') {
       tone(1760, 60)
       tone(2349, 90, 0.07)
     }
     vibrate(40)
   },
   warn() {
-    if (feedbackSettings().sound !== 'off') tone(880, 160, 0, 'triangle', 0.09)
+    if (computerSound('warn') && feedbackSettings().sound !== 'off') tone(880, 160, 0, 'triangle', 0.09)
     vibrate([60, 60, 60])
   },
   error() {
-    if (feedbackSettings().sound !== 'off') {
+    if (computerSound('error') && feedbackSettings().sound !== 'off') {
       tone(220, 180, 0, 'sawtooth', 0.08)
       tone(180, 260, 0.2, 'sawtooth', 0.08)
     }

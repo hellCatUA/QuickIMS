@@ -7,6 +7,7 @@ import { applyTheme } from './lib/ui'
 import { setFallbackHandler } from './lib/scanner/bus'
 import { installWedge } from './lib/scanner/wedge'
 import { installSerial } from './lib/scanner/serial'
+import { installHoneywell, installScannerFeedback } from './lib/scanner/honeywell'
 import { loadQueue, startAutoSync } from './lib/offline/queue'
 import { loadIndexFromCache } from './lib/offline/codeindex'
 import { clearSession } from './lib/store'
@@ -14,6 +15,8 @@ import { clearSession } from './lib/store'
 applyTheme()
 installWedge()
 installSerial()
+installHoneywell()
+installScannerFeedback()
 loadQueue().then(startAutoSync)
 loadIndexFromCache()
 

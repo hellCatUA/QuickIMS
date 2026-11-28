@@ -1,0 +1,670 @@
+// Byte-stream router for a Honeywell scanner in USB Serial mode. Everything the scanner sends
+// arrives on one stream: scans (text + CR suffix), replies to menu commands, multi-line info
+// text and binary pictures. The router decides what each byte is. Pure (no DOM, no Vue); the
+// clock and timers are injected so tests can drive it.
+//
+// Normal mode: lines (CR/LF) become scans; bytes without a line end are flushed as one scan
+// after `idleFlushMs` (scanners without a suffix). Late replies and binary data are dropped.
+// expect(): while a command waits for its answer, bytes are collected and the reply is cut
+// out; scans that arrive around it are still delivered.
+import { CR, LF, SYN, extractImage, findPrefixEnd, findReplyEnd, findStatus, looksLikeBmp, parseReply, visible } from './protocol.js'
+
+const STATUS_BYTES = new Set([0x06, 0x05, 0x15]) // ACK ENQ NAK
+const PUNCT = new Set([0x2c, 0x3b, 0x2e, 0x21]) // , ; . !
+const TERMINATORS = new Set([0x2e, 0x21]) // . !
+const ALLOWED_CONTROL = new Set([0x09, 0x1c, 0x1d, 0x1e, 0x1f, 0x04]) // TAB FS GS RS US EOT
+const isLineEnd = (c) => c === CR || c === LF
+const isBlank = (c) => c === CR || c === LF || c === 0x20 || c === 0x09 || c === 0
+
+const utf8Strict = new TextDecoder('utf-8', { fatal: true })
+const utf8Loose = new TextDecoder('utf-8')
+let cp1252 = null
+try {
+  cp1252 = new TextDecoder('windows-1252')
+} catch {
+  cp1252 = null
+}
+function latin1(bytes) {
+  let s = ''
+  for (const c of bytes) s += String.fromCharCode(c)
+  return s
+}
+function isUtf8(bytes) {
+  try {
+    utf8Strict.decode(bytes)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Decode scan bytes. 'auto': UTF-8 when valid, otherwise Windows-1252. */
+export function decodeText(bytes, encoding = 'auto') {
+  if (encoding === 'utf-8') return utf8Loose.decode(bytes)
+  if (encoding !== 'windows-1252') {
+    try {
+      return utf8Strict.decode(bytes)
+    } catch {
+      /* not UTF-8 */
+    }
+  }
+  return cp1252 ? cp1252.decode(bytes) : latin1(bytes)
+}
+
+/**
+ * (Part of) a menu-command reply: SYN at the start, a status byte followed by punctuation or the
+ * end, or nothing but punctuation (a final '.' that arrived on its own).
+ */
+export function looksLikeReply(bytes) {
+  if (bytes[0] === SYN) return true
+  if (bytes.length && bytes.every((c) => PUNCT.has(c) || isBlank(c))) return true
+  for (let i = 0; i < bytes.length; i++) {
+    if (!STATUS_BYTES.has(bytes[i])) continue
+    let j = i + 1
+    while (j < bytes.length && isBlank(bytes[j])) j++
+    if (j >= bytes.length || PUNCT.has(bytes[j])) return true
+  }
+  return false
+}
+
+function findSeq(b, seq, from = 0) {
+  outer: for (let i = from; i + seq.length <= b.length; i++) {
+    for (let j = 0; j < seq.length; j++) if (b[i + j] !== seq[j]) continue outer
+    return i
+  }
+  return -1
+}
+
+/** Index of the first picture magic (JPEG SOI, plausible BMP header, TIFF), or -1. */
+export function imageMagicIndex(b) {
+  const found = [findSeq(b, [0xff, 0xd8, 0xff]), findSeq(b, [0x49, 0x49, 0x2a, 0x00]), findSeq(b, [0x4d, 0x4d, 0x00, 0x2a])]
+  for (let i = b.indexOf(0x42); i >= 0; i = b.indexOf(0x42, i + 1)) {
+    if (b[i + 1] === 0x4d && looksLikeBmp(b, i)) {
+      found.push(i)
+      break
+    }
+  }
+  const hits = found.filter((i) => i >= 0)
+  return hits.length ? Math.min(...hits) : -1
+}
+
+/**
+ * Binary data, not a scan: picture magic, more than 30 % control bytes (TAB/GS/RS/FS/US/EOT
+ * excluded), or invalid UTF-8 made mostly of control/high bytes (random binary).
+ */
+export function looksLikeJunk(b) {
+  if (!b.length) return false
+  if (imageMagicIndex(b) >= 0) return true
+  let ctl = 0
+  let high = 0
+  for (const c of b) {
+    if (c < 0x20 && !ALLOWED_CONTROL.has(c)) ctl++
+    else if (c >= 0x7f) high++
+  }
+  if (ctl / b.length > 0.3) return true
+  return ctl > 0 && (ctl + high) / b.length > 0.4 && !isUtf8(b)
+}
+
+// Growable byte buffer (pictures can be hundreds of KB in 64-byte USB packets).
+function createBuffer() {
+  let data = new Uint8Array(256)
+  let length = 0
+  return {
+    get length() {
+      return length
+    },
+    push(chunk) {
+      if (length + chunk.length > data.length) {
+        let cap = data.length
+        while (cap < length + chunk.length) cap *= 2
+        const next = new Uint8Array(cap)
+        next.set(data.subarray(0, length))
+        data = next
+      }
+      data.set(chunk, length)
+      length += chunk.length
+    },
+    view() {
+      return data.subarray(0, length)
+    },
+    /** Remove and return (a copy of) the first n bytes. */
+    take(n) {
+      const k = Math.max(0, Math.min(n, length))
+      const out = data.slice(0, k)
+      data.copyWithin(0, k, length)
+      length -= k
+      return out
+    },
+    clear() {
+      length = 0
+      if (data.length > 65536) data = new Uint8Array(256)
+    },
+  }
+}
+
+/**
+ * createRouter({ onScan(text, bytes), onLog({ dir, text, bytes }), now, setTimer, clearTimer,
+ *                idleFlushMs, decode })
+ * idleFlushMs may be a number or a function returning one (live setting).
+ * -> { feed(chunk), expect(opts) -> Promise<result>, cancel(), reset(), busy, mode, pending }
+ *
+ * expect({ kind: 'menu'|'text'|'image', firstTag, timeoutMs, idleMs, settleMs, onProgress })
+ * -> { status: 'ok'|'timeout'|'cancelled'|'disconnected', bytes, scansBefore, trailer, ms, endedBy }
+ *  menu:  done at the first [status][.!] whose reply contains firstTag (or no tag at all), or
+ *         when a status byte was seen and the line went quiet (no final '.'). Earlier lines
+ *         are scans (scansBefore); later bytes go back to normal mode. settleMs > 0 waits that
+ *         long after the end so `trailer` shows what follows the terminator (CR/LF?).
+ *  text:  info text + echo. Done at the echo of firstTag when the text came first (later bytes
+ *         are scans again); otherwise when a status byte (and firstTag) was seen and idleMs
+ *         passed quietly. A whole-table query (no firstTag) ends at its last status byte.
+ *  image: everything until a complete picture (or TIFF, or a refusal) and idleMs of quiet.
+ */
+export function createRouter({
+  onScan = () => {},
+  onLog = () => {},
+  now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now()),
+  setTimer = (fn, ms) => setTimeout(fn, ms),
+  clearTimer = (h) => clearTimeout(h),
+  idleFlushMs = 100,
+  decode = (bytes) => decodeText(bytes),
+  endIdleMs = 150, // reply with a status byte but no final '.'/'!': done after this quiet time
+  junkIdleMs = 400, // picture data outside a photo request is dropped until this quiet time
+} = {}) {
+  const buf = createBuffer()
+  const timers = {}
+  let mode = 'normal' // 'normal' | 'junk'
+  let junk = null // stray picture being dropped: { buf, format, start, end }
+  let exp = null
+  let lateTerminator = false // a reply ended at its last status byte: a '.'/'!' may still follow
+
+  const flushMs = () => Math.max(10, Number(typeof idleFlushMs === 'function' ? idleFlushMs() : idleFlushMs) || 100)
+  function arm(name, ms, fn) {
+    disarm(name)
+    timers[name] = setTimer(() => {
+      timers[name] = null
+      fn()
+    }, ms)
+  }
+  function disarm(name) {
+    if (timers[name] !== null && timers[name] !== undefined) clearTimer(timers[name])
+    timers[name] = null
+  }
+  function log(dir, text, bytes) {
+    try {
+      onLog({ dir, text, bytes })
+    } catch {
+      /* logging must never break the stream */
+    }
+  }
+
+  // ---- lines -------------------------------------------------------------------------
+  function handleLine(line, collect) {
+    let s = 0
+    let e = line.length
+    while (s < e && isBlank(line[s])) s++
+    while (e > s && isBlank(line[e - 1])) e--
+    if (s >= e) return
+    const bytes = line.subarray(s, e)
+    if (looksLikeReply(bytes)) {
+      // A stray reply has no line end of its own, so a scan that comes right after it shares its
+      // line (e.g. the echo that trails a dropped picture, or a reply after its time-out): what
+      // follows the reply's last '.'/'!' is handled on its own.
+      let end = -1
+      for (let i = findReplyEnd(bytes); i >= 0; i = findReplyEnd(bytes, i)) end = i
+      const reply = end > 0 ? bytes.subarray(0, end) : bytes
+      log('info', `Ignored a stray reply: ${visible(reply)}`, reply)
+      if (end > 0 && end < bytes.length) handleLine(bytes.subarray(end), collect)
+      return
+    }
+    if (looksLikeJunk(bytes)) return log('info', `Ignored ${bytes.length} bytes of binary data`, bytes)
+    const text = decode(bytes)
+    if (collect) collect.push(text)
+    try {
+      onScan(text, bytes)
+    } catch (err) {
+      log('error', `Scan handler failed: ${err?.message || err}`)
+    }
+  }
+
+  /**
+   * Lines of a detached byte array (the unterminated tail counts as a line). From the line that
+   * holds picture magic on, everything is dropped (a late picture before a reply).
+   */
+  function processDetached(bytes, collect) {
+    const m = imageMagicIndex(bytes)
+    let limit = bytes.length
+    if (m >= 0) {
+      limit = 0
+      for (let i = 0; i < m; i++) if (isLineEnd(bytes[i])) limit = i + 1
+    }
+    let s = 0
+    for (let i = 0; i < limit; i++) {
+      if (isLineEnd(bytes[i])) {
+        handleLine(bytes.subarray(s, i), collect)
+        s = i + 1
+      }
+    }
+    if (s < limit) handleLine(bytes.subarray(s, limit), collect)
+    if (m >= 0) log('info', `Ignored ${bytes.length - limit} bytes of picture data`)
+  }
+
+  // ---- stray pictures ---------------------------------------------------------------------
+  // A picture outside a photo request (late, or after a cancelled capture) is dropped. When its
+  // format is known, normal operation resumes right after its last byte; otherwise (or when it
+  // is cut off) after junkIdleMs without data.
+  function enterJunk(reason, bytes = null) {
+    mode = 'junk'
+    junk = { buf: createBuffer(), format: null, start: -1, end: -1 }
+    disarm('flush')
+    if (reason) log('info', reason)
+    if (bytes?.length) junkFeed(bytes)
+    else arm('junk', junkIdleMs, endJunk)
+  }
+  function junkFeed(chunk) {
+    const j = junk
+    const prev = j.buf.length
+    j.buf.push(chunk)
+    const v = j.buf.view()
+    if (!j.format) {
+      const from = Math.max(0, prev - 32)
+      const m = imageMagicIndex(v.subarray(from))
+      if (m >= 0) {
+        j.start = from + m
+        const img = extractImage(v.subarray(j.start))
+        j.format = img.format
+        if (img.format === 'bmp') j.end = j.start + ((v[j.start + 2] | (v[j.start + 3] << 8) | (v[j.start + 4] << 16) | (v[j.start + 5] << 24)) >>> 0)
+        if (img.done) j.end = j.start + img.end
+      }
+    } else if (j.format === 'jpeg' && j.end < 0 && chunk.includes(0xd9)) {
+      const img = extractImage(v.subarray(j.start))
+      if (img.done) j.end = j.start + img.end
+    }
+    if (j.end > 0 && v.length >= j.end) return finishJunk()
+    arm('junk', junkIdleMs, endJunk)
+  }
+  function finishJunk() {
+    const j = junk
+    const dropped = j.buf.take(j.end)
+    const rest = j.buf.take(j.buf.length)
+    junk = null
+    mode = 'normal'
+    disarm('junk')
+    log('info', `Dropped a ${j.format.toUpperCase()} picture (${dropped.length} bytes) that arrived outside a photo request`)
+    if (rest.length) feed(rest)
+  }
+  function endJunk() {
+    if (mode !== 'junk') return
+    const n = junk?.buf.length || 0
+    junk = null
+    mode = 'normal'
+    disarm('junk')
+    if (n) log('info', `Dropped ${n} bytes of picture data that arrived outside a photo request`)
+  }
+
+  // ---- normal mode ------------------------------------------------------------------
+  function processNormal() {
+    const m = imageMagicIndex(buf.view())
+    if (m >= 0) {
+      // Complete lines before the picture are still scans; the rest belongs to the picture.
+      const v = buf.view()
+      let lastEnd = -1
+      for (let i = 0; i < m; i++) if (isLineEnd(v[i])) lastEnd = i
+      if (lastEnd >= 0) processDetached(buf.take(lastEnd + 1))
+      return enterJunk('Picture data arrived outside a photo request - dropping it', buf.take(buf.length))
+    }
+    for (;;) {
+      const v = buf.view()
+      const idx = v.findIndex(isLineEnd)
+      if (idx < 0) break
+      handleLine(buf.take(idx + 1))
+    }
+    if (buf.length) arm('flush', flushMs(), flushIdle)
+    else disarm('flush')
+  }
+  function flushIdle() {
+    if (exp || mode !== 'normal' || !buf.length) return
+    handleLine(buf.take(buf.length))
+  }
+
+  // ---- expectations -------------------------------------------------------------------
+  function settle(result) {
+    const e = exp
+    if (!e) return
+    exp = null
+    for (const name of ['timeout', 'idle', 'endIdle', 'settle']) disarm(name)
+    e.resolve({ ms: Math.round(now() - e.startedAt), scansBefore: e.scansBefore, trailer: new Uint8Array(0), endedBy: '', ...result })
+  }
+
+  // Start of the reply ending at `end`: after the last echoed SYN M CR, else the earliest run of
+  // lines that carry status bytes (blank lines included) and nothing but reply characters,
+  // narrowed to the first firstTag.
+  function locate(v, from, end) {
+    let p = -1
+    for (let i = from; ; ) {
+      const j = findPrefixEnd(v, i)
+      if (j < 0 || j > end) break
+      p = j
+      i = j
+    }
+    if (p >= 0) return { start: p - 3, body: p }
+    // A reply consists of printable ASCII, status bytes, spaces and line ends only.
+    const replyByte = (c) => (c >= 0x20 && c <= 0x7e) || STATUS_BYTES.has(c) || isBlank(c)
+    const segs = []
+    let s = from
+    for (let i = from; i < end; i++) {
+      if (isLineEnd(v[i])) {
+        segs.push([s, i])
+        s = i + 1
+      }
+    }
+    segs.push([s, end])
+    let k = segs.length - 1
+    while (k > 0) {
+      const seg = v.subarray(segs[k - 1][0], segs[k - 1][1])
+      if (seg.every(isBlank) || (findStatus(seg) >= 0 && seg.every(replyByte))) k--
+      else break
+    }
+    let start = segs[k][0]
+    for (let i = end - 1; i >= start; i--) {
+      if (!replyByte(v[i])) {
+        start = i + 1 // binary bytes glued in front of the reply (no line break between)
+        break
+      }
+    }
+    while (start < end && isBlank(v[start])) start++
+    if (exp.firstTag) {
+      const tag = exp.firstTag.toUpperCase()
+      const st = findStatus(v, start)
+      const head = latin1(v.subarray(start, st < 0 || st > end ? end : st)).toUpperCase()
+      let at = head.indexOf(tag) // > 0: a scan without suffix glued in front of the reply
+      if (at < 0) {
+        // A late reply of an earlier command in front of ours: without the final '.' (the way the
+        // guide prints replies, User Guide p. 241-242) nothing but the tag separates them.
+        const inside = latin1(v.subarray(start, end)).toUpperCase().indexOf(tag)
+        if (inside > 0) at = inside
+      }
+      if (at > 0) start += at
+    }
+    return { start, body: start }
+  }
+
+  function belongs(v, body, end) {
+    if (!exp.firstTag) return true
+    const st = findStatus(v, body)
+    const head = latin1(v.subarray(body, st < 0 || st > end ? end : st))
+      .replace(/[\s\0]/g, '')
+      .toUpperCase()
+    return !head || head.includes(exp.firstTag.toUpperCase())
+  }
+
+  function finishMenu(start, end, endedBy) {
+    const before = buf.take(start)
+    if (before.length) processDetached(before, exp.scansBefore)
+    let reply = buf.take(end - start)
+    const finalize = () => {
+      if (endedBy !== 'terminator' && !TERMINATORS.has(reply[reply.length - 1])) {
+        // Ended without '.'/'!': one that follows right after still belongs to the reply.
+        if (buf.length && TERMINATORS.has(buf.view()[0])) {
+          const mark = buf.take(1)
+          const full = new Uint8Array(reply.length + 1)
+          full.set(reply)
+          full.set(mark, reply.length)
+          reply = full
+        } else if (!buf.length) {
+          lateTerminator = true
+          arm('late', 300, () => (lateTerminator = false))
+        }
+      }
+      const v = buf.view()
+      let t = 0
+      while (t < v.length && isBlank(v[t])) t++
+      const trailer = buf.take(t)
+      settle({ status: 'ok', bytes: reply, endedBy, trailer })
+      if (buf.length) processNormal()
+    }
+    if (exp.settleMs > 0) {
+      exp.settling = finalize
+      disarm('timeout')
+      disarm('endIdle')
+      arm('settle', exp.settleMs, finalize)
+    } else finalize()
+  }
+
+  function processMenu() {
+    const v = buf.view()
+    for (;;) {
+      const end = findReplyEnd(v, exp.searchFrom)
+      if (end < 0) break
+      const at = locate(v, exp.searchFrom, end)
+      if (belongs(v, at.body, end)) return finishMenu(at.start, end, 'terminator')
+      exp.searchFrom = end // a reply to an earlier command: dropped with the bytes before ours
+    }
+    // A status byte without the final '.' / '!' (the guide prints replies like that): done when the
+    // expected number of items has its status, otherwise when the line goes quiet.
+    if (findStatus(v, exp.searchFrom) >= 0) {
+      if (exp.items > 0 && endWithoutTerminator(true)) return
+      arm('endIdle', endIdleMs, endWithoutTerminator)
+    }
+  }
+
+  // countOnly: finish only when the reply already has a status byte for every expected item
+  // (and no ',' / ';' announcing more); otherwise this is the quiet-time fallback.
+  function endWithoutTerminator(countOnly = false) {
+    if (!exp || exp.kind !== 'menu' || exp.settling) return false
+    const v = buf.view()
+    let last = -1
+    for (let i = v.length - 1; i >= exp.searchFrom; i--) {
+      if (STATUS_BYTES.has(v[i])) {
+        last = i
+        break
+      }
+    }
+    if (last < 0) return false
+    let end = last + 1
+    if (end < v.length && PUNCT.has(v[end])) end++
+    const at = locate(v, exp.searchFrom, end)
+    if (countOnly) {
+      if (v[end - 1] === 0x2c || v[end - 1] === 0x3b) return false // more items follow
+      let n = 0
+      for (let i = at.body; i < end; i++) if (STATUS_BYTES.has(v[i])) n++
+      if (n < exp.items || !belongs(v, at.body, end)) return false
+      finishMenu(at.start, end, 'items')
+      return true
+    }
+    if (belongs(v, at.body, end)) {
+      finishMenu(at.start, end, 'idle')
+      return true
+    }
+    exp.searchFrom = end
+    return false
+  }
+
+  // ---- info text ------------------------------------------------------------------------
+  // REVINF / PLGINF (User Guide p. 235-236 = PDF 253-254) answer with text plus the echoed
+  // command; the guide does not say which comes first. Text first: the reply is complete as soon
+  // as the echo has its status byte(s) and final '.'/'!' (or anything else after the status), so
+  // later bytes are scans again. Echo first: the text follows it, and the reply ends after idleMs
+  // of quiet (onIdle).
+
+  // Non-blank bytes before index `end`, an echoed SYN M CR not counted.
+  function hasText(v, end) {
+    for (let i = 0; i < end; i++) {
+      if (v[i] === SYN && (v[i + 1] === 0x4d || v[i + 1] === 0x6d) && v[i + 2] === CR) i += 2
+      else if (!isBlank(v[i])) return true
+    }
+    return false
+  }
+
+  // Index just after an echo of firstTag that closes the text, or -1 (not there or not yet complete).
+  function textEnd(v) {
+    if (!exp.firstTag) return -1 // a whole-table query ends by quiet time (see onIdle)
+    const tag = exp.firstTag.toUpperCase()
+    const s = latin1(v).toUpperCase()
+    for (let at = s.indexOf(tag); at >= 0; at = s.indexOf(tag, at + 1)) {
+      if (!hasText(v, at)) return -1 // the echo came first: wait for the text after it
+      let i = at + tag.length
+      for (;;) {
+        while (i < v.length && v[i] >= 0x20 && v[i] <= 0x7e && !PUNCT.has(v[i])) i++
+        if (i >= v.length) return -1
+        if (!STATUS_BYTES.has(v[i])) break // the tag inside the text, not the echo
+        i++
+        if (i >= v.length) return -1 // a ',' ';' '.' or '!' may still follow
+        if (v[i] !== 0x2c && v[i] !== 0x3b) return TERMINATORS.has(v[i]) ? i + 1 : i
+        i++ // ',' or ';': more items follow
+      }
+    }
+    return -1
+  }
+
+  function processText() {
+    const v = buf.view()
+    const end = textEnd(v)
+    if (end < 0) return false
+    let t = end
+    while (t < v.length && isBlank(v[t])) t++ // CR/LF after the reply belongs to it
+    settle({ status: 'ok', bytes: buf.take(t), endedBy: 'terminator' })
+    if (buf.length) processNormal()
+    return true
+  }
+
+  function onIdle() {
+    if (!exp) return
+    const v = buf.view()
+    if (exp.kind === 'text') {
+      const tagOk = !exp.firstTag || latin1(v).toUpperCase().includes(exp.firstTag.toUpperCase())
+      if (findStatus(v) >= 0 && tagOk) {
+        // A whole-table query ends at its last status byte (and '.'/'!'): what follows is a scan.
+        let cut = v.length
+        if (!exp.firstTag) {
+          let last = v.length - 1
+          while (last >= 0 && !STATUS_BYTES.has(v[last])) last--
+          cut = last + 1
+          if (cut < v.length && TERMINATORS.has(v[cut])) cut++
+          while (cut < v.length && isBlank(v[cut])) cut++
+        }
+        settle({ status: 'ok', bytes: buf.take(cut), endedBy: 'idle' })
+        if (buf.length) processNormal()
+      }
+      return
+    }
+    if (exp.kind === 'image') {
+      const img = extractImage(v)
+      if (img.done || img.format === 'tiff') return settle({ status: 'ok', bytes: buf.take(buf.length), endedBy: 'image' })
+      if (!img.format && findStatus(v) >= 0) {
+        // No picture, but a reply (with or without the final '.'): when the scanner refused
+        // (ENQ/NAK), stop waiting.
+        const r = parseReply(v, { firstTag: exp.firstTag })
+        if (r.items.some((it) => it.status !== 'ack')) settle({ status: 'ok', bytes: buf.take(buf.length), endedBy: 'refused' })
+      }
+    }
+  }
+
+  function expect({ kind = 'menu', storage = '.', firstTag = '', timeoutMs = 1500, idleMs, settleMs = 0, items = 0, onProgress } = {}) {
+    if (exp) return Promise.reject(new Error('Another scanner command is still waiting for its reply'))
+    if (!['menu', 'text', 'image'].includes(kind)) return Promise.reject(new Error(`Unknown reply kind: ${kind}`))
+    // Nothing of a stray picture has arrived yet: stop waiting for it. One that is still
+    // streaming is dropped first (feed() keeps routing to it until it ends).
+    if (mode === 'junk' && !junk?.format) endJunk()
+    // Bytes received before the command was sent cannot belong to its reply.
+    disarm('flush')
+    if (buf.length) processDetached(buf.take(buf.length))
+    return new Promise((resolve) => {
+      exp = {
+        kind,
+        storage,
+        firstTag: String(firstTag || ''),
+        idleMs: idleMs ?? (kind === 'image' ? 300 : 400),
+        settleMs: kind === 'menu' ? Number(settleMs) || 0 : 0,
+        items: Math.max(0, Number(items) || 0), // known number of reply items (0 = unknown)
+        onProgress,
+        resolve,
+        startedAt: now(),
+        scansBefore: [],
+        searchFrom: 0,
+        settling: null,
+      }
+      arm('timeout', timeoutMs, onTimeout)
+    })
+  }
+
+  function onTimeout() {
+    if (!exp) return
+    if (exp.settling) return exp.settling()
+    const kind = exp.kind
+    const bytes = buf.take(buf.length)
+    settle({ status: 'timeout', bytes, endedBy: 'timeout' })
+    // Scans that arrived while a menu command waited are still scans; partial replies are dropped.
+    // Text and picture bytes stay out of the scan stream (they are in the result).
+    if (kind === 'menu' && bytes.length) processDetached(bytes)
+  }
+
+  function feed(chunk) {
+    if (!chunk || !chunk.length) return
+    if (lateTerminator) {
+      lateTerminator = false
+      disarm('late')
+      if (TERMINATORS.has(chunk[0])) chunk = chunk.subarray(1) // the '.' of a reply that already ended
+      if (!chunk.length) return
+    }
+    if (mode === 'junk') {
+      // While a command waits, only a picture that is actually streaming keeps the bytes.
+      if (!exp || junk?.format) return junkFeed(chunk)
+      endJunk()
+    }
+    buf.push(chunk)
+    if (!exp) return processNormal()
+    if (exp.onProgress) {
+      try {
+        exp.onProgress(buf.length)
+      } catch {
+        /* ignore */
+      }
+    }
+    if (exp.kind === 'menu') {
+      if (!exp.settling) processMenu() // while settling, bytes just collect until the settle timer
+    } else if (exp.kind !== 'text' || !processText()) {
+      arm('idle', exp.idleMs, onIdle)
+    }
+  }
+
+  /** Stop waiting for the current reply: it resolves with status 'cancelled'. */
+  function cancel() {
+    if (!exp) return false
+    const kind = exp.kind
+    const bytes = buf.take(buf.length)
+    settle({ status: 'cancelled', bytes, endedBy: 'cancel' })
+    if (kind === 'image') {
+      // Part of the picture already here: drop the rest of it as it streams in. A picture that
+      // comes later (e.g. after the trigger) is recognised by its magic bytes in normal mode.
+      if (bytes.length && imageMagicIndex(bytes) >= 0) enterJunk('', bytes)
+    } else if (kind === 'menu' && bytes.length) processDetached(bytes)
+    return true
+  }
+
+  /** Port closed: drop everything; a waiting command resolves with status 'disconnected'. */
+  function reset() {
+    const bytes = buf.take(buf.length)
+    if (exp) settle({ status: 'disconnected', bytes, endedBy: 'disconnect' })
+    for (const name of Object.keys(timers)) disarm(name)
+    buf.clear()
+    mode = 'normal'
+    junk = null
+    lateTerminator = false
+  }
+
+  return {
+    feed,
+    expect,
+    cancel,
+    reset,
+    get busy() {
+      return !!exp
+    },
+    get mode() {
+      return exp ? `expect-${exp.kind}` : mode
+    },
+    get pending() {
+      return buf.length
+    },
+  }
+}
