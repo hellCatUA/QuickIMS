@@ -121,7 +121,8 @@ node scripts/test-honeywell-integration.mjs
 
 Label printing in the browser (no network, no printer): the BIXOLON Web Print SDK client against a
 fake SDK on 127.0.0.1 (a free port in 8850-8899; `PORTS=9205-9209` picks other ports), with a
-Chromium part when Playwright is installed, and the print dialog's rotation notes:
+Chromium part when Playwright is installed, and the print dialog's rotation notes (also which printer
+edits keep a calibration):
 
 ```bash
 node scripts/test-webprint.mjs

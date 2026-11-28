@@ -30,21 +30,25 @@
 //     print dialog says it is working meanwhile;
 //   - First Setup (fresh instance): a printer that does not answer shows its error next to the step's
 //     buttons on a phone, and Skip asks whether to keep or remove the printer it saved;
-//   - a new printer is marked "not calibrated" and the form offers Calibrate next; the wizard clears it;
+//   - a new printer is marked "not calibrated" and the form offers Calibrate next; the wizard clears it, a
+//     +1 mm / -1 mm fine-tune keeps it, a paper preset there and back (window centered again) sets it again;
 //   - Print line width: the calibrated offset is kept or restored, never re-clamped silently, with a warning;
 //   - Preview on the roll shows no stale picture next to an error; Rotate 90 prints a 32x40 label upright;
-//   - an inactive printer stays listed (Edit, Delete) and is offered again once it is active;
+//   - an inactive printer stays listed (Edit, Delete) and is offered again once it is active; on a phone (390
+//     and 360 px) the chips of a long name (inactive, not calibrated) are not cut off;
 //   - Web Print SDK printers: only addresses on this computer, the reload hint (not "save"), and the item
 //     history records a print only after the SDK printed it;
 //   - phone: Administration sections in a select, the Connection select shows the chosen connection, no
-//     toast over the calibration steps, the print dialog's error or a form's Save button;
+//     toast over the calibration steps, the print dialog's error or a form's Save button; at 768, 1024 and
+//     1280 px every Administration tab is on screen (the tab row wraps);
 //   - the "SRP-S300 setup" box names the sockets on the back (serial card, DK cash drawer port, Wi-Fi card),
-//     the Wi-Fi card's Soft AP and the old IFJ-EL address, black mark rolls, VMSM item 9 and the darkness
-//     Setting method; First Setup's connection hint names the Function key and the DK socket, and its
-//     printer step points to Administration -> Printers.
+//     the Wi-Fi card's Soft AP and https:// web page, the old IFJ-EL address, black mark rolls, VMSM item 9
+//     and the darkness Setting method; First Setup's connection hint names the Function key and the DK
+//     socket, and its printer step points to Administration -> Printers.
 // Cleanup: at the start it deletes printers named "E2E SRP-S300" (left over from an aborted run), at the end
 // every printer that points at PRINTER_HOST:PRINTER_PORT - also ones it did not create - and the stub SDK
-// printer. The item it creates stays.
+// printer. "BIXOLON SRP-S300 spare", which it adds on the way, it deletes again right away (and an old one
+// before adding it). The item it creates stays.
 const { chromium } = require('playwright')
 const fs = require('fs')
 const http = require('http')
@@ -518,6 +522,27 @@ async function rowAction(row, testid, expectText) {
     }
     eq([tpl.width_mm, tpl.height_mm], [32, 20], `${TEMPLATE} size`)
 
+    // ---- Administration: every section tab is on screen at tablet and laptop widths (the tab row wraps) --------
+    for (const [width, height] of [[768, 1024], [1024, 768], [1280, 900]]) {
+      await page.setViewportSize({ width, height })
+      await page.goto(BASE + '/settings/system')
+      await page.waitForSelector('nav.settings-tabs a')
+      const off = await page.evaluate(() => {
+        const nav = document.querySelector('nav.settings-tabs')
+        const nb = nav.getBoundingClientRect()
+        const out = [...nav.querySelectorAll('a')].filter((a) => {
+          const b = a.getBoundingClientRect()
+          return !b.width || b.left < nb.left - 1 || b.right > nb.right + 1 || b.right > innerWidth
+        }).map((a) => a.textContent.trim())
+        if (nav.scrollWidth > nav.clientWidth + 1) out.push(`(the row scrolls: ${nav.scrollWidth} > ${nav.clientWidth} px)`)
+        return out
+      })
+      eq(off, [], `${width} px wide: Administration tabs off screen`)
+    }
+    await page.click('nav.settings-tabs a:has-text("Printers")')
+    await page.waitForURL(/\/settings\/printers$/)
+    log('Administration tabs: all on screen at 768, 1024 and 1280 px (the row wraps); Printers opens from its tab')
+
     // ---- Settings -> Printers: new SRP-S300 network printer ------------------------------------------------------
     await page.goto(BASE + '/settings/printers')
     await page.waitForSelector('text=Network label printers')
@@ -526,11 +551,11 @@ async function rowAction(row, testid, expectText) {
     const srpHelp = page.locator('[data-testid=srp-setup-help]').first()
     await srpHelp.locator('summary').click()
     const helpText = norm(await srpHelp.innerText())
-    for (const want of ['25-pin', 'DK', 'Wi-Fi', 'Soft AP', '192.168.192.123', 'black mark', '2-2', 'item 9', 'Setting method']) {
+    for (const want of ['25-pin', 'DK', 'Wi-Fi', 'Soft AP', 'https://192.168.1.1', '192.168.192.123', 'black mark', '2-2', 'item 9', 'Setting method']) {
       assert(helpText.includes(want), `"SRP-S300 setup" mentions "${want}"`)
     }
     await srpHelp.locator('summary').click()
-    log('SRP-S300 setup box: serial card, DK port, Wi-Fi Soft AP, old IFJ-EL address, black mark rolls, VMSM 9, Setting method')
+    log('SRP-S300 setup box: serial card, DK port, Wi-Fi Soft AP and https:// web page, old IFJ-EL address, black mark rolls, VMSM 9, Setting method')
     await page.click('[data-testid=printer-new]')
     await page.waitForSelector('.modal [data-testid=paper-40].on')
     eq(await page.inputValue('[data-testid=printer-kind]'), 'escpos_tcp', 'new printer: default connection')
@@ -688,6 +713,18 @@ async function rowAction(row, testid, expectText) {
       const opts = (await getPrinter()).options
       for (const [k, v] of Object.entries(check)) eq(opts[k], v, `saved option ${k}`)
     }
+    // a fine-tune after calibrating keeps the printer calibrated (the paper and the print line did not change)
+    await editPrinter(async () => {
+      await page.click('[data-testid=offset-plus]')
+      eq(await page.inputValue('#pr-offset'), String(154 + DOTS_PER_MM), '+1 mm: 8 dots to the right')
+    }, { offset_x_dots: 154 + DOTS_PER_MM, calibrated: true })
+    await row.locator('.sub', { hasText: `offset ${154 + DOTS_PER_MM} dots` }).waitFor()
+    eq(await row.locator('[data-testid=printer-uncalibrated]').count(), 0, '+1 mm after calibrating: not marked "not calibrated"')
+    await editPrinter(async () => {
+      await page.click('[data-testid=offset-minus]')
+    }, { offset_x_dots: 154, calibrated: true })
+    await row.locator('.sub', { hasText: 'offset 154 dots' }).waitFor()
+    log('fine-tune after calibrating: +1 mm (162 dots) and -1 mm (154) keep the printer calibrated')
     await editPrinter(async () => {
       await page.selectOption('[data-testid=escpos-cut-mode]', 'full')
       await page.fill('#pr-feed', '2.5')
@@ -880,6 +917,61 @@ async function rowAction(row, testid, expectText) {
     await row.locator('[data-testid=printer-inactive]').waitFor({ state: 'detached' })
     assert((await offered()).includes(String(P.id)), 'active again: offered in the print dialog')
     log('inactive printer: listed with "inactive", edited, switched on again, offered again')
+
+    // ---- A paper preset there and back centers the window again: no longer calibrated. Chips on a phone ---------
+    const SPARE = 'BIXOLON SRP-S300 spare' // inactive, so no print dialog offers it; deleted again below
+    for (const p of (await api(page, 'GET', '/api/printers')).json.filter((x) => x.name === SPARE)) await api(page, 'DELETE', `/api/printers/${p.id}`)
+    const defaults = (await api(page, 'GET', '/api/printers/escpos-defaults?paper_mm=40&dpi=203')).json
+    const spare = (await api(page, 'POST', '/api/printers', {
+      name: SPARE, kind: 'escpos_tcp', host: PRINTER_HOST, port: PRINTER_PORT, dpi: 203, is_default: false, is_active: false,
+      default_template_id: null, options: { ...defaults.options, offset_x_dots: 150, calibrated: true },
+    })).json
+    assert(spare?.id && spare.options?.calibrated === true, 'spare printer saved as calibrated: ' + JSON.stringify(spare))
+    await page.goto(BASE + '/settings/printers')
+    const srow = printerRow(page, SPARE)
+    await srow.locator('[data-testid=printer-inactive]').waitFor()
+    eq(await srow.locator('[data-testid=printer-uncalibrated]').count(), 0, 'spare printer: calibrated')
+    await srow.locator('[data-testid=printer-edit]').click()
+    await page.waitForSelector('.modal [data-testid=escpos-cut]')
+    await page.click('.modal [data-testid=paper-58]')
+    await page.waitForSelector('.modal [data-testid=paper-58].on')
+    await page.click('.modal [data-testid=paper-40]')
+    await page.waitForSelector('.modal [data-testid=paper-40].on')
+    eq(await page.inputValue('#pr-offset'), String((HEAD_DOTS - WIDTH_DOTS) / 2), 'paper 58 mm and back to 40 mm: the window is centered again')
+    const sparePut = page.waitForResponse((r) => r.url().endsWith(`/api/printers/${spare.id}`) && r.request().method() === 'PUT')
+    await page.click('[data-testid=printer-save]')
+    eq((await sparePut).status(), 200, 'spare printer saved')
+    await page.click('.modal-foot button:has-text("Close")')
+    const S0 = (await api(page, 'GET', '/api/printers')).json.find((x) => x.id === spare.id)
+    eq([S0.options.paper_mm, S0.options.offset_x_dots, S0.options.calibrated], [40, (HEAD_DOTS - WIDTH_DOTS) / 2, false], 'paper preset there and back: saved as not calibrated')
+    await srow.locator('[data-testid=printer-uncalibrated]').waitFor()
+    for (const width of [390, 360]) {
+      await page.setViewportSize({ width, height: 800 })
+      const chips = await page.evaluate(() => {
+        const out = { cut: [], spare: 0 }
+        for (const row of document.querySelectorAll('.printer-row')) {
+          const name = row.querySelector('.title').firstChild.textContent.trim()
+          for (const chip of row.querySelectorAll('.title .chip')) {
+            if (name.endsWith('spare')) out.spare++
+            const cb = chip.getBoundingClientRect()
+            let cut = cb.left < 0 || cb.right > innerWidth
+            for (let el = chip.parentElement; el && el !== row; el = el.parentElement) {
+              if (getComputedStyle(el).overflowX === 'visible') continue
+              const eb = el.getBoundingClientRect()
+              if (cb.left < eb.left - 0.5 || cb.right > eb.right + 0.5) cut = true
+            }
+            if (cut) out.cut.push(`${name}: ${chip.textContent.trim()}`)
+          }
+        }
+        return out
+      })
+      eq(chips.spare, 2, `${width} px wide: the spare printer shows "inactive" and "not calibrated"`)
+      eq(chips.cut, [], `${width} px wide: printer chips cut off`)
+      await shot(page, `05-printers-${width}`)
+    }
+    await page.setViewportSize({ width: 1280, height: 900 })
+    eq((await api(page, 'DELETE', `/api/printers/${spare.id}`)).status, 200, 'spare printer deleted')
+    log('paper preset 58 mm and back: window centered, not calibrated; at 390 and 360 px no printer chip is cut off')
     await page.goto(BASE + '/settings/printers')
     await page.waitForSelector('text=Network label printers')
     await shot(page, '05-printers')

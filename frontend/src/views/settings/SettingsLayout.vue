@@ -1,6 +1,7 @@
 <script setup>
-// Administration sections: a tab row, and on phones a select (eleven tabs do not fit: the ones on the right,
-// such as Printers, would only be reachable by swiping the row).
+// Administration sections: a tab row that wraps onto a second line where the eleven tabs do not fit in one
+// (tablets, narrow windows; a scrolling row would hide Printers, Users, Import or Backup off to the right), and
+// on phones a select instead.
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -40,6 +41,8 @@ const current = computed(() => SECTIONS.find(([to]) => route.path === to || rout
 </template>
 
 <style scoped>
+.settings-tabs { flex-wrap: wrap; overflow-x: visible; }
+.settings-tabs a { padding-left: 0.5rem; padding-right: 0.5rem; } /* all eleven in one row from about 1280 px */
 .settings-section { display: none; margin-bottom: 1rem; }
 @media (max-width: 719px) {
   .settings-tabs { display: none; }
