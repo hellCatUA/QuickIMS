@@ -239,6 +239,29 @@ def test_sign_in_while_signed_in(make_app):
         assert c.post("/api/statuses", json={"name": "Lost"}, headers={"Origin": "http://testserver"}).status_code == 403
 
 
+def test_sign_in_from_an_http_page_at_the_https_address(make_app):
+    """A sign-in needs no CSRF token, so the page's scheme counts as well: once the request arrived over https,
+    a page on http:// at QuickIMS's own name (someone in the network before the proxy's redirect to https)
+    cannot sign the browser in to an account of its choosing. QuickIMS used over plain http keeps working."""
+    app = make_app({**ADMIN, "PUBLIC_URL": "https://inv.test"})
+    behind_npm = ProxyHeadersMiddleware(app, trusted_hosts="127.0.0.1,172.18.0.0/16")
+    over_https = {"X-Forwarded-Proto": "https", "X-Forwarded-For": "198.51.100.7"}
+    with TestClient(behind_npm, base_url="http://inv.test", client=("172.18.0.1", 40000)) as c:
+        assert _login(c, **over_https, Origin="http://inv.test").status_code == 403
+        for site in ("cross-site", "same-site"):  # what browsers with Fetch Metadata say for such a page
+            assert _login(c, **over_https, Origin="https://inv.test", **{"Sec-Fetch-Site": site}).status_code == 403
+        assert _login(c, **over_https, Origin="https://inv.test", **{"Sec-Fetch-Site": "same-origin"}).status_code == 200
+    # a proxy hop that FORWARDED_ALLOW_IPS does not trust: its X-Forwarded-Proto still tells
+    with TestClient(app, base_url="http://inv.test") as c:
+        assert _login(c, **over_https, Origin="http://inv.test").status_code == 403
+        assert _login(c, **over_https, Origin="https://inv.test").status_code == 200
+    # plain http: the server's own address, or the proxy without Force SSL
+    with TestClient(app, base_url="http://10.0.0.5:8000") as c:
+        assert _login(c, Origin="http://10.0.0.5:8000").status_code == 200
+    with TestClient(behind_npm, base_url="http://inv.test", client=("172.18.0.1", 40000)) as c:
+        assert _login(c, Origin="http://inv.test", **{"X-Forwarded-Proto": "http"}).status_code == 200
+
+
 # ---- First Setup (HS-9, HA-17) -------------------------------------------------------------------------
 
 def test_create_admin_is_all_or_nothing(make_app, monkeypatch):

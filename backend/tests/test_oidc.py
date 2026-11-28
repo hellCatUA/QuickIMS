@@ -377,6 +377,21 @@ def test_handoff_refuses_unknown_expired_and_foreign_requests(app, admin, idp, m
     assert res.status_code == 200 and f.get("/api/me").json()["username"] == "alice"
 
 
+def test_handoff_from_an_http_page_is_refused_and_keeps_the_code(app, admin, idp):
+    """Over https, a page on http:// at QuickIMS's name (someone in the network before the redirect to https)
+    cannot sign the browser in to its account (login CSRF), and its attempt does not use the code up."""
+    _configure(admin)
+    w, state = _window_start(app, idp)
+    code = _message(w.get(f"/auth/callback?code=good-code&state={state}").text)["code"]
+    over_https = {"X-Forwarded-Proto": "https"}  # from the proxy (here a hop that FORWARDED_ALLOW_IPS does not trust)
+    _, plain = _frame_post(app, code, origin="http://testserver", **over_https)
+    assert plain.status_code == 403 and "set-cookie" not in plain.headers
+    _, cross = _frame_post(app, code, origin="https://testserver", **over_https, **{"Sec-Fetch-Site": "cross-site"})
+    assert cross.status_code == 403 and "set-cookie" not in cross.headers
+    f, res = _frame_post(app, code)  # the frame itself
+    assert res.status_code == 200 and f.get("/api/me").json()["username"] == "alice"
+
+
 def test_handoff_frame_with_an_old_session_cookie(app, admin, idp):
     """A frame that still sends a session cookie needs no CSRF token for the exchange; that session ends."""
     _configure(admin)
