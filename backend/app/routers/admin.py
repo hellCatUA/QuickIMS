@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 
 from ..auth.oidc import SSOError, test_configuration
 from ..auth.passwords import hash_password, validate_new_password
-from ..auth.sessions import delete_user_sessions
+from ..auth.sessions import delete_user_sessions, request_is_https
 from ..db import get_db
 from ..deps import get_cfg, require_admin
 from ..models import User
@@ -37,7 +37,9 @@ router = APIRouter(prefix="/api/admin")
 # ---- system configuration ------------------------------------------------------------------
 
 def _system_payload(request: Request, cfg: SystemConfig) -> dict:
-    attrs = cfg.cookie_attrs(request.url.scheme == "https")
+    # what this browser gets: also Secure for a request to the saved https:// address that arrived as plain
+    # HTTP (auth/sessions.py request_is_https), as the sign-in itself does
+    attrs = cfg.cookie_attrs(request_is_https(request, cfg))
     proxy = request.app.state.proxy_monitor.report(request.scope, cfg["public_url"])
     return {
         "settings": cfg.admin_dict(),

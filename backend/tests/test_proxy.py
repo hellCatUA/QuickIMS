@@ -186,13 +186,26 @@ def test_trusting_everyone_is_reported(make_app):
     assert codes == ["proxy_trusts_everyone"]
 
 
+def _as_plain_http(app):
+    """What uvicorn passes on from a TLS proxy that sends no X-Forwarded-Proto: the browser uses https,
+    QuickIMS sees http."""
+
+    async def proxied(scope, receive, send):
+        await app(dict(scope, scheme="http") if scope["type"] == "http" else scope, receive, send)
+
+    return proxied
+
+
 def test_public_https_address_reached_as_plain_http_is_reported(make_app):
     # a proxy that sends no X-Forwarded-Proto at all
     app = make_app({"PUBLIC_URL": "https://testserver"})
-    with TestClient(app) as c:
-        login_admin(c, app)
-        codes = [w["code"] for w in c.get("/api/admin/system").json()["derived"]["warnings"]]
-        assert "request_not_https" in codes
+    with TestClient(_as_plain_http(app), base_url="https://testserver") as c:
+        login_admin(c, app)  # the cookies stay Secure for the saved https:// address (auth/sessions.py)
+        derived = c.get("/api/admin/system").json()["derived"]
+        assert derived["request_scheme"] == "http"
+        assert "request_not_https" in [w["code"] for w in derived["warnings"]]
+        # "In effect" on Administration -> System: what this browser got, not what the scheme suggests
+        assert derived["cookie"] == {"samesite": "none", "secure": True, "partitioned": True}
         # a client that sends X-Forwarded-Proto: http itself (NPM passes it on) only affects itself
         r = c.get("/api/admin/system", headers={"X-Forwarded-Proto": "http"}).json()["derived"]
         assert "request_not_https" not in [w["code"] for w in r["warnings"]]

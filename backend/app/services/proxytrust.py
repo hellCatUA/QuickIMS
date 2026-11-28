@@ -14,10 +14,11 @@ connects from its own address in that network. Both are inside the container's n
 address pool Docker took them from, while clients on the LAN or the internet are not.
 
 If the proxy connects from an address that is not trusted, uvicorn silently keeps such a request as
-plain HTTP from the proxy's address: session cookies lose Secure / SameSite=None (sign-in inside the
-Nextcloud frame fails) and every user shares the proxy's address. ProxyMonitor notices that case - a
-request that says ``X-Forwarded-Proto: https`` but stayed ``http`` - logs it and reports it on
-Administration -> System, with the address to add.
+plain HTTP from the proxy's address: every user shares the proxy's address (and so the sign-in limit per
+address and user name), and cookies stay Secure / SameSite=None only for requests to the saved https://
+QuickIMS address (auth/sessions.py request_is_https). ProxyMonitor notices that case - a request that
+says ``X-Forwarded-Proto: https`` but stayed ``http`` - logs it and reports it on Administration ->
+System, with the address to add.
 """
 
 from __future__ import annotations
@@ -214,10 +215,11 @@ class ProxyMonitor:
             )
         return (
             f"Requests forwarded by {peer} say X-Forwarded-Proto: https, but {peer} is not in FORWARDED_ALLOW_IPS "
-            f"({self.trusted.value or 'empty'}), so QuickIMS treats them as plain HTTP: session cookies lose Secure "
-            "and SameSite=None (sign-in inside the Nextcloud frame fails) and every user appears with the proxy's "
-            f"address. If {peer} is your reverse proxy, add it to FORWARDED_ALLOW_IPS in .env and run "
-            "docker compose up -d (docs/deployment.md, Reverse proxy headers)."
+            f"({self.trusted.value or 'empty'}), so QuickIMS ignores their forwarded headers: every user appears with "
+            "the proxy's address (10 failed sign-ins for one user name, by anyone, then pause it for everyone), and "
+            "requests count as plain HTTP (cookies stay Secure only at the saved https:// QuickIMS address). If "
+            f"{peer} is your reverse proxy, add it to FORWARDED_ALLOW_IPS in .env and run docker compose up -d "
+            "(docs/deployment.md, Reverse proxy headers)."
         )
 
     def report(self, scope: dict | None = None, public_url: str = "") -> dict:
@@ -229,8 +231,9 @@ class ProxyMonitor:
             warnings.append({
                 "code": "proxy_trusts_everyone",
                 "message": "FORWARDED_ALLOW_IPS is '*': every client can choose the address and scheme QuickIMS sees "
-                           "(X-Forwarded-For / X-Forwarded-Proto) and get around the sign-in throttle. Remove it to use "
-                           "the default, or list only your reverse proxy (docs/deployment.md, Reverse proxy headers).",
+                           "(X-Forwarded-For / X-Forwarded-Proto) and get around the limit on failed sign-ins per "
+                           "address (only the limit per account is left). Remove it to use the default, or list only "
+                           "your reverse proxy (docs/deployment.md, Reverse proxy headers).",
             })
         for p in peers:
             warnings.append({"code": "proxy_not_trusted" if p["kind"] == "not_trusted" else "proxy_headers_ignored",
@@ -249,10 +252,11 @@ class ProxyMonitor:
                 # X-Forwarded-Proto (with one, observe() above names the proxy): the proxy does not send it
                 warnings.append({
                     "code": "request_not_https",
-                    "message": f"This page was opened at {public_url}, but QuickIMS received the request as plain HTTP. "
-                               "The reverse proxy must send X-Forwarded-Proto: https from an address in "
-                               f"FORWARDED_ALLOW_IPS ({self.trusted.value or 'empty'}), otherwise session cookies "
-                               "lose Secure and SameSite=None.",
+                    "message": f"This page was opened at {public_url}, but QuickIMS received the request as plain HTTP, "
+                               "without X-Forwarded-Proto. Let the reverse proxy send X-Forwarded-Proto: https (Nginx "
+                               "Proxy Manager does) from an address in FORWARDED_ALLOW_IPS "
+                               f"({self.trusted.value or 'empty'}). Until then QuickIMS keeps cookies Secure only for "
+                               "requests to this address.",
                 })
         return {
             "forwarded_allow_ips": self.trusted.value,
