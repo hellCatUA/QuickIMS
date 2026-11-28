@@ -212,9 +212,12 @@ def test_sso_started_at_another_address_goes_to_the_public_url_first(app, admin,
     r = c.get("/auth/login?next=/items")
     assert r.status_code == 302 and r.headers["location"].startswith(f"{NC}/index.php/apps/oidc/authorize?")
     assert "qims_login=" in r.headers["set-cookie"]
-    # behind a proxy hop QuickIMS does not trust, the scheme looks like http: same host, no redirect loop
+    # http:// at the https:// name (NPM without "Force SSL"), or a proxy hop QuickIMS does not trust (the
+    # scheme looks like http although the browser uses https): once to the https:// address, no loop
     c = TestClient(app, base_url="http://inv.example.com", follow_redirects=False)
-    assert c.get("/auth/login").headers["location"].startswith(f"{NC}/")
+    assert c.get("/auth/login").headers["location"] == "https://inv.example.com/auth/login?next=%2F&moved=1"
+    r = c.get("/auth/login?next=%2F&moved=1")
+    assert r.headers["location"].startswith(f"{NC}/") and "secure" in r.headers["set-cookie"].lower()
     # a direct http://<name>:8000 is another way in, also when the name is the same
     c = TestClient(app, base_url="http://inv.example.com:8000", follow_redirects=False)
     assert c.get("/auth/login").headers["location"].startswith("https://inv.example.com/auth/login?")

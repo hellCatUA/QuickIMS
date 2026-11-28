@@ -73,14 +73,16 @@ def _login_error(code: str, detail: str = "") -> RedirectResponse:
 def sso_start(request: Request, next: str = "/", moved: bool = False, cfg: SystemConfig = Depends(get_cfg)):
     if not cfg.sso_enabled:
         return _login_error("sso_disabled", "Single sign-on is not configured yet.")
-    if cfg["public_url"] and not addressed_to_public_url(request, cfg):
-        if not moved:
-            # The identity provider sends the browser back to the QuickIMS address, where a login cookie
-            # set for this other address would be missing: start the sign-in there instead.
-            return RedirectResponse(
-                f"{cfg['public_url'].rstrip('/')}/auth/login?next={quote(safe_next(next), safe='')}&moved=1",
-                status_code=302,
-            )
+    elsewhere = cfg["public_url"] and not addressed_to_public_url(request, cfg)
+    if not moved and (elsewhere or (cfg.is_https and request.url.scheme != "https")):
+        # The identity provider sends the browser back to the QuickIMS address, where a login cookie set
+        # for another address would be missing (and one set over http:// for an https:// address is
+        # Secure, which the browser refuses over http): start the sign-in there instead.
+        return RedirectResponse(
+            f"{cfg['public_url'].rstrip('/')}/auth/login?next={quote(safe_next(next), safe='')}&moved=1",
+            status_code=302,
+        )
+    if elsewhere:
         # Already sent here by the redirect above: the proxy in front of QuickIMS passes another Host
         # header than the browser's (nginx needs "proxy_set_header Host $host"). Go on rather than loop.
         log.warning(
