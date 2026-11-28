@@ -3,8 +3,9 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Icon from '@/components/Icon.vue'
 import { get, post } from '@/lib/api'
-import { clearSignedOut, isSignedOut } from '@/lib/signin'
+import { clearSignedOut, isSignedOut, safeNext } from '@/lib/signin'
 import { standaloneUrl } from '@/lib/embedded'
+import { newAttempt } from '@/lib/handoff'
 import { sameSite } from '@/lib/site'
 import { loadBootstrap, store } from '@/lib/store'
 
@@ -15,11 +16,17 @@ const AUTO_DELAY_MS = 1500
 // Inside a frame on another site (Nextcloud's External sites) single sign-on runs in a pop-up window: the
 // browser does not send Nextcloud's SameSite=Lax session cookie inside a cross-site frame, so Nextcloud would
 // show its login page there. The window is a top-level page; at its end it posts a one-time code to this
-// frame, which exchanges it for its own session (backend auth/handoff.py). A pop-up needs a click: no
-// automatic sign-in then. A frame on the same site as Nextcloud (a sub-domain) gets the cookie and signs in
-// in place, automatically as before.
+// frame, which exchanges it - with the secret only this page knows (lib/handoff.js) - for its own session
+// (backend auth/handoff.py). A pop-up needs a click: no automatic sign-in then. A frame on the same site as
+// Nextcloud (a sub-domain) gets the cookie and signs in in place, automatically as before.
+// The server also says how far the window got: window.open() returns null both for a blocked pop-up and for a
+// window the browser cuts off from this page (Nextcloud sending Cross-Origin-Opener-Policy: same-origin), and a
+// window cut off on the way (same-origin-allow-popups on Nextcloud's pages) looks closed from here.
 const WINDOW_NAME = 'qims-sso'
 const HANDOFF_MESSAGE = 'qims-sso-handoff'
+const BLOCKED_AFTER_MS = 3000 // no request from the window by then: the browser blocked it
+const GRACE_MS = 2500 // the window signed in (or failed) but its message did not come
+const POLL_FOR_MS = 15 * 60 * 1000 // the window's login cookie lasts as long
 
 const route = useRoute()
 const router = useRouter()
@@ -33,20 +40,18 @@ const offline = ref(false)
 const signedOut = ref(isSignedOut())
 const autoPending = ref(false)
 let autoTimer = null
-// the sign-in window inside a frame: '' | 'open' | 'blocked' | 'closed' | 'finishing'
+// the sign-in window inside a frame: '' | 'checking' | 'open' | 'blocked' | 'closed' | 'detached' | 'finishing'
 const windowState = ref('')
 const windowError = ref(null) // { code, text } from the sign-in window or the exchange
 // signed in, but the browser did not keep the session cookie (blocked inside the frame, HE-6)
 const cookieBlocked = ref(false)
-let signInWindow = null
-let windowTimer = null
+// the current sign-in through the window: { secret, proof, win, started, doneAt, failedAt, blocked, timer }
+let attempt = null
+const canShowWindow = ref(false)
 // sign in through the window: inside a frame unless the frame is known to be on the same site as its parents
 const useWindow = ref(store.embedded)
 
-const next = computed(() => {
-  const n = route.query.next
-  return typeof n === 'string' && n.startsWith('/') && !n.startsWith('//') && !n.startsWith('/login') ? n : '/'
-})
+const next = computed(() => safeNext(route.query.next))
 const manual = computed(() => !!route.query.manual)
 const ssoError = computed(() => route.query.detail || (route.query.error ? `Sign-in failed (${route.query.error})` : ''))
 const host = location.host
@@ -91,49 +96,92 @@ function windowFeatures() {
   const top = Math.max(0, Math.round(window.screenY + (window.outerHeight - h) / 3))
   return `popup,width=${w},height=${h},left=${left},top=${top}`
 }
-function forgetWindow() {
-  clearInterval(windowTimer)
-  windowTimer = null
-  signInWindow = null
+function stopAttempt() {
+  if (attempt) clearTimeout(attempt.timer)
+  attempt = null
+  canShowWindow.value = false
 }
 function openSignInWindow() {
   resetMessages()
+  stopAttempt()
   // where QuickIMS goes in a tab of its own, should the window not find this frame (its fallback link)
   const target = new URL(standaloneUrl(next.value))
-  const win = window.open(`/auth/login?handoff=1&next=${encodeURIComponent(target.pathname + target.search)}`, WINDOW_NAME, windowFeatures())
-  if (!win) {
-    forgetWindow()
-    windowState.value = 'blocked'
-    return
-  }
-  signInWindow = win
-  windowState.value = 'open'
+  const a = { ...newAttempt(), win: null, started: Date.now(), doneAt: 0, failedAt: 0, blocked: false, timer: null }
+  attempt = a
+  a.win = window.open(
+    `/auth/login?handoff=1&proof=${a.proof}&next=${encodeURIComponent(target.pathname + target.search)}`,
+    WINDOW_NAME,
+    windowFeatures(),
+  )
+  windowState.value = a.win ? 'open' : 'checking'
+  canShowWindow.value = !!a.win
   try {
-    win.focus()
+    a.win?.focus()
   } catch {
     /* another site's page by now */
   }
-  clearInterval(windowTimer)
-  windowTimer = setInterval(() => {
-    if (signInWindow && signInWindow.closed) {
-      forgetWindow()
-      if (windowState.value === 'open') windowState.value = 'closed'
+  a.timer = setTimeout(() => pollWindow(a), 400)
+}
+// How far the window got, from the server: for a window that cannot report back to this page.
+async function pollWindow(a) {
+  if (a !== attempt) return
+  let st = null
+  try {
+    st = await get(`/api/auth/handoff/status?proof=${a.proof}`)
+  } catch {
+    /* not reachable for a moment: ask again */
+  }
+  if (a !== attempt) return
+  const now = Date.now()
+  const state = st?.state || 'unknown'
+  if (a.win?.closed && windowState.value === 'open' && state !== 'done' && state !== 'failed') {
+    // A window cut off on its way through Nextcloud looks closed from here, within a second or so of opening;
+    // nobody closes it that fast. Later, closed is closed (and a sign-in that still arrives says otherwise).
+    // Signed in or failed: the window closed itself after its message, or the grace below decides.
+    windowState.value = now - a.started < BLOCKED_AFTER_MS && state === 'opened' ? 'detached' : 'closed'
+    canShowWindow.value = false
+  }
+  if (state === 'failed') {
+    a.failedAt ||= now
+    if (now - a.failedAt >= GRACE_MS) {
+      stopAttempt()
+      windowState.value = ''
+      windowError.value = { code: String(st.error || 'sso_failed'), text: String(st.detail || 'Sign-in failed.') }
+      return
     }
-  }, 500)
+  } else if (state === 'done') {
+    a.doneAt ||= now
+    if (now - a.doneAt >= GRACE_MS) {
+      stopAttempt()
+      windowState.value = 'detached'
+      return
+    }
+  } else if (state === 'opened' && !a.win && (windowState.value === 'checking' || windowState.value === 'blocked')) {
+    // opened although window.open() gave nothing: cut off from this page at once - unless it opened only
+    // later, after the user allowed the blocked pop-up
+    windowState.value = a.blocked ? 'open' : 'detached'
+  } else if (state === 'unknown' && windowState.value === 'checking' && now - a.started >= BLOCKED_AFTER_MS) {
+    windowState.value = 'blocked'
+    a.blocked = true
+  }
+  if (now - a.started > POLL_FOR_MS) return stopAttempt()
+  a.timer = setTimeout(() => pollWindow(a), now - a.started < 120000 && windowState.value !== 'closed' ? 1000 : 4000)
 }
 function showSignInWindow() {
   try {
-    signInWindow?.focus()
+    attempt?.win?.focus()
   } catch {
     /* ignore */
   }
 }
 async function onMessage(event) {
-  // only the window this page opened, on QuickIMS's own origin
-  if (!signInWindow || event.source !== signInWindow || event.origin !== location.origin) return
+  const a = attempt
+  if (!a || event.origin !== location.origin) return
   const data = event.data
   if (!data || typeof data !== 'object' || data.type !== HANDOFF_MESSAGE) return
-  forgetWindow()
+  // this page's window: by the proof it carries, or - an error found before the window knew it - by its handle
+  if (data.proof ? data.proof !== a.proof : !a.win || event.source !== a.win) return
+  stopAttempt()
   if (data.error) {
     windowState.value = ''
     windowError.value = { code: String(data.error), text: String(data.detail || `Sign-in failed (${data.error})`) }
@@ -143,7 +191,7 @@ async function onMessage(event) {
   windowState.value = 'finishing'
   busy.value = true
   try {
-    await post('/api/auth/handoff', { code: data.code })
+    await post('/api/auth/handoff', { code: data.code, secret: a.secret })
     await finishSignIn()
   } catch (e) {
     windowError.value = { code: 'handoff', text: e.message }
@@ -195,12 +243,14 @@ onMounted(async () => {
 })
 onBeforeUnmount(() => {
   stopAuto()
-  forgetWindow()
+  stopAttempt()
   window.removeEventListener('message', onMessage)
 })
 
 async function login() {
   stopAuto()
+  stopAttempt()
+  windowState.value = ''
   busy.value = true
   resetMessages()
   try {
@@ -237,14 +287,23 @@ function openStandalone() {
           <a href="#" @click.prevent="openStandalone">Open QuickIMS in its own tab</a>.</div>
         <div v-else>Signed in, but the browser did not keep the session cookie. Allow cookies for this site, then sign in again.</div>
       </div>
+      <div v-if="windowState === 'checking'" class="notice info small" data-testid="login-window-checking">
+        <Icon name="sync" size="sm" class="spin" /><div>Opening the sign-in window…</div>
+      </div>
       <div v-if="windowState === 'blocked'" class="notice warn small" data-testid="login-window-blocked">
         <Icon name="alert-outline" size="sm" />
         <div>The browser blocked the sign-in window. Allow pop-ups for {{ host }} and sign in again, or
           <a href="#" @click.prevent="openStandalone">open QuickIMS in its own tab</a>.</div>
       </div>
+      <div v-if="windowState === 'detached'" class="notice warn small" data-testid="login-window-detached">
+        <Icon name="alert-outline" size="sm" />
+        <div>The sign-in window cannot pass the sign-in to this page - most likely Nextcloud's server sends a
+          Cross-Origin-Opener-Policy header, which cuts sign-in windows off. Use QuickIMS in that window, or
+          <a href="#" @click.prevent="openStandalone">open QuickIMS in its own tab</a>.</div>
+      </div>
       <div v-if="windowState === 'open'" class="notice info small" data-testid="login-window-open">
         <Icon name="open-in-new" size="sm" />
-        <div>Finish signing in in the window that opened. <a href="#" @click.prevent="showSignInWindow">Show it</a></div>
+        <div>Finish signing in in the window that opened.<template v-if="canShowWindow"> <a href="#" @click.prevent="showSignInWindow">Show it</a></template></div>
       </div>
       <div v-if="windowState === 'closed'" class="notice info small" data-testid="login-window-closed">
         <Icon name="alert-outline" size="sm" /><div>The sign-in window was closed before the sign-in finished.</div>

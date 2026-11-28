@@ -103,16 +103,23 @@ the frame although the user is signed in to Nextcloud. QuickIMS avoids that:
   itself. The window itself is not signed in to QuickIMS.
 - **Pop-ups blocked?** The frame says so: allow pop-ups for the QuickIMS address, then sign in
   again - or open QuickIMS in its own tab.
-- If the window shows *"Signed in. Go back to Nextcloud and choose Sign in again, or open QuickIMS
-  in its own tab."*, it could not reach the frame that opened it. That happens when the window was
-  opened some other way (a copied link), or when a page on the way cuts the window off from its
-  opener with a `Cross-Origin-Opener-Policy` header. Nextcloud (its code and `.htaccess`) and the
-  OpenID Connect Provider app send no such header on their login, authorize and consent pages
-  (checked in their sources, see below); a reverse proxy in front of Nextcloud that adds one would
-  cause this.
+- **The window cannot reach the frame?** Then it says *"Signed in, but this window cannot pass the
+  sign-in to QuickIMS in Nextcloud"* and offers **Use QuickIMS in this window** (an ordinary sign-in
+  of that window), and the frame says *"The sign-in window cannot pass the sign-in to this page"*.
+  It happens when the Nextcloud page was closed or reloaded meanwhile, when the window was opened
+  some other way (a copied link), or when a `Cross-Origin-Opener-Policy` header cuts the window off
+  from the frame. Nextcloud (its code and `.htaccess`) and the OpenID Connect Provider app send no
+  such header (checked in their sources, see below), but a security-headers snippet in a reverse
+  proxy in front of Nextcloud may add one: with `same-origin` the browser cuts the window off as it
+  opens, with `same-origin-allow-popups` as soon as it reaches a Nextcloud page. Sign-in inside the
+  frame needs Nextcloud's pages without that header (or with `unsafe-none`); until then use QuickIMS
+  in its own tab.
 - The hand-off is safe to expose: the window passes a one-time code (60 seconds, single use) only
-  to a QuickIMS page in the same browser, never in an address; a link to the window's address sent
-  to someone else gives the sender nothing.
+  to a QuickIMS page in the same browser, never in an address, and the code works only together with
+  a secret that stays in the frame that opened the window (the window's address carries just its
+  SHA-256). A link to the window's address sent to someone else gives the sender nothing, and a copy
+  of the code is useless without the frame's secret. For the same reason a window that was cut off
+  cannot sign the frame in by another route.
 - **Two separate sessions.** QuickIMS inside Nextcloud and QuickIMS in its own tab have separate
   sessions (the browser keeps the frame's cookies apart, keyed by the Nextcloud site). Signing in
   or out in one does not change the other; *Open in new tab* asks for a sign-in in the new tab

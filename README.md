@@ -139,6 +139,13 @@ by the Public Suffix List):
 node scripts/test-site.mjs
 ```
 
+The sign-in page's helpers (the secret of a sign-in through the window inside Nextcloud, and `?next=`
+staying on this site):
+
+```bash
+node scripts/test-signin.mjs
+```
+
 Database changes: edit `backend/app/models.py`, then
 `alembic -c alembic.ini revision --autogenerate -m "…"` in `backend/`. Migrations run at start-up.
 

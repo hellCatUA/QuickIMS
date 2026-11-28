@@ -16,7 +16,8 @@ from sqlalchemy.orm import Session
 
 from ..auth.handoff import STATE_PREFIX as HANDOFF_STATE
 from ..auth.handoff import codes as handoff_codes
-from ..auth.handoff import handoff_page
+from ..auth.handoff import handoff_page, valid_proof
+from ..auth.handoff import windows as handoff_windows
 from ..auth.oidc import SSOError, authorize_url, complete_login
 from ..auth.passwords import hash_password, validate_new_password, verify_password
 from ..auth.sessions import (
@@ -46,7 +47,14 @@ def _serializer(request: Request) -> URLSafeTimedSerializer:
 
 
 def safe_next(target: str | None) -> str:
+    """``target`` when it is a path on this site, else "/". Browsers drop tabs and newlines from addresses
+    and read a backslash like a slash, so "/\\host" and "/<tab>/host" would lead to another site."""
     if not target or not target.startswith("/") or target.startswith("//") or target.startswith("/\\"):
+        return "/"
+    if any(ch < " " or ch == "\x7f" for ch in target):
+        return "/"
+    parts = urlsplit(target)
+    if parts.scheme or parts.netloc:
         return "/"
     return target
 
@@ -57,7 +65,7 @@ def encoded_next(target: str) -> str:
     scanning a QR code with a web address in it."""
     parts = urlsplit(target)
     query = urlencode(parse_qsl(parts.query, keep_blank_values=True))
-    return urlunsplit(("", "", parts.path, query, parts.fragment))
+    return urlunsplit(("", "", parts.path or "/", query, parts.fragment))
 
 
 def callback_url(cfg: SystemConfig, request: Request) -> str:
@@ -65,11 +73,12 @@ def callback_url(cfg: SystemConfig, request: Request) -> str:
     return f"{base}/auth/callback"
 
 
-def _login_error(code: str, detail: str = "", in_window: bool = False):
+def _login_error(code: str, detail: str = "", in_window: bool = False, proof: str = ""):
     """Back to the sign-in page with the error - or, in the sign-in window of the Nextcloud frame, a page
-    that shows the error and passes it on to the frame."""
+    that shows the error and passes it on to the frame (``proof``: which sign-in of the frame failed)."""
     if in_window:
-        return handoff_page(error=code, detail=detail[:500])
+        handoff_windows.note(proof, "failed", code, detail)
+        return handoff_page(error=code, detail=detail[:500], proof=proof)
     url = f"/login?error={quote(code, safe='')}"
     if detail:
         url += f"&detail={quote(detail[:500], safe='')}"
@@ -78,11 +87,25 @@ def _login_error(code: str, detail: str = "", in_window: bool = False):
 
 @router.get("/auth/login", include_in_schema=False)
 def sso_start(
-    request: Request, next: str = "/", moved: bool = False, handoff: bool = False, cfg: SystemConfig = Depends(get_cfg)
+    request: Request,
+    next: str = "/",
+    moved: bool = False,
+    handoff: bool = False,
+    proof: str = "",
+    cfg: SystemConfig = Depends(get_cfg),
 ):
-    """Start single sign-on. ``handoff``: this is the pop-up window of QuickIMS inside Nextcloud (auth/handoff.py)."""
+    """Start single sign-on. ``handoff``: this is the pop-up window of QuickIMS inside Nextcloud, ``proof`` the
+    SHA-256 of the secret its frame keeps (auth/handoff.py)."""
+    if handoff and not valid_proof(proof):
+        # opened by a QuickIMS page from before the update (it would not have the secret for the code)
+        return _login_error(
+            "handoff_outdated", "This sign-in window was opened by an older QuickIMS page. Reload QuickIMS in "
+            "Nextcloud and sign in again.", True,
+        )
+    if handoff:
+        handoff_windows.note(proof, "opened")
     if not cfg.sso_enabled:
-        return _login_error("sso_disabled", "Single sign-on is not configured yet.", handoff)
+        return _login_error("sso_disabled", "Single sign-on is not configured yet.", handoff, proof)
     elsewhere = cfg["public_url"] and not addressed_to_public_url(request, cfg)
     if not moved and (elsewhere or (cfg.is_https and request.url.scheme != "https")):
         # The identity provider sends the browser back to the QuickIMS address, where a login cookie set
@@ -90,7 +113,7 @@ def sso_start(
         # Secure, which the browser refuses over http): start the sign-in there instead.
         return RedirectResponse(
             f"{cfg['public_url'].rstrip('/')}/auth/login?next={quote(safe_next(next), safe='')}&moved=1"
-            + ("&handoff=1" if handoff else ""),
+            + (f"&handoff=1&proof={proof}" if handoff else ""),
             status_code=302,
         )
     if elsewhere:
@@ -109,10 +132,10 @@ def sso_start(
         url = authorize_url(cfg, redirect_uri, state, nonce, verifier)
     except SSOError as exc:
         log.warning("SSO start failed: %s", exc)
-        return _login_error("sso_unavailable", str(exc), handoff)
+        return _login_error("sso_unavailable", str(exc), handoff, proof)
     payload = {"s": state, "n": nonce, "v": verifier, "next": safe_next(next), "r": redirect_uri}
     if handoff:
-        payload["h"] = 1
+        payload["h"] = proof
     resp = RedirectResponse(url, status_code=302)
     set_cookie(resp, LOGIN_COOKIE, _serializer(request).dumps(payload), cfg, request, _LOGIN_MAX_AGE)
     return resp
@@ -159,18 +182,27 @@ def sso_callback(
         return _login_error("login_expired", "The login took too long. Please try again.", in_window)
     if not code or payload is None:
         return _login_error("state_mismatch", "Login state mismatch. Please try again.", in_window)
+    proof = payload.get("h") if in_window else None
+    if in_window and not valid_proof(proof):
+        # a login cookie from before the update (it marked the window with 1)
+        return _login_error(
+            "handoff_outdated", "This sign-in window was opened by an older QuickIMS page. Reload QuickIMS in "
+            "Nextcloud and sign in again.", True,
+        )
     try:
         identity = complete_login(cfg, code, payload["r"], payload["v"], payload["n"])
         user = upsert_sso_user(db, cfg, identity)
     except SSOError as exc:
         log.warning("SSO callback failed: %s", exc)
-        return _login_error("sso_failed", str(exc), in_window)
+        return _login_error("sso_failed", str(exc), in_window, proof or "")
     except AccessDenied as exc:
-        return _login_error("access_denied", str(exc), in_window)
-    if payload.get("h"):
+        return _login_error("access_denied", str(exc), in_window, proof or "")
+    if proof:
         # The pop-up window of QuickIMS inside Nextcloud: no session for this top-level window (it would
-        # outlive a Sign out in the frame); a one-time code for the frame instead, handed over by the page.
-        resp = handoff_page(code=handoff_codes.issue(user.id), next_path=safe_next(payload["next"]))
+        # outlive a Sign out in the frame); a one-time code for the frame instead, handed over by the page
+        # and only good together with the frame's secret.
+        resp = handoff_page(code=handoff_codes.issue(user.id, proof), proof=proof, next_path=safe_next(payload["next"]))
+        handoff_windows.note(proof, "done")
         clear_cookie(resp, LOGIN_COOKIE, cfg, request)
         log.info("User %s signed in via %s in the sign-in window of the Nextcloud frame", user.username, cfg["sso_provider"])
         return resp
@@ -190,6 +222,7 @@ def replace_sessions(db: Session, request: Request) -> None:
 
 class Handoff(BaseModel):
     code: str = Field(min_length=1, max_length=256)
+    secret: str = Field(default="", max_length=256)  # missing in a frame page from before the update
 
 
 @router.post("/api/auth/handoff")
@@ -197,8 +230,9 @@ def sso_handoff(body: Handoff, request: Request, db: Session = Depends(get_db), 
     """QuickIMS inside Nextcloud: the frame exchanges the code from its sign-in window for a session.
 
     The request comes from the frame, so the session cookie lands in the frame's own cookie jar (partitioned
-    under the Nextcloud site). The code works once and for 60 seconds (auth/handoff.py)."""
-    user_id = handoff_codes.redeem(body.code)
+    under the Nextcloud site). The code works once, for 60 seconds, and only with the secret of the frame
+    that opened the window (auth/handoff.py)."""
+    user_id = handoff_codes.redeem(body.code, body.secret)
     user = db.get(User, user_id) if user_id is not None else None
     if user is None or not user.is_active or not cfg.sso_enabled:
         raise HTTPException(400, "This sign-in has expired or was already used. Sign in again.")
@@ -208,6 +242,13 @@ def sso_handoff(body: Handoff, request: Request, db: Session = Depends(get_db), 
     set_cookie(resp, SESSION_COOKIE, token, cfg, request, cfg["session_days"] * 86400)
     log.info("User %s signed in inside the Nextcloud frame (code from the sign-in window)", user.username)
     return resp
+
+
+@router.get("/api/auth/handoff/status")
+def sso_handoff_status(proof: str = ""):
+    """How far the sign-in window of this proof got - "unknown", "opened", "done" or "failed" (with the error) -
+    for a frame whose window cannot report back (blocked, or cut off from the frame)."""
+    return JSONResponse(handoff_windows.get(proof), headers={"Cache-Control": "no-store"})
 
 
 # ---- local accounts ------------------------------------------------------------------

@@ -14,6 +14,7 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
+from itsdangerous import URLSafeTimedSerializer
 
 from app.auth import handoff, oidc
 
@@ -282,10 +283,15 @@ def test_sso_sign_in_replaces_the_old_session(app, admin, idp):
 
 
 
-def _window_start(app, idp, next_path="/items"):
-    """The pop-up window the frame opens: /auth/login?handoff=1 (its own cookie jar, a top-level page)."""
+# The frame's secret for these tests (frontend lib/handoff.js makes a random one per sign-in) and its proof.
+SECRET = "frame-secret-" + "s" * 30
+PROOF = handoff.proof_of(SECRET)
+
+
+def _window_start(app, idp, next_path="/items", proof=PROOF):
+    """The pop-up window the frame opens: /auth/login?handoff=1&proof=... (its own cookie jar, a top-level page)."""
     w = TestClient(app, follow_redirects=False)
-    r = w.get(f"/auth/login?next={quote(next_path, safe='')}&handoff=1")
+    r = w.get(f"/auth/login?next={quote(next_path, safe='')}&handoff=1&proof={proof}")
     assert r.status_code == 302, r.text
     q = parse_qs(urlparse(r.headers["location"]).query)
     idp.nonce, idp.challenge = q["nonce"][0], q["code_challenge"][0]
@@ -299,12 +305,13 @@ def _message(page: str) -> dict:
     return json.loads(m.group(1))
 
 
-def _frame_post(app, code, origin="http://testserver", **headers):
-    """The frame inside Nextcloud (another cookie jar) exchanges the code."""
+def _frame_post(app, code, origin="http://testserver", secret=SECRET, **headers):
+    """The frame inside Nextcloud (another cookie jar) exchanges the code, with its secret."""
     f = TestClient(app)
     if origin:
         headers["Origin"] = origin
-    return f, f.post("/api/auth/handoff", json={"code": code}, headers=headers)
+    body = {"code": code} if secret is None else {"code": code, "secret": secret}
+    return f, f.post("/api/auth/handoff", json=body, headers=headers)
 
 
 def test_handoff_signs_in_the_frame_not_the_window(app, admin, idp):
@@ -322,12 +329,14 @@ def test_handoff_signs_in_the_frame_not_the_window(app, admin, idp):
     msg = _message(r.text)
     code = msg["code"]
     assert msg["type"] == "qims-sso-handoff" and len(code) >= 43  # 32 random bytes, base64url
+    assert msg["proof"] == PROOF and SECRET not in r.text  # the frame finds its sign-in by the proof
     # posted only to a QuickIMS window (same origin); the code is in no address: not in the callback's URL,
     # no redirect, not in the page's link
     assert "window.opener.location.origin === location.origin" in r.text and "postMessage(message, location.origin)" in r.text
     assert code not in str(r.url) and "location" not in r.headers
     assert all(code not in href for href in re.findall(r'href="([^"]*)"', r.text))
-    assert 'href="/items"' in r.text  # "Open QuickIMS in its own tab": without ?embedded=1
+    # "Use QuickIMS in this window" (when no frame can be reached): an ordinary sign-in, without ?embedded=1
+    assert 'href="/auth/login?next=%2Fitems"' in r.text
     # the window gets no session (it would outlive a Sign out in the frame); its login cookie is cleared
     set_cookies = r.headers.get_list("set-cookie")
     assert not any(c.startswith("qims_session=") and "max-age=0" not in c.lower() for c in set_cookies), set_cookies
@@ -375,7 +384,8 @@ def test_handoff_frame_with_an_old_session_cookie(app, admin, idp):
     code = _message(w.get(f"/auth/callback?code=good-code&state={state}").text)["code"]
     old = admin.cookies.get("qims_session")
     f = TestClient(app)
-    res = f.post("/api/auth/handoff", json={"code": code}, headers={"Origin": "http://testserver", "Cookie": f"qims_session={old}"})
+    res = f.post("/api/auth/handoff", json={"code": code, "secret": SECRET},
+                 headers={"Origin": "http://testserver", "Cookie": f"qims_session={old}"})
     assert res.status_code == 200
     assert f.get("/api/me").json()["username"] == "alice"
     assert admin.get("/api/me").status_code == 401
@@ -405,9 +415,108 @@ def test_handoff_errors_are_shown_in_the_window_and_passed_to_the_frame(app, adm
 
 def test_handoff_start_errors_and_redirect(app, admin, idp):
     w = TestClient(app, follow_redirects=False)
-    r = w.get("/auth/login?handoff=1")  # single sign-on not configured
+    r = w.get(f"/auth/login?handoff=1&proof={PROOF}")  # single sign-on not configured
     assert r.status_code == 200 and _message(r.text)["error"] == "sso_disabled"
     _configure(admin, public_url="https://inv.example.com")
     c = TestClient(app, base_url="http://10.0.0.5:8000", follow_redirects=False)
-    r = c.get("/auth/login?next=/items&handoff=1")
-    assert r.headers["location"] == "https://inv.example.com/auth/login?next=%2Fitems&moved=1&handoff=1"
+    r = c.get(f"/auth/login?next=/items&handoff=1&proof={PROOF}")
+    assert r.headers["location"] == f"https://inv.example.com/auth/login?next=%2Fitems&moved=1&handoff=1&proof={PROOF}"
+
+
+def test_handoff_code_needs_the_secret_of_the_frame(app, admin, idp):
+    """The code from the window's page alone signs no one in: a copy taken by a script on a QuickIMS page, or a
+    window someone else's frame opened, is useless without the secret that frame keeps."""
+    _configure(admin)
+    for wrong in [None, "", "another-secret", PROOF]:
+        w, state = _window_start(app, idp)
+        code = _message(w.get(f"/auth/callback?code=good-code&state={state}").text)["code"]
+        f, r = _frame_post(app, code, secret=wrong)
+        assert r.status_code == 400 and "set-cookie" not in r.headers, wrong
+        assert f.get("/api/me").status_code == 401
+        _, again = _frame_post(app, code)  # any attempt uses the code up
+        assert again.status_code == 400
+    # a window started for another frame's proof: this frame's secret does not fit
+    other = handoff.proof_of("someone-else")
+    w, state = _window_start(app, idp, proof=other)
+    code = _message(w.get(f"/auth/callback?code=good-code&state={state}").text)["code"]
+    _, r = _frame_post(app, code)
+    assert r.status_code == 400
+    w, state = _window_start(app, idp)
+    code = _message(w.get(f"/auth/callback?code=good-code&state={state}").text)["code"]
+    f, r = _frame_post(app, code)
+    assert r.status_code == 200 and f.get("/api/me").json()["username"] == "alice"
+
+
+def test_handoff_window_from_an_older_page_is_refused(app, admin, idp):
+    """A frame page from before the update opens /auth/login?handoff=1 without a proof (and could not send
+    the secret): the window says to reload, rather than handing over a code nobody can use."""
+    _configure(admin)
+    w = TestClient(app, follow_redirects=False)
+    for url in ["/auth/login?handoff=1&next=/items", "/auth/login?handoff=1&proof=short", "/auth/login?handoff=1&proof=" + "!" * 43]:
+        r = w.get(url)
+        assert r.status_code == 200 and _message(r.text)["error"] == "handoff_outdated", url
+        assert "Reload QuickIMS in Nextcloud" in r.text and "qims_login" not in r.headers.get("set-cookie", "")
+    # a login cookie made by the old code (the window marked with 1) is refused at the callback the same way
+    w, state = _window_start(app, idp)
+    serializer = URLSafeTimedSerializer(app.state.boot.secret_key, salt="qims-login")
+    payload = serializer.loads(w.cookies.get("qims_login"))
+    payload["h"] = 1
+    w.cookies.set("qims_login", serializer.dumps(payload))
+    r = w.get(f"/auth/callback?code=good-code&state={state}")
+    assert r.status_code == 200 and _message(r.text)["error"] == "handoff_outdated"
+    assert "code" not in _message(r.text)
+
+
+def test_handoff_status_tells_the_frame_how_far_its_window_got(app, admin, idp):
+    """For a window that cannot report back (blocked, or cut off by Cross-Origin-Opener-Policy): the frame
+    asks the server by its proof."""
+    status = lambda p=PROOF: TestClient(app).get(f"/api/auth/handoff/status?proof={p}")  # noqa: E731
+    r = status()
+    assert r.status_code == 200 and r.json() == {"state": "unknown"} and r.headers["cache-control"] == "no-store"
+    assert status("not-a-proof").json() == {"state": "unknown"}
+    _configure(admin)
+    w, state = _window_start(app, idp)
+    assert status().json() == {"state": "opened"}
+    page = w.get(f"/auth/callback?code=good-code&state={state}").text
+    assert status().json() == {"state": "done"}  # nothing else: the code is only in the window's page
+    assert _message(page)["code"] not in status().text
+    # a failure in the window, with its message
+    other = handoff.proof_of("second-attempt")
+    w, state = _window_start(app, idp, proof=other)
+    idp.groups = []
+    _configure(admin, allowed_groups="warehouse")
+    w.get(f"/auth/callback?code=good-code&state={state}")
+    st = status(other).json()
+    assert st["state"] == "failed" and st["error"] == "access_denied" and st["detail"]
+    # forgotten after the login cookie's lifetime
+    start = time.monotonic()
+    handoff.windows.clock = lambda: start + handoff.WINDOW_TTL_SECONDS + 1
+    try:
+        assert status().json() == {"state": "unknown"}
+    finally:
+        handoff.windows.clock = time.monotonic
+
+
+# ---- where the browser goes after signing in (?next=) ---------------------------------------------------
+
+def test_next_stays_on_this_site():
+    from app.routers.auth import encoded_next, safe_next
+
+    for target in ["/items", "/items?q=1", "/scan?code=http://example.com/x", "/a\\b"]:
+        assert safe_next(target) == target, target
+    for target in [None, "", "items", "https://evil.example", "//evil.example", "/\\evil.example",
+                   "/\t/evil.example", "/\n/evil.example", "/\r\n/x", "/x\x7f"]:
+        assert safe_next(target) == "/", target
+    assert encoded_next("/") == "/" and encoded_next("/items?a=b c") == "/items?a=b+c"
+
+
+def test_callback_with_a_tab_in_next_goes_home(app, admin, idp):
+    """urlsplit drops tabs and newlines like a browser: '/<tab>/evil.example' was read as '//evil.example'
+    and the callback answered with an empty Location."""
+    _configure(admin)
+    c, state = _start(app, idp, next_path="%2F%09%2Fevil.example")
+    r = c.get(f"/auth/callback?code=good-code&state={state}")
+    assert r.status_code == 302 and r.headers["location"] == "/"
+    w, state = _window_start(app, idp, next_path="/\t/evil.example")
+    page = w.get(f"/auth/callback?code=good-code&state={state}").text
+    assert 'href="/auth/login?next=%2F"' in page

@@ -26,6 +26,11 @@ def _fresh_sign_in_throttles():
     for throttle in (auth._throttle, auth._user_throttle):
         throttle._hits.clear()
     auth._user_warned.clear()
+    # so do the sign-in window's codes and states (auth/handoff.py)
+    from app.auth import handoff
+
+    handoff.codes.clear()
+    handoff.windows.clear()
 
 
 @pytest.fixture
