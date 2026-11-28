@@ -300,6 +300,53 @@ def test_zpl_uses_threshold_not_dither():
     assert bits == "".join("1" if x * 4 < 140 else "0" for x in range(64))  # 1 = black, clean edge
 
 
+def test_no_dot_outside_the_window_for_any_settings():
+    """Seeded sweep over paper, print line, window, offset, align, rotation, auto-rotate, cut mode,
+    strips, feeds and copies with all-black labels of random sizes: every printed dot stays inside
+    [offset, offset + width) (anything else would print beside the roll onto the platen roller),
+    each piece ends with the configured cut, and no feed or cut n exceeds 255."""
+    import random
+
+    rnd = random.Random(20261128)
+    jobs = 0
+    for _ in range(160):
+        dpi = rnd.choice([203, 203, 180])
+        paper = rnd.choice(escpos.PAPERS)
+        head = rnd.choice([escpos.default_head_dots(dpi), rnd.randrange(64, escpos.max_head_dots(dpi) + 1, 8)])
+        pw = rnd.randrange(8, escpos.max_print_width(paper, dpi, head) + 1, 8)
+        off = rnd.randint(0, head - pw)
+        o = escpos.normalize_options({
+            "paper_mm": paper, "head_dots": head, "print_width_dots": pw, "offset_x_dots": off,
+            "align": rnd.choice(escpos.ALIGNS), "rotate": rnd.choice(escpos.ROTATIONS),
+            "auto_rotate": rnd.random() < 0.7, "cut": rnd.choice(escpos.CUTS), "cut_each": rnd.random() < 0.6,
+            "gap_mm": rnd.choice([0, 1, 3]), "feed_mm": rnd.choice([0, 1, 2.5, 20]),
+            "tear_feed_mm": rnd.choice([0, 15]), "offset_y_dots": rnd.choice([0, 7])}, dpi=dpi)
+        labels = [Image.new("L", (rnd.randint(1, 600), rnd.randint(1, 120)), 0) for _ in range(rnd.randint(1, 2))]
+        copies = rnd.randint(1, 3)
+        try:
+            ops = escpos.decode_job(escpos.build_job(labels, o, copies=copies, dpi=dpi))
+        except escpos.LabelTooWide:
+            continue
+        jobs += 1
+        assert ops[:2] == [("init",), ("asb", 0)]
+        for op in ops:
+            if op[0] == "raster":
+                assert op[1] == head // 8
+                box = escpos.raster_image(op).getbbox()
+                assert box is None or (box[0] >= off and box[2] <= off + pw), (box, o)
+            elif op[0] in ("cut", "feed"):
+                assert op[-1] <= 255
+        cuts = [op for op in ops if op[0] == "cut"]
+        if o["cut"] == "none":
+            assert not cuts and ops[-1][0] in ("feed", "raster")
+        else:
+            assert {c[1] for c in cuts} == {o["cut"]} and ops[-1][0] == "cut"
+            assert len(cuts) == (len(labels) * copies if o["cut_each"] else 1)
+        cal = escpos.raster_image(next(op for op in escpos.decode_job(escpos.calibration_job(o, dpi=dpi)) if op[0] == "raster"))
+        assert cal.getbbox()[0] == off and cal.getbbox()[2] == off + pw and cal.getbbox()[1] == 0
+    assert jobs >= 50  # enough combinations actually printed
+
+
 # ---- TCP transport (fake printer in tests/fake_printer.py) ----------------------------------
 
 JOB = b"\x1b\x40\x1d\x61\x00" + b"\x1d\x76\x30\x00\x48\x00\x02\x00" + bytes(144) + b"\x1d\x56\x41\x10"

@@ -1,19 +1,20 @@
 <script setup>
 import { computed, ref } from 'vue'
 import Icon from '@/components/Icon.vue'
-import { api, post } from '@/lib/api'
+import { printBlank, printerPlace, printsDirectly, toastPrintError } from '@/lib/printing'
 import { can, devicePrinter, store } from '@/lib/store'
-import { toast, toastError } from '@/lib/ui'
+import { toast } from '@/lib/ui'
 
 const count = ref(10)
 const source = ref('item:' + (store.itemTypes[0]?.id ?? ''))
 const prefix = ref('')
 const templateId = ref(store.templates.find((t) => t.target === 'blank' && t.is_default)?.id ?? null)
-const printerId = ref(devicePrinter()?.kind === 'zpl_tcp' ? devicePrinter().id : 'pdf')
+const printerId = ref(printsDirectly(devicePrinter()) ? devicePrinter().id : 'pdf')
 const busy = ref(false)
 const lastBatch = ref(null)
 
 const blankTemplates = computed(() => store.templates.filter((t) => t.target === 'blank' || t.target === 'any'))
+const directPrinters = computed(() => store.printers.filter(printsDirectly))
 const sourceInfo = computed(() => {
   const [kind, id] = source.value.split(':')
   if (kind === 'item') {
@@ -35,20 +36,12 @@ async function generate() {
     if (kind === 'item') body.item_type_id = Number(id)
     else if (kind === 'location') body.location_type_id = Number(id)
     else body.prefix = prefix.value
-    if (printerId.value !== 'pdf') {
-      const r = await post('/api/labels/blank', { ...body, printer_id: printerId.value })
-      lastBatch.value = r
-      toast(`${r.codes.length} labels sent to the printer`, 'ok')
-    } else {
-      const res = await api('POST', '/api/labels/blank', { ...body, format: 'pdf', dpi: 300 }, { raw: true })
-      const blob = await res.blob()
-      const url = URL.createObjectURL(blob)
-      if (!window.open(url, '_blank')) toast('Allow pop-ups to open the PDF', 'warn')
-      setTimeout(() => URL.revokeObjectURL(url), 60000)
-      lastBatch.value = { batch: res.headers.get('X-Batch') }
-    }
+    const printer = store.printers.find((p) => p.id === printerId.value) || null
+    const r = await printBlank({ printer, ...body })
+    lastBatch.value = r
+    if (!r.pdf) toast(r.message, 'ok')
   } catch (e) {
-    toastError(e)
+    toastPrintError(e)
   } finally {
     busy.value = false
   }
@@ -83,7 +76,7 @@ async function generate() {
         <div class="field">
           <label>Printer</label>
           <select v-model="printerId">
-            <option v-for="p in store.printers.filter((x) => x.kind === 'zpl_tcp')" :key="p.id" :value="p.id">{{ p.name }} ({{ p.host }})</option>
+            <option v-for="p in directPrinters" :key="p.id" :value="p.id">{{ p.name }} ({{ printerPlace(p) }})</option>
             <option value="pdf">PDF in the browser</option>
           </select>
         </div>

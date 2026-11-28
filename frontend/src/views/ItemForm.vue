@@ -7,10 +7,11 @@ import LocationPicker from '@/components/LocationPicker.vue'
 import ScanField from '@/components/ScanField.vue'
 import { get, net, patch, post } from '@/lib/api'
 import { submitOp } from '@/lib/offline/queue'
+import { printLabels, printsDirectly, toastPrintError } from '@/lib/printing'
 import { onScan } from '@/lib/scanner/bus'
 import { categoryPath, devicePrinter, find, itemFields, store } from '@/lib/store'
 import { detectTracking } from '@/lib/tracking'
-import { toast, toastError } from '@/lib/ui'
+import { toast } from '@/lib/ui'
 
 const props = defineProps({ id: { type: Number, default: null } })
 const route = useRoute()
@@ -118,10 +119,11 @@ async function save() {
       }
       item = out.result.item
     }
-    if (!editing.value && printAfter.value && devicePrinter()?.kind === 'zpl_tcp') {
-      post('/api/labels/print', { printer_id: devicePrinter().id, targets: [{ type: 'item', id: item.id }] })
-        .then(() => toast('Label sent to printer', 'ok'))
-        .catch(toastError)
+    if (!editing.value && printAfter.value && printsDirectly(devicePrinter())) {
+      const printer = devicePrinter()
+      printLabels({ printer, targets: [{ type: 'item', id: item.id }] })
+        .then(() => toast(`Label sent to ${printer.name}`, 'ok'))
+        .catch((e) => toastPrintError(e, 'Label not printed'))
     }
     toast(editing.value ? 'Saved' : `Created ${item.code}`, 'ok')
     router.replace(`/items/${item.id}`)
@@ -197,7 +199,7 @@ async function save() {
       </template>
 
       <div class="field mt"><label>Notes</label><textarea v-model="form.notes"></textarea></div>
-      <label v-if="!editing && devicePrinter()?.kind === 'zpl_tcp'" class="check mb"><input v-model="printAfter" type="checkbox" /> Print label on {{ devicePrinter().name }}</label>
+      <label v-if="!editing && printsDirectly(devicePrinter())" class="check mb"><input v-model="printAfter" type="checkbox" data-testid="item-print-after" /> Print label on {{ devicePrinter().name }}</label>
       <div class="btn-row">
         <button class="btn primary" :disabled="saving || !form.item_type_id" type="submit"><Icon name="check" size="sm" /> {{ editing ? 'Save' : 'Create' }}</button>
         <button class="btn" type="button" @click="router.back()">Cancel</button>

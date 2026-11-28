@@ -10,8 +10,9 @@ import Icon from '@/components/Icon.vue'
 import LocationPicker from '@/components/LocationPicker.vue'
 import PrintDialog from '@/components/PrintDialog.vue'
 import ScanField from '@/components/ScanField.vue'
-import { get, net, post } from '@/lib/api'
+import { get, net } from '@/lib/api'
 import { lookupCode } from '@/lib/lookup'
+import { printLabels, printsDirectly, toastPrintError } from '@/lib/printing'
 import { onScan } from '@/lib/scanner/bus'
 import { devicePrinter, find, itemFields, store } from '@/lib/store'
 import { detectTracking } from '@/lib/tracking'
@@ -182,9 +183,9 @@ async function save() {
   const row = await run('receive', payload, label, sub)
   if (row.status === 'applied' && row.result?.item) {
     const printer = devicePrinter()
-    if (o.value.print.mode === 'auto' && printer?.kind === 'zpl_tcp' && net.online && !payload.code) {
-      post('/api/labels/print', { printer_id: printer.id, targets: [{ type: 'item', id: row.result.item.id }], template_id: o.value.print.template_id || undefined, copies: o.value.print.copies || 1 })
-        .catch((e) => toast(`Label not printed: ${e.message}`, 'err'))
+    if (o.value.print.mode === 'auto' && printsDirectly(printer) && net.online && !payload.code) {
+      printLabels({ printer, targets: [{ type: 'item', id: row.result.item.id }], template_id: o.value.print.template_id, copies: o.value.print.copies || 1 })
+        .catch((e) => toastPrintError(e, 'Label not printed'))
     } else if (o.value.print.mode === 'ask' || (o.value.print.mode === 'auto' && !printer && !payload.code)) {
       printFor.value = row.result.item
     }

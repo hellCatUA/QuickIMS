@@ -1,0 +1,195 @@
+// Printing for every printer kind, in one place. Every print button in the app goes through here.
+//   zpl_tcp, escpos_tcp, escpos_usb  the QuickIMS server sends the job (POST /api/labels/print, ...)
+//   escpos_sdk   the server only builds the ESC/POS bytes (/api/labels/escpos, ?bytes=1, format "escpos");
+//                this browser sends them to BIXOLON Web Print SDK on this computer (lib/webprint.js)
+//   browser, or no printer   a PDF sized to the label opens in a new tab
+// The functions throw on failure (ApiError from lib/api.js, PrintError for Web Print SDK problems, both with
+// a readable message); toastPrintError() / errorText() show them with the next steps.
+import { api, post } from './api'
+import { toast } from './ui'
+import { PROMPT_HINT, webprintPermission, webprintSend, webprintStatus } from './webprint'
+
+export const ESCPOS_KINDS = ['escpos_tcp', 'escpos_usb', 'escpos_sdk']
+export const SERVER_KINDS = ['zpl_tcp', 'escpos_tcp', 'escpos_usb'] // the QuickIMS server sends the job
+
+export const KIND_LABELS = {
+  escpos_tcp: 'BIXOLON SRP receipt/linerless printer - network (ESC/POS, port 9100)',
+  escpos_usb: 'BIXOLON SRP receipt/linerless printer - USB on the QuickIMS server',
+  escpos_sdk: 'BIXOLON SRP receipt/linerless printer - USB on this computer (BIXOLON Web Print SDK)',
+  zpl_tcp: 'Label printer - network (ZPL, port 9100)',
+  browser: 'Browser / PDF',
+}
+
+/** BIXOLON SRP (ESC/POS raster) printer. */
+export const isEscpos = (p) => !!p && ESCPOS_KINDS.includes(p.kind)
+/** Prints by itself (not a PDF): the server sends the job, or this browser through Web Print SDK. */
+export const printsDirectly = (p) => !!p && (SERVER_KINDS.includes(p.kind) || p.kind === 'escpos_sdk')
+/** This browser sends the job (BIXOLON Web Print SDK on this computer). */
+export const printsFromBrowser = (p) => p?.kind === 'escpos_sdk'
+
+/** Where the printer is, in a few words: "192.168.1.50:9100", "USB on the server (/dev/usb/lp0)", ... */
+export function printerPlace(p) {
+  if (!p) return 'PDF'
+  const o = p.options || {}
+  if (p.kind === 'zpl_tcp' || p.kind === 'escpos_tcp') return `${p.host}:${p.port}`
+  if (p.kind === 'escpos_usb') return `USB on the server (${o.device || '/dev/usb/lp0'})`
+  if (p.kind === 'escpos_sdk') return `USB on this computer ("${o.sdk_printer || ''}" in Web Print SDK)`
+  return 'PDF'
+}
+
+/** One line for printer lists: place, language, roll width. */
+export function printerSummary(p) {
+  if (!p) return ''
+  if (p.kind === 'zpl_tcp') return `${printerPlace(p)} · ZPL`
+  if (isEscpos(p)) return `${printerPlace(p)} · ESC/POS · ${(p.options || {}).paper_mm || 40} mm roll`
+  return 'PDF via browser'
+}
+
+export class PrintError extends Error {
+  constructor(message, { hint = '', code = '' } = {}) {
+    super(message)
+    this.hint = hint
+    this.code = code
+  }
+}
+
+/** The message plus the next steps, if the error has any (Web Print SDK errors do). */
+export function errorText(e) {
+  const message = e?.message || String(e)
+  return e?.hint ? `${message} ${e.hint}` : message
+}
+
+/** Error toast; when the page must be reloaded first (Web Print SDK address), it gets a Reload button. */
+export function toastPrintError(e, prefix = '') {
+  const text = (prefix ? `${prefix}: ` : '') + errorText(e)
+  const action = e?.code === 'reload' ? { label: 'Reload', run: () => location.reload() } : null
+  return toast(text, 'err', { action, duration: e?.hint ? 12000 : 6000 })
+}
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
+
+async function openPdf(path, body) {
+  const res = await api('POST', path, body, { raw: true })
+  const url = URL.createObjectURL(await res.blob())
+  if (!window.open(url, '_blank')) toast('Allow pop-ups to open the label PDF', 'warn')
+  setTimeout(() => URL.revokeObjectURL(url), 60000)
+  return res
+}
+
+// The response holds the ESC/POS bytes built by the server; send them through Web Print SDK.
+// Call only from a click (Chrome may ask for local network access on the first request).
+async function sendFromBrowser(printer, res) {
+  const o = printer.options || {}
+  const bytes = await res.arrayBuffer()
+  if ((await webprintPermission()) === 'prompt') toast(PROMPT_HINT, '', { duration: 8000 })
+  const r = await webprintSend({ url: o.sdk_url, printer: o.sdk_printer, bytes, checkStatus: o.status_check !== false })
+  if (!r.ok) throw new PrintError(r.message, { hint: r.hint, code: r.code })
+  return r
+}
+
+/**
+ * Print labels for items / locations.
+ * @param {{printer: object|null, targets: {type: string, id?: number, code?: string}[], template_id?: number|null, copies?: number}} job
+ * @returns {Promise<{pdf: boolean, labels: number, message: string}>}
+ */
+export async function printLabels({ printer, targets, template_id = null, copies = 1 }) {
+  if (!printsDirectly(printer)) {
+    await openPdf('/api/labels/render', {
+      targets, template_id: template_id || undefined, format: 'pdf', copies, dpi: printer?.dpi || 300,
+    })
+    return { pdf: true, labels: targets.length * copies, message: '' }
+  }
+  const body = { printer_id: printer.id, targets, template_id: template_id || undefined, copies }
+  let labels
+  if (printsFromBrowser(printer)) {
+    const res = await api('POST', '/api/labels/escpos', body, { raw: true })
+    labels = Number(res.headers.get('X-Labels')) || targets.length * copies
+    await sendFromBrowser(printer, res)
+  } else {
+    labels = (await post('/api/labels/print', body)).labels
+  }
+  return { pdf: false, labels, message: `Sent ${plural(labels, 'label')} to ${printer.name}` }
+}
+
+/**
+ * Pre-printed labels with new, reserved codes.
+ * @param {{printer: object|null, count: number, template_id?: number, item_type_id?: number, location_type_id?: number, prefix?: string}} job
+ * @returns {Promise<{pdf: boolean, batch: string|null, codes: string[]|null, labels: number, message: string}>}
+ */
+export async function printBlank({ printer, ...body }) {
+  if (!printsDirectly(printer)) {
+    const res = await openPdf('/api/labels/blank', { ...body, format: 'pdf', dpi: 300 })
+    return { pdf: true, batch: res.headers.get('X-Batch'), codes: null, labels: body.count, message: '' }
+  }
+  if (printsFromBrowser(printer)) {
+    const res = await api('POST', '/api/labels/blank', { ...body, printer_id: printer.id, format: 'escpos' }, { raw: true })
+    const labels = Number(res.headers.get('X-Labels')) || body.count
+    const batch = res.headers.get('X-Batch')
+    await sendFromBrowser(printer, res)
+    return { pdf: false, batch, codes: null, labels, message: `${plural(labels, 'label')} sent to ${printer.name}` }
+  }
+  const r = await post('/api/labels/blank', { ...body, printer_id: printer.id })
+  return { pdf: false, batch: r.batch, codes: r.codes, labels: r.codes.length, message: `${plural(r.codes.length, 'label')} sent to ${printer.name}` }
+}
+
+const ACTIONS = { test: 'Test label', calibrate: 'Alignment print', 'feed-cut': 'Feed & cut' }
+
+/**
+ * Printer maintenance prints: 'test' (sample of the default template), 'calibrate' (alignment frame, ESC/POS
+ * only) or 'feed-cut' (feed to the cutter and cut, ESC/POS only).
+ * @returns {Promise<{ok: true, status: object|null, message: string}>}
+ */
+export async function printerAction(printer, action) {
+  if (!ACTIONS[action]) throw new Error(`Unknown printer action ${action}`)
+  let status = null
+  if (printsFromBrowser(printer)) {
+    const res = await api('POST', `/api/printers/${printer.id}/${action}?bytes=1`, undefined, { raw: true })
+    await sendFromBrowser(printer, res)
+  } else {
+    status = (await post(`/api/printers/${printer.id}/${action}`))?.status ?? null
+  }
+  return { ok: true, status, message: `${ACTIONS[action]} sent to ${printer.name}` }
+}
+
+/**
+ * Is the printer reachable and ready? Prints nothing.
+ * Server printers: {ok, message, reachable?, status?, model?, firmware?}; Web Print SDK: {ok, message, hint, code}.
+ */
+export async function checkPrinter(printer) {
+  if (printsFromBrowser(printer)) {
+    const o = printer.options || {}
+    const r = await webprintStatus({ url: o.sdk_url, printer: o.sdk_printer })
+    return { ok: r.ok, message: r.message, hint: r.hint || '', code: r.code, browser: true }
+  }
+  return post(`/api/printers/${printer.id}/check`)
+}
+
+/** The DLE EOT status of a check as words: "ready", "cover open, out of paper", ... (null = unknown). */
+export function statusText(st) {
+  if (!st) return null
+  const out = []
+  if (st.cover_open) out.push('cover open')
+  if (st.paper_end) out.push('out of paper')
+  if (st.cutter_error) out.push('cutter error')
+  if (st.error && !out.length) out.push('error')
+  if (st.feed_button) out.push('paper is being fed with the FEED button')
+  return out.length ? out.join(', ') : 'ready'
+}
+
+/**
+ * How a template fits the printable width of an ESC/POS printer, the way the server decides it
+ * (backend escpos.orient: Rotate first, then a 90° turn if the label is too wide but fits turned).
+ * 'fits' | 'turned' | 'too_wide'; null for other printers.
+ */
+export function rollFit(template, printer) {
+  if (!isEscpos(printer) || !template) return null
+  const o = printer.options || {}
+  const dpi = printer.dpi || 203
+  const px = (mm) => Math.round((Number(mm) * dpi) / 25.4) // backend render.mm2px
+  let [w, h] = [px(template.width_mm), px(template.height_mm)]
+  if (Number(o.rotate || 0) % 180) [w, h] = [h, w]
+  const printable = Number(o.print_width_dots) || 256
+  if (w <= printable) return 'fits'
+  if (o.auto_rotate !== false && h <= printable) return 'turned'
+  return 'too_wide'
+}

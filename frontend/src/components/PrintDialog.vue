@@ -1,12 +1,14 @@
 <script setup>
-// Print labels for items/locations. Network printers (Bixolon over LAN) print directly from
-// the server; "browser" printers get a PDF sized exactly to the label.
+// Print labels for items/locations. Network and server-USB printers print from the server, a BIXOLON printer on
+// this computer prints through BIXOLON Web Print SDK (lib/printing.js); "browser" printers get a PDF sized
+// exactly to the label.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import Modal from './Modal.vue'
-import { blobOf, post } from '@/lib/api'
+import { blobOf } from '@/lib/api'
+import { printLabels, printerPlace, printsDirectly, rollFit } from '@/lib/printing'
 import { device, devicePrinter, saveDevice, store } from '@/lib/store'
-import { toast, toastError } from '@/lib/ui'
+import { toast } from '@/lib/ui'
 
 const props = defineProps({
   targets: { type: Array, required: true }, // [{type: 'item'|'location', id}]
@@ -22,8 +24,18 @@ const copies = ref(1)
 const busy = ref(false)
 const previewUrl = ref('')
 const remember = ref(false)
+const problem = ref(null) // {message, hint, code} of the last failed print
 
 const printer = computed(() => store.printers.find((p) => p.id === printerId.value) || null)
+const direct = computed(() => printsDirectly(printer.value))
+const FIT_NOTE = { turned: ' · turned to fit', too_wide: ' · too wide for this printer' }
+// The template the server will use when it is known here: the chosen one, else the printer's default. (Without
+// either, the item/location type decides; a label that does not fit is then refused with a clear message.)
+const effectiveTemplate = computed(() => {
+  const id = templateId.value || printer.value?.default_template_id
+  return (id && store.templates.find((t) => t.id === id)) || null
+})
+const fit = computed(() => rollFit(effectiveTemplate.value, printer.value))
 
 function initTemplate() {
   const pref = kind.value === 'location' ? device.templateLocation : device.templateItem
@@ -46,11 +58,15 @@ onMounted(() => {
   initTemplate()
   previewFromTemplate()
 })
-watch([templateId, printerId], previewFromTemplate)
+watch([templateId, printerId], () => {
+  problem.value = null
+  previewFromTemplate()
+})
 onBeforeUnmount(() => previewUrl.value && URL.revokeObjectURL(previewUrl.value))
 
 async function doPrint() {
   busy.value = true
+  problem.value = null
   try {
     if (remember.value) {
       device.printerId = printer.value?.id ?? null
@@ -58,29 +74,17 @@ async function doPrint() {
       else device.templateItem = templateId.value
       saveDevice()
     }
-    if (printer.value && printer.value.kind === 'zpl_tcp') {
-      const r = await post('/api/labels/print', {
-        printer_id: printer.value.id, targets: props.targets, template_id: templateId.value || undefined, copies: copies.value,
-      })
-      toast(`Sent ${r.labels} label${r.labels > 1 ? 's' : ''} to ${printer.value.name}`, 'ok')
-    } else {
-      const blob = await blobOf('POST', '/api/labels/render', {
-        targets: props.targets, template_id: templateId.value || undefined, format: 'pdf', copies: copies.value,
-        dpi: printer.value?.dpi || 300,
-      })
-      const url = URL.createObjectURL(blob)
-      const w = window.open(url, '_blank')
-      if (!w) toast('Allow pop-ups to open the label PDF', 'warn')
-      setTimeout(() => URL.revokeObjectURL(url), 60000)
-    }
+    const r = await printLabels({ printer: printer.value, targets: props.targets, template_id: templateId.value, copies: copies.value })
+    if (!r.pdf) toast(r.message, 'ok')
     emit('printed')
     emit('close')
   } catch (e) {
-    toastError(e)
+    problem.value = { message: e.message, hint: e.hint || '', code: e.code || '' }
   } finally {
     busy.value = false
   }
 }
+const reload = () => location.reload()
 </script>
 
 <template>
@@ -92,15 +96,15 @@ async function doPrint() {
     <div class="form-grid two">
       <div class="field">
         <label>Template</label>
-        <select v-model="templateId">
+        <select v-model="templateId" data-testid="print-template">
           <option :value="null">Automatic (type default)</option>
-          <option v-for="t in templates" :key="t.id" :value="t.id">{{ t.name }} · {{ t.width_mm }}×{{ t.height_mm }} mm</option>
+          <option v-for="t in templates" :key="t.id" :value="t.id">{{ t.name }} · {{ t.width_mm }}×{{ t.height_mm }} mm{{ FIT_NOTE[rollFit(t, printer)] || '' }}</option>
         </select>
       </div>
       <div class="field">
         <label>Printer</label>
-        <select v-model="printerId">
-          <option v-for="p in store.printers" :key="p.id" :value="p.id">{{ p.name }}{{ p.kind === 'zpl_tcp' ? ` (${p.host})` : ' (PDF)' }}</option>
+        <select v-model="printerId" data-testid="print-printer">
+          <option v-for="p in store.printers" :key="p.id" :value="p.id">{{ p.name }} ({{ printerPlace(p) }})</option>
           <option value="pdf">PDF in the browser</option>
         </select>
       </div>
@@ -112,11 +116,21 @@ async function doPrint() {
         <label class="check"><input v-model="remember" type="checkbox" /> Use as default on this device</label>
       </div>
     </div>
+    <p v-if="fit === 'turned'" class="small muted">The label is wider than the printer's {{ printer.options.paper_mm }} mm roll prints, so it is turned 90° to fit.</p>
+    <div v-if="fit === 'too_wide'" class="notice warn small"><Icon name="alert-outline" size="sm" /><div>This template is wider than {{ printer.name }} can print on its {{ printer.options.paper_mm }} mm roll. Choose a narrower template (for example one of the 40 mm roll templates).</div></div>
     <p v-if="targets.length > 1" class="small muted">{{ targets.length }} labels will be printed.</p>
+    <div v-if="problem" class="notice error small" data-testid="print-error">
+      <Icon name="alert-circle" size="sm" />
+      <div>
+        <div>{{ problem.message }}</div>
+        <div v-if="problem.hint" class="muted">{{ problem.hint }}</div>
+        <button v-if="problem.code === 'reload'" class="btn small mt" type="button" @click="reload">Reload page</button>
+      </div>
+    </div>
     <template #footer>
       <button class="btn" type="button" @click="emit('close')">Cancel</button>
-      <button class="btn primary" type="button" :disabled="busy" @click="doPrint">
-        <Icon name="printer" size="sm" /> {{ printer && printer.kind === 'zpl_tcp' ? 'Print' : 'Open PDF' }}
+      <button class="btn primary" type="button" :disabled="busy" data-testid="print-submit" @click="doPrint">
+        <Icon name="printer" size="sm" /> {{ direct ? 'Print' : 'Open PDF' }}
       </button>
     </template>
   </Modal>

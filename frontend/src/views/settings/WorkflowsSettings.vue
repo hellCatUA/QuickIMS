@@ -125,7 +125,7 @@ const o = computed(() => edit.value?.options)
             <select v-model="o.type_fields"><option value="all">All</option><option value="required">Only required</option><option value="none">None</option></select>
           </div>
           <div class="field"><label>Print label after saving</label>
-            <select v-model="o.print.mode"><option value="auto">Automatically (network printer)</option><option value="ask">Ask</option><option value="none">No</option></select>
+            <select v-model="o.print.mode"><option value="auto">Automatically (on the device's label printer)</option><option value="ask">Ask</option><option value="none">No</option></select>
           </div>
           <div class="field"><label>Label template</label>
             <select v-model="o.print.template_id"><option :value="null">Type default</option><option v-for="t in store.templates" :key="t.id" :value="t.id">{{ t.name }}</option></select>
