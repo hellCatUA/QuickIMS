@@ -1,3 +1,4 @@
+import { bootDone } from './lib/bootguard' // first: a notice instead of a blank page if starting fails
 import { createApp } from 'vue'
 import App from './App.vue'
 import { router } from './router'
@@ -38,3 +39,4 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
 }
 
 createApp(App).use(router).mount('#app')
+bootDone()

@@ -8,11 +8,13 @@ import ScanField from '@/components/ScanField.vue'
 import TypeIcon from '@/components/TypeIcon.vue'
 import { get } from '@/lib/api'
 import { can } from '@/lib/store'
+import { readLocalJSON, writeLocalJSON } from '@/lib/storage'
 
 const router = useRouter()
 const tree = ref([])
 const q = ref('')
-const open = ref(new Set(JSON.parse(localStorage.getItem('qims.tree.open') || '[]')))
+const savedOpen = readLocalJSON('qims.tree.open', [])
+const open = ref(new Set(Array.isArray(savedOpen) ? savedOpen : []))
 const creating = ref(false)
 const showArchived = ref(false)
 const error = ref('')
@@ -57,7 +59,7 @@ function toggle(id) {
   const s = new Set(open.value)
   s.has(id) ? s.delete(id) : s.add(id)
   open.value = s
-  localStorage.setItem('qims.tree.open', JSON.stringify([...s]))
+  writeLocalJSON('qims.tree.open', [...s])
 }
 function expandAll() {
   open.value = new Set(tree.value.map((l) => l.id))

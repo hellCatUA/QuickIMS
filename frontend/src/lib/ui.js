@@ -1,5 +1,6 @@
 // Toasts, confirm dialogs, theme, scan feedback (sound / vibration), formatting helpers.
 import { reactive, ref } from 'vue'
+import { readLocal, readLocalJSON, writeLocal } from './storage'
 
 // ---- toasts ---------------------------------------------------------------------------
 export const toasts = reactive([])
@@ -67,14 +68,10 @@ export function closeDialog(result) {
 }
 
 // ---- theme ----------------------------------------------------------------------------
-export const theme = reactive({ mode: localStorage.getItem('qims.theme') || 'auto' })
+export const theme = reactive({ mode: readLocal('qims.theme') || 'auto' })
 export function applyTheme(mode = theme.mode) {
   theme.mode = mode
-  try {
-    localStorage.setItem('qims.theme', mode)
-  } catch {
-    /* private mode */
-  }
+  writeLocal('qims.theme', mode)
   if (mode === 'auto') document.documentElement.removeAttribute('data-theme')
   else document.documentElement.setAttribute('data-theme', mode)
 }
@@ -137,11 +134,8 @@ function computerSound(kind) {
 }
 
 export function feedbackSettings() {
-  try {
-    return { sound: 'all', vibrate: true, ...JSON.parse(localStorage.getItem('qims.feedback') || '{}') }
-  } catch {
-    return { sound: 'all', vibrate: true }
-  }
+  const saved = readLocalJSON('qims.feedback', {})
+  return { sound: 'all', vibrate: true, ...(typeof saved === 'object' ? saved : {}) }
 }
 function vibrate(pattern) {
   if (feedbackSettings().vibrate && navigator.vibrate) {
