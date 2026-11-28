@@ -761,6 +761,9 @@ test('mock navigator.serial in Node: permissions, open/read/write/close, signals
     assert.equal(port.readable, null)
     await assert.rejects(port.close(), (e) => e.name === 'InvalidStateError')
     sim.scan('WHILE-CLOSED') // nobody listens: the bytes are lost
+    // ... once they are sent: the scanner sends after latencyMs, and on a busy machine the port.open() below
+    // could otherwise finish first and receive them
+    await sim.flush()
     // chunking and bufferSize: a read never returns more than bufferSize bytes
     sim.setOpt('chunkSize', 0)
     await port.open({ baudRate: 9600, bufferSize: 64 })
