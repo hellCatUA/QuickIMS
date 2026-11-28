@@ -20,10 +20,14 @@ export function feedbackPattern(kind) {
   return Math.max(0, Math.min(9, Math.round(Number(hwSettings.feedback.patterns?.[kind]) || 0)))
 }
 
-/** The ui.js sound router: decides per event whether the computer still plays its tones. */
+/**
+ * The ui.js sound router: decides per event whether the computer still plays its tones. The
+ * scanner can only beep with "Beep on BEL" on; when it is known to be off (e.g. after a factory
+ * reset), the computer plays the confirmation instead of nobody.
+ */
 export function routeFeedback(kind) {
   const fb = hwSettings.feedback
-  if (fb.mode !== 'computer' && hw.status === 'ready') {
+  if (fb.mode !== 'computer' && hw.status === 'ready' && hw.values.BELBEP !== '0') {
     const n = feedbackPattern(kind)
     if (n > 0) bel(n, fb.gapMs).catch(() => {})
     return { computer: fb.mode === 'both' }

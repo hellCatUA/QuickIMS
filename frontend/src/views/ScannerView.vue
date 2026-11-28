@@ -159,7 +159,8 @@ async function prepareScanner() {
     toastError(e)
   }
 }
-const preparedOn = computed(() => (prepare.value?.status === 'ack' ? prepare.value.at : preparedAt()))
+// The stored mark (per scanner) only: a factory reset forgets it.
+const preparedOn = computed(() => preparedAt())
 
 // USB serial options of the scanner (User Guide p. 12): only read, to explain odd behaviour.
 const usbAck = computed(() => hw.values.USBACK ?? null)

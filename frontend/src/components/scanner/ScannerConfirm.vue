@@ -33,7 +33,7 @@ const modeHelp = computed(
   () =>
     ({
       computer: 'QuickIMS plays its confirmations on this computer only.',
-      scanner: 'The scanner beeps for QuickIMS; the computer stays quiet. Without a ready scanner the computer speaker is used.',
+      scanner: 'The scanner beeps for QuickIMS; the computer stays quiet. Without a ready scanner, or with Beep on BEL off, the computer speaker is used.',
       both: 'The scanner beeps and the computer plays its sounds.',
     })[hwSettings.feedback.mode] || '',
 )

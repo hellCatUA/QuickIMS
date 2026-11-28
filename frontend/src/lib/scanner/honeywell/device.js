@@ -5,7 +5,7 @@
 import { reactive } from 'vue'
 import { emitScan } from '../bus.js'
 import { onSerialState, serial, setSerialSink, writeSerial } from '../serial.js'
-import { BY_KEY, FACTORY_RESET, TRIGGER_MODE_IDS, keysIn, validateValue } from './catalog.js'
+import { BY_KEY, FACTORY_RESET, TRIGGER_MODES, TRIGGER_MODE_IDS, keysIn, validateValue } from './catalog.js'
 import {
   BEL,
   CR,
@@ -443,6 +443,11 @@ export function factoryReset() {
       if (!['ack', 'timeout'].includes(r.status)) break
     }
     const status = steps.length === FACTORY_RESET.length && steps.every((s) => s.status === 'ack') ? 'ack' : steps[steps.length - 1].status
+    // DEFALT went through (answered, or the port went away right after it): the trigger mode is the
+    // factory default again (User Guide p. 82); with no answer at all it is unknown.
+    const last = steps[steps.length - 1].status
+    if (steps.length === FACTORY_RESET.length && ['ack', 'disconnected'].includes(last)) setLastTriggerMode(TRIGGER_MODES.find((m) => m.default)?.id)
+    else if (steps.length === FACTORY_RESET.length && last === 'timeout') setLastTriggerMode(null)
     return { status, steps }
   })
 }

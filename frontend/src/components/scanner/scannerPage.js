@@ -392,3 +392,12 @@ export function markPrepared() {
 export function preparedAt() {
   return prepared[hw.identity?.serialNumber || 'default'] || null
 }
+/** Forget it again (a factory reset erases the CR suffix with every other setting). */
+export function forgetPrepared(serialNumber = hw.identity?.serialNumber) {
+  delete prepared[serialNumber || 'default']
+  try {
+    localStorage.setItem(PREPARED_KEY, JSON.stringify(prepared))
+  } catch {
+    /* private mode */
+  }
+}

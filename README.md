@@ -19,7 +19,10 @@ shown inside Nextcloud.
     Ukrainian/Russian keyboard layout is active (keys are mapped back by position);
   - phone/tablet camera (native BarcodeDetector or ZXing-C++ WebAssembly, served locally) with
     duplicate-read protection, two-read confirmation for 1D codes, torch, camera switch, sound;
-  - USB-serial (COM port) scanners via Web Serial in Chrome/Edge.
+  - USB-serial (COM port) scanners via Web Serial in Chrome/Edge. For the Honeywell 1960g in USB
+    Serial mode QuickIMS also sets the scanner's sounds (volume, scan and error sound, tested on the
+    scanner), scanning and code settings, plays its confirmations as scanner beeps, triggers scans
+    and takes photos with the scanner for attachments; a Lab tests what the User Guide leaves open.
 - **Lookup by anything:** our QR code (it encodes the item/location code), serial number, MAC,
   EAN/UPC/GTIN (UPC-A = EAN-13), GS1 (AI 01/21…), asset tags, part numbers. A product barcode
   can belong to an item *type*, so scanning the box picks the type while receiving.
@@ -35,9 +38,11 @@ shown inside Nextcloud.
   sent later; scanning still resolves codes from a local copy. Every action has an id, so a retry
   never applies twice.
 - **Labels**: templates in millimetres (QR, Code 128, text with auto-shrink, lines, boxes),
-  rendered by the server - any language, no printer fonts needed. Network printers get ZPL over
-  TCP 9100 (BIXOLON BPL-Z emulation); USB printers print a PDF sized to the label. Pre-printed
-  blank labels reserve their codes.
+  rendered by the server - any language, no printer fonts needed. BIXOLON SRP-S300 linerless
+  printers (40 mm roll) get ESC/POS images with a calibrated position and a cut after each label -
+  over the network, USB on the server or USB on your computer (BIXOLON Web Print SDK); ZPL label
+  printers get ZPL over TCP 9100 (BIXOLON BPL-Z emulation); other printers print a PDF sized to the
+  label. Pre-printed blank labels reserve their codes.
 - **Import / export:** CSV or XLSX import with column mapping and a test run; CSV export;
   one-click backup (database + files).
 - **Single sign-on** with Nextcloud (OIDC app or built-in OAuth2) or any OIDC provider, roles from
@@ -70,8 +75,8 @@ Administration → Backup.
 
 - [Deployment: Docker, Nginx Proxy Manager, Tailscale](docs/deployment.md)
 - [Nextcloud: sign-in and showing QuickIMS inside Nextcloud](docs/nextcloud.md)
-- [Scanners: keyboard mode vs. COM port, Honeywell settings, camera](docs/scanners.md)
-- [Labels and BIXOLON printers](docs/printing.md)
+- [Scanners: keyboard mode vs. COM port, the Honeywell 1960g in USB Serial mode, camera](docs/scanners.md)
+- [Labels and printers: BIXOLON SRP-S300 (ESC/POS), ZPL label printers, PDF](docs/printing.md)
 
 ## Development
 
@@ -97,6 +102,21 @@ cd frontend && npm ci && npm run dev
 
 ```bash
 node scripts/test-tracking.mjs
+```
+
+Honeywell USB Serial tests (no browser, no network): the protocol and device layer, the simulated
+scanner in `e2e/honeywell-sim.js`, and the core against that simulator through a mock Web Serial port:
+
+```bash
+node scripts/test-honeywell.mjs
+```
+
+```bash
+node scripts/test-honeywell-sim.mjs
+```
+
+```bash
+node scripts/test-honeywell-integration.mjs
 ```
 
 End-to-end test against a running, freshly set up instance (setup wizard, Ukrainian-layout

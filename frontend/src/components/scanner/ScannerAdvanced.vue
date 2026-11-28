@@ -25,6 +25,7 @@ import {
   visible,
 } from '@/lib/scanner/honeywell'
 import { confirmDialog, downloadBlob, fmtDate, toast } from '@/lib/ui'
+import { forgetPrepared } from './scannerPage'
 
 const ready = computed(() => hw.status === 'ready')
 const busy = ref('') // export | import | recommended | dump | revinf | plginf | testmenu | keyboard | reset
@@ -337,12 +338,14 @@ async function resetScanner() {
   })
   if (!ok) return
   busy.value = 'reset'
+  const serialNumber = hw.identity?.serialNumber // the identity is gone once the port closes
   try {
     const r = await factoryReset()
     const steps = r.steps.map((s) => `${s.body}: ${actionText(s.status)}`).join(' · ')
     const sentAll = r.steps.length === 2
     const last = r.steps[r.steps.length - 1]?.status
     if (r.status === 'ack' || (sentAll && ['disconnected', 'timeout'].includes(last))) {
+      forgetPrepared(serialNumber) // the CR suffix was erased: "Prepare scanner" is to do again
       notice.value = {
         kind: r.status === 'ack' || last === 'disconnected' ? 'ok' : 'warn',
         text: `${last === 'timeout' ? 'No reply to the last command - the scanner probably reset anyway. ' : ''}Factory reset sent (${steps}). The scanner is a USB keyboard again.`,
