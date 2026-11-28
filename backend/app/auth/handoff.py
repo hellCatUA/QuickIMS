@@ -124,21 +124,21 @@ _PAGE = """<!doctype html>
 <title>QuickIMS sign-in</title>
 <style nonce="%(nonce)s">
 body{margin:0;min-height:100vh;display:grid;place-items:center;padding:1rem;box-sizing:border-box;font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-main{max-width:26rem}h1{font-size:1.25rem;margin:0 0 .5rem}p{margin:.5rem 0}.error{color:#c0392b}
-button{font:inherit;padding:.4rem 1rem}
+main{max-width:26rem}h1{display:flex;align-items:center;gap:.5rem;font-size:1.25rem;margin:0 0 .75rem}p{margin:.5rem 0}
+.error{color:#c0392b}button{font:inherit;padding:.4rem 1rem}
 </style>
 </head>
 <body>
 <main data-testid="sso-window">
+<h1><img src="/icon.svg" alt="" width="28" height="28">QuickIMS</h1>
 <p id="busy">Signing in…</p>
-<div id="handed-over" hidden><h1>Signed in</h1><p>You can close this window.</p></div>
+<div id="handed-over" hidden><p>Signed in. You can close this window.</p></div>
 <div id="no-opener" hidden data-testid="sso-window-no-opener">
-<h1>Signed in</h1>
 <p>Signed in. Go back to Nextcloud and choose Sign in again, or open QuickIMS in its own tab.</p>
 <p><a href="%(next)s">Open QuickIMS in its own tab</a></p>
 </div>
 <div id="failed" hidden data-testid="sso-window-failed">
-<h1>Sign-in failed</h1>
+<p><strong>Sign-in failed.</strong></p>
 <p class="error">%(detail)s</p>
 <p>Close this window and try again.</p>
 <p><button id="close" type="button">Close</button></p>
