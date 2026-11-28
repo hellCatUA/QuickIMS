@@ -200,6 +200,17 @@ instance that is **not set up yet**, opened at an http:// address:
 BASE=http://127.0.0.1:8001 TOKEN=$(cat /tmp/quickims-e2e-2/setup_token) node e2e/signin.cjs
 ```
 
+QuickIMS inside a frame on another origin, as in Nextcloud's External sites (on a set-up instance; it
+serves the framing page on `FRAME_PORT` and allows that origin to embed QuickIMS for the run):
+
+```bash
+BASE=http://127.0.0.1:8000 QUICKIMS_USER=admin PASS=correct-horse-1 FRAME_PORT=8895 node e2e/embed.cjs
+```
+
+- `embed.cjs` checks that the app starts when the browser denies storage (and shows a notice when
+  starting fails anyway), that only a frame is in embedded mode and "Open in new tab" drops
+  `?embedded=1`, and that Copy works inside the frame. Single sign-on inside Nextcloud on another
+  site (the sign-in window) needs HTTPS and an identity provider; it is not covered here.
 - `scanner.cjs` drives the scanner pages with the simulated Honeywell scanner of
   `e2e/honeywell-sim.js`: `SECTIONS=sounds,photo` runs only some sections, `VARIANT=0` skips the second
   run with the other reply framing, `SIM_OPTS='{"chunkSize":1}'` passes simulator options.
