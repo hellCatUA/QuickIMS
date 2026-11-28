@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import Icon from '@/components/Icon.vue'
 import { get, post } from '@/lib/api'
 import { clearSignedOut, isSignedOut } from '@/lib/signin'
+import { standaloneUrl } from '@/lib/embedded'
 import { loadBootstrap, store } from '@/lib/store'
 
 // With "Sign in automatically" the page waits this long before it goes to single sign-on, with a
@@ -87,7 +88,7 @@ async function login() {
   }
 }
 function openStandalone() {
-  window.open(location.origin + next.value, '_blank', 'noopener')
+  window.open(standaloneUrl(next.value), '_blank', 'noopener')
 }
 </script>
 

@@ -11,9 +11,13 @@ import { installSerial } from './lib/scanner/serial'
 import { installHoneywell, installScannerFeedback } from './lib/scanner/honeywell'
 import { loadQueue, startAutoSync } from './lib/offline/queue'
 import { loadIndexFromCache } from './lib/offline/codeindex'
-import { clearSession } from './lib/store'
+import { clearSession, store } from './lib/store'
+import { isFramed } from './lib/embedded'
 import { isSignedOut } from './lib/signin'
 
+// Embedded mode only inside a frame: a top-level tab opened at the External sites URL (?embedded=1) is a
+// normal tab (store.js also reads that parameter, which is only right while framed).
+store.embedded = isFramed()
 applyTheme()
 installWedge()
 installSerial()

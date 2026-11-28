@@ -6,6 +6,7 @@ import ScanField from './components/ScanField.vue'
 import { net, post } from './lib/api'
 import { can, clearSession, store } from './lib/store'
 import { markSignedOut } from './lib/signin'
+import { openStandalone } from './lib/embedded'
 import { closeDialog, dialog, dismissToast, theme, applyTheme, toastLift, toasts } from './lib/ui'
 import { queue } from './lib/offline/queue'
 import { codeIndex, refreshIndex } from './lib/offline/codeindex'
@@ -53,9 +54,6 @@ async function logout() {
 }
 function cycleTheme() {
   applyTheme({ auto: 'light', light: 'dark', dark: 'auto' }[theme.mode] || 'auto')
-}
-function openStandalone() {
-  window.open(location.href, '_blank', 'noopener')
 }
 const themeIcon = computed(() => ({ auto: 'theme-light-dark', light: 'white-balance-sunny', dark: 'weather-night' })[theme.mode])
 

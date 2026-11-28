@@ -17,6 +17,7 @@ import { ACTIONS, applySettings, hello, hw, hwSettings, keysIn, revinf, runActio
 import { connectSerial, disconnectSerial, serial, serialAllowedHere } from '@/lib/scanner/serial'
 import { scanSettings } from '@/lib/scanner/settings'
 import { store } from '@/lib/store'
+import { openStandalone } from '@/lib/embedded'
 import { confirmDialog, fmtDate, toast, toastError } from '@/lib/ui'
 import {
   CENTERING_BOUNDS,
@@ -208,9 +209,6 @@ const steps = computed(() => [
   { id: 'prepare', done: !!preparedOn.value, title: 'Prepare the scanner for QuickIMS', help: 'A CR after every scan, so QuickIMS knows where each scan ends.' },
 ])
 
-function openStandalone() {
-  window.open(location.href, '_blank', 'noopener')
-}
 const policyExample = computed(() => `[{"devices":[{"vendor_id":3118}],"urls":["${location.origin}"]}]`)
 
 onBeforeUnmount(() => {
