@@ -67,11 +67,23 @@ const groupsScopeMissing = computed(() => form.sso_provider === 'oidc'
   && !String(form.oidc_scopes || '').split(/\s+/).includes('groups'))
 const GROUPS_SCOPE_WARNING = 'Roles and "Only these groups may sign in" use groups from the identity provider, but Scopes has no "groups": '
   + 'the Nextcloud OIDC app then sends no groups, so everyone gets the role under "Everyone else". Add "groups" to Scopes.'
+// The server's own warnings: a reverse proxy whose X-Forwarded-* headers QuickIMS ignores, FORWARDED_ALLOW_IPS=*, ...
+const serverWarnings = computed(() => data.value?.derived.warnings || [])
+const proxy = computed(() => data.value?.derived.proxy || null)
+const PROXY_SOURCE = {
+  detected: 'worked out at start: 127.0.0.1 and the networks of the container',
+  fallback: "Docker's default networks: the container's own networks could not be read",
+  env: 'FORWARDED_ALLOW_IPS',
+  'uvicorn default': "uvicorn's default",
+}
 </script>
 
 <template>
   <form v-if="data" @submit.prevent="save">
     <p class="small muted">Values marked <span class="chip tiny">env</span> are set by environment variables in docker compose and cannot be changed here.</p>
+    <div v-for="w in serverWarnings" :key="w.code + (w.address || '')" class="notice warn small" :data-testid="`system-warning-${w.code}`">
+      <Icon name="alert-outline" size="sm" /><div>{{ w.message }}</div>
+    </div>
 
     <div class="card">
       <h2>Addresses &amp; embedding in Nextcloud</h2>
@@ -107,6 +119,8 @@ const GROUPS_SCOPE_WARNING = 'Roles and "Only these groups may sign in" use grou
         <div class="field"><label>Stay signed in (days)</label><input v-model.number="form.session_days" type="number" min="1" max="365" /></div>
       </div>
       <p class="small muted">In effect: SameSite={{ data.derived.cookie.samesite }}, Secure={{ data.derived.cookie.secure }}, Partitioned={{ data.derived.cookie.partitioned }}. Auto keeps sign-in working inside Nextcloud even on another domain (HTTPS required).</p>
+      <p v-if="proxy" class="small muted" data-testid="system-proxy-trust">Reverse proxy headers (X-Forwarded-For, X-Forwarded-Proto) are trusted from
+        <code>{{ proxy.forwarded_allow_ips || 'no address' }}</code> ({{ PROXY_SOURCE[proxy.source] || proxy.source }}).</p>
     </div>
 
     <div class="card">
