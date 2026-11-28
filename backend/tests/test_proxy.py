@@ -98,6 +98,37 @@ def test_trusted_hosts_match_uvicorn():
     assert TrustedHosts("*").everyone and TrustedHosts("").empty
 
 
+@pytest.mark.parametrize("value,everyone,literals", [
+    ("*", True, set()),
+    ("127.0.0.1,*", False, {"*"}),  # inside a list '*' is plain text to uvicorn
+    (" *", False, {"*"}),
+])
+def test_star_is_everyone_only_as_the_whole_value(value, everyone, literals):
+    t = TrustedHosts(value)
+    assert (t.everyone, t.literals) == (everyone, literals)
+    # what uvicorn does with the same value: the left-most (made-up) address, or the proxy's own address
+    app = ProxyHeadersMiddleware(_echo_client, trusted_hosts=value)
+    seen = TestClient(app, client=("172.18.0.1", 41234)).get("/", headers={"X-Forwarded-For": "203.0.113.66"}).text
+    assert seen == ("203.0.113.66 http" if everyone else "172.18.0.1 http")
+    assert ("172.18.0.1" in t) == everyone
+
+
+@pytest.mark.parametrize("value,expected", [
+    ("*", ["FORWARDED_ALLOW_IPS='*': every client may set X-Forwarded-For"]),
+    ("127.0.0.1,proxy-name,*", ["Reverse proxy headers are trusted from: 127.0.0.1,proxy-name,*",
+                                "FORWARDED_ALLOW_IPS: *, proxy-name is not an IP address or network (written like "
+                                "172.18.0.1 or 172.18.0.0/16); uvicorn compares it as plain text ('*' means every "
+                                "address only as the whole value)"]),
+    ("127.0.0.1,172.18.0.0/16", ["Reverse proxy headers are trusted from: 127.0.0.1,172.18.0.0/16 (detected)"]),
+])
+def test_start_up_log(caplog, value, expected):
+    """FORWARDED_ALLOW_IPS='*' gets its own warning only - not also "* is not an IP address"."""
+    caplog.set_level(logging.INFO, logger="quickims.proxy")
+    ProxyMonitor(value, "detected" if "/" in value else "env").startup_log()
+    messages = [r.getMessage() for r in caplog.records if r.name == "quickims.proxy"]
+    assert len(messages) == len(expected) and all(m.startswith(e) for m, e in zip(messages, expected)), messages
+
+
 async def _echo_client(scope, receive, send):
     """Answers with the client address and scheme QuickIMS would see (no lifespan: not a context manager)."""
     body = f"{scope['client'][0]} {scope['scheme']}".encode()

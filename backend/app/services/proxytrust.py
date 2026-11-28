@@ -94,15 +94,19 @@ def default_trusted(route_file: str = "/proc/net/route", net_dir: str = "/sys/cl
 
 
 class TrustedHosts:
-    """The same rules as uvicorn's ProxyHeadersMiddleware: '*', IP addresses, networks, literals."""
+    """The same rules as uvicorn's ProxyHeadersMiddleware: '*', IP addresses, networks, literals.
+
+    As in uvicorn, '*' means every address only when it is the whole value; inside a list it is plain
+    text like any other literal.
+    """
 
     def __init__(self, value: str):
         self.value = value
-        self.everyone = value.strip() == "*"
+        self.everyone = value == "*"
         self.addresses: set = set()
         self.networks: list = []
         self.literals: set[str] = set()
-        for item in (x.strip() for x in value.split(",")):
+        for item in () if self.everyone else (x.strip() for x in value.split(",")):
             if not item:
                 continue
             try:
@@ -175,7 +179,8 @@ class ProxyMonitor:
             log.info("Reverse proxy headers are trusted from: %s (%s)", t.value, self.source)
         if t.literals:
             log.warning("FORWARDED_ALLOW_IPS: %s is not an IP address or network (written like 172.18.0.1 or "
-                        "172.18.0.0/16); uvicorn compares it as plain text", ", ".join(sorted(t.literals)))
+                        "172.18.0.0/16); uvicorn compares it as plain text%s", ", ".join(sorted(t.literals)),
+                        " ('*' means every address only as the whole value)" if "*" in t.literals else "")
 
     def observe(self, scope: dict) -> None:
         """Called for every HTTP request, after uvicorn's ProxyHeadersMiddleware has run."""
