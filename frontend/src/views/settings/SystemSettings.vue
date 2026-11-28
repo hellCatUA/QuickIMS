@@ -48,6 +48,9 @@ async function runTest() {
   }
 }
 const embedUrl = computed(() => `${form.public_url || location.origin}/?embedded=1`)
+// what the browser has open; the server's idea of it (derived.detected_url) says http behind a proxy it does not
+// trust and loses the port behind older Nginx Proxy Manager versions
+const browserOrigin = location.origin
 
 // http://, an IP address or localhost, or not the address this browser has open (HS-3)
 const urlProblems = computed(() => (form.public_url ? publicUrlProblems(form.public_url) : []))
@@ -92,7 +95,7 @@ const PROXY_SOURCE = {
         <div class="field">
           <label>QuickIMS address <span v-if="pinned('public_url')" class="chip tiny">env</span></label>
           <input v-model="form.public_url" :disabled="pinned('public_url')" placeholder="https://inventory.example.com" data-testid="system-public-url" />
-          <span class="help">This browser opened: {{ data.derived.detected_url }}</span>
+          <span class="help">This browser opened: {{ browserOrigin }}</span>
         </div>
         <div class="field"><label>Nextcloud address <span v-if="pinned('nextcloud_url')" class="chip tiny">env</span></label><input v-model="form.nextcloud_url" :disabled="pinned('nextcloud_url')" placeholder="https://cloud.example.com" /></div>
         <div class="field"><label>Other sites allowed to embed QuickIMS</label><input v-model="form.embed_origins" :disabled="pinned('embed_origins')" placeholder="https://other.example.com" /></div>
