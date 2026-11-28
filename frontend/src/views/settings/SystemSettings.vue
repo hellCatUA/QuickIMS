@@ -89,7 +89,9 @@ const GROUPS_SCOPE_WARNING = 'Roles and "Only these groups may sign in" use grou
       <div v-if="sitesDiffer" class="notice info small" data-testid="system-different-sites">
         <Icon name="information-outline" size="sm" />
         <div>QuickIMS and Nextcloud are different sites, so inside Nextcloud QuickIMS's cookies are third-party cookies: keep Cookie SameSite and
-          Partitioned cookie on Auto. Browsers that block them there need QuickIMS opened in its own tab.</div>
+          Partitioned cookie on Auto. Single sign-on there runs in a small pop-up window, and the session inside Nextcloud is separate from
+          the one in QuickIMS's own tab. Browsers that block the cookies there need QuickIMS opened in its own tab. A sub-domain of the
+          Nextcloud domain avoids all of this.</div>
       </div>
       <p class="small">Allowed to embed now: <code>{{ data.derived.frame_ancestors.join(' ') }}</code></p>
       <p class="small">Nextcloud → External sites → URL: <code>{{ embedUrl }}</code> <button class="btn ghost small" type="button" @click="copyText(embedUrl)"><Icon name="content-copy" size="sm" /></button></p>

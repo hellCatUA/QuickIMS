@@ -311,8 +311,10 @@ const GROUPS_SCOPE_WARNING = 'Roles from Nextcloud groups need "groups" in Scope
       </div>
       <div v-if="urls.nextcloud_url && sitesDiffer" class="notice warn small" data-testid="setup-different-sites">
         <Icon name="alert-outline" size="sm" />
-        <div>QuickIMS and Nextcloud are different sites. Embedding still works in most browsers (cookies are set as partitioned),
-          but the most reliable setup is a sub-domain of the same domain, e.g. <code>inventory.example.com</code> next to <code>cloud.example.com</code>.</div>
+        <div>QuickIMS and Nextcloud are different sites. Inside Nextcloud, QuickIMS then signs in through a small pop-up window (one click,
+          no Nextcloud login page), its session there is separate from the one in its own tab, and browsers that block its cookies inside
+          the frame need QuickIMS in its own tab. A sub-domain of the Nextcloud domain avoids all of this, e.g. <code>inventory.example.com</code>
+          next to <code>cloud.example.com</code>.</div>
       </div>
       <button class="btn primary" :disabled="busy" type="submit">Save and continue</button>
     </form>
@@ -366,7 +368,11 @@ const GROUPS_SCOPE_WARNING = 'Roles from Nextcloud groups need "groups" in Scope
             <select v-model="sso.default_role"><option value="viewer">Viewer</option><option value="editor">Editor</option><option value="none">No access</option></select>
           </div>
         </div>
-        <label class="check"><input v-model="sso.auto_login" type="checkbox" /> Sign in automatically (no login page inside Nextcloud)</label>
+        <div class="field mb0">
+          <label class="check"><input v-model="sso.auto_login" type="checkbox" /> Sign in automatically</label>
+          <span class="help">Opening QuickIMS signs in with the Nextcloud session, without a sign-in page. Inside Nextcloud on another site,
+            signing in takes one click instead (a pop-up window: browsers open those only on a click).</span>
+        </div>
       </fieldset>
       <div v-if="testResult" class="notice small" :class="testResult.ok ? (testWarns ? 'warn' : 'ok') : 'error'" data-testid="setup-sso-test">
         <div v-if="testResult.ok">Reached {{ testResult.issuer || 'Nextcloud ' + (testResult.nextcloud_version || '') }}.

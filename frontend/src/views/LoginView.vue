@@ -233,7 +233,7 @@ function openStandalone() {
       </div>
       <div v-if="cookieBlocked" class="notice warn small" data-testid="login-cookie-blocked">
         <Icon name="alert-outline" size="sm" />
-        <div v-if="store.embedded">Signed in, but this browser blocks QuickIMS's cookies inside Nextcloud, so the sign-in does not last here.
+        <div v-if="store.embedded">Signed in, but the browser does not keep QuickIMS's cookies inside Nextcloud, so the sign-in does not last here.
           <a href="#" @click.prevent="openStandalone">Open QuickIMS in its own tab</a>.</div>
         <div v-else>Signed in, but the browser did not keep the session cookie. Allow cookies for this site, then sign in again.</div>
       </div>
