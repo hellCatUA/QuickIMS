@@ -128,3 +128,52 @@ def test_forwarded_allow_ips_falls_back_to_dockers_address_pools(tmp_path):
     assert env["QUICKIMS_PROXY_TRUST"] == "fallback"
     assert "Could not read this container's networks" in r.stderr
 
+
+
+def chown_calls(tmp_path: Path, **env_extra: str) -> tuple[subprocess.CompletedProcess, set[str], set[str]]:
+    """(result, owners passed to chown, paths passed to chown)."""
+    log = tmp_path / "chown.log"
+    r = run(tmp_path, CHOWN_LOG=str(log), **env_extra)
+    assert r.returncode == 0, r.stderr
+    owners, paths = set(), set()
+    for line in log.read_text().splitlines() if log.exists() else []:
+        words = line.split(" ")
+        assert words[:2] == ["chown", "-h"], line  # -h: a symbolic link itself, never its target
+        owners.add(words[2])
+        paths.update(words[3:])
+    return r, owners, paths
+
+
+def data_folder(tmp_path: Path) -> Path:
+    data = tmp_path / "data"
+    (data / "attachments" / "ab").mkdir(parents=True)
+    for name in ("quickims.db", "quickims.db-wal", "secret_key", "attachments/ab/photo.jpg"):
+        (data / name).write_bytes(b"x")
+    return data
+
+
+def test_owner_already_right_means_no_chown(tmp_path):
+    data_folder(tmp_path)
+    r, owners, paths = chown_calls(tmp_path, PUID=str(os.getuid()), PGID=str(os.getgid()))
+    assert not paths and "Setting owner" not in r.stdout
+
+
+def test_changed_pgid_fixes_every_file(tmp_path):
+    data = data_folder(tmp_path)
+    r, owners, paths = chown_calls(tmp_path, PUID=str(os.getuid()), PGID=str(os.getgid() + 1))
+    assert owners == {f"{os.getuid()}:{os.getgid() + 1}"}
+    assert paths == {str(p) for p in [data, *data.rglob("*")]}
+    assert "Setting owner of" in r.stdout
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="needs root to give files to another user")
+def test_root_owned_files_inside_a_puid_owned_data_folder_are_fixed(tmp_path):
+    # e.g. a backup restored with sudo: the folder belongs to PUID, the database inside to root - SQLite
+    # then answers "attempt to write a readonly database" on every write
+    data = data_folder(tmp_path)
+    for p in (data, data / "attachments", data / "attachments" / "ab", data / "secret_key"):
+        os.chown(p, 1000, 1001)
+    r, owners, paths = chown_calls(tmp_path)
+    assert owners == {"1000:1001"}
+    assert paths == {str(data / "quickims.db"), str(data / "quickims.db-wal"), str(data / "attachments/ab/photo.jpg")}
+    assert r.stdout.splitlines()[-1] == "setpriv --reuid=1000 --regid=1001 --clear-groups -- uvicorn app.main:get_app"

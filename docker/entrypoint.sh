@@ -60,12 +60,22 @@ usb_printer() {
   fi
 }
 
+# Everything in the data folder must belong to PUID:PGID, not only the folder itself: files restored
+# with sudo, or a changed PGID, would otherwise make SQLite answer "attempt to write a readonly database".
+# -xdev: stay on this file system; chown -h: change a symbolic link itself, never what it points to.
+fix_owner() {
+  if [ -z "$(find "$DATA_DIR" -xdev \( ! -user "$PUID" -o ! -group "$PGID" \) -print -quit 2>/dev/null)" ]; then
+    return 0
+  fi
+  echo "Setting owner of $DATA_DIR and everything in it to $PUID:$PGID"
+  if ! find "$DATA_DIR" -xdev \( ! -user "$PUID" -o ! -group "$PGID" \) -exec chown -h "$PUID:$PGID" {} +; then
+    echo "Could not give every file in $DATA_DIR to $PUID:$PGID - QuickIMS may fail to write there" >&2
+  fi
+}
+
 if [ "$(id -u)" = "0" ]; then
   mkdir -p "$DATA_DIR"
-  if [ "$(stat -c %u "$DATA_DIR")" != "$PUID" ]; then
-    echo "Setting owner of $DATA_DIR to $PUID:$PGID"
-    chown -R "$PUID:$PGID" "$DATA_DIR"
-  fi
+  fix_owner
   if [ -n "$USB_PRINTER" ]; then
     usb_printer
   fi
