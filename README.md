@@ -139,8 +139,8 @@ by the Public Suffix List):
 node scripts/test-site.mjs
 ```
 
-The sign-in page's helpers (the secret of a sign-in through the window inside Nextcloud, and `?next=`
-staying on this site):
+The sign-in page's helpers (the secret of a sign-in through the window inside Nextcloud, what the frame
+says about that window, and `?next=` staying on this site):
 
 ```bash
 node scripts/test-signin.mjs
