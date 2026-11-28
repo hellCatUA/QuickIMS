@@ -32,7 +32,10 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/auth/') || url.pathname === '/healthz') return;
   if (req.mode === 'navigate') {
-    event.respondWith(fetch(req).catch(() => caches.match('/', { ignoreSearch: true })));
+    // the saved app when offline, and when a reverse proxy answers 502/503/504 itself (QuickIMS is
+    // restarting): QuickIMS's own responses carry X-QuickIMS
+    const saved = () => caches.match('/', { ignoreSearch: true });
+    event.respondWith(fetch(req).then((res) => ([502, 503, 504].includes(res.status) && !res.headers.has('x-quickims') ? saved().then((hit) => hit || res) : res), saved));
     return;
   }
   event.respondWith(caches.match(req).then((hit) => hit || fetch(req)));
