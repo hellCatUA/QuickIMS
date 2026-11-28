@@ -26,8 +26,9 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends fonts-dejavu-core \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-COPY backend/requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# constraints.txt: the exact versions the tests ran with, transitive dependencies included
+COPY backend/requirements.txt backend/constraints.txt ./
+RUN pip install --no-cache-dir -r requirements.txt -c constraints.txt
 COPY backend/app ./app
 COPY backend/migrations ./migrations
 COPY --from=web /src/frontend/dist ./static
