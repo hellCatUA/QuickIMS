@@ -9,7 +9,7 @@ import { api, post } from './api'
 import { toast } from './ui'
 import { PROMPT_HINT, webprintPermission, webprintSend, webprintStatus } from './webprint'
 
-export { rollFit, rollLayout } from './rollfit'
+export { rollFit, rollLayout, stillCalibrated } from './rollfit'
 
 export const ESCPOS_KINDS = ['escpos_tcp', 'escpos_usb', 'escpos_sdk']
 export const SERVER_KINDS = ['zpl_tcp', 'escpos_tcp', 'escpos_usb'] // the QuickIMS server sends the job

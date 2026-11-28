@@ -5,7 +5,9 @@
 // bar, sidebar, phone menu, device page), and checks both what reached the scanner (its active
 // and saved settings, events, BEL beeps, commands) and what the page shows. Fails on page errors.
 //   BASE=http://127.0.0.1:8000 USER=admin PASS=… SHOTS=/tmp/shots node e2e/scanner.cjs
-// A fresh data directory is fine: the test marks the setup as complete and creates its own item.
+// It signs in with USER / PASS (pass USER explicitly: shells set $USER to your own login name), so the instance
+// needs that account: run it after e2e/smoke.cjs (see the README), or start the server on a new data directory
+// with ADMIN_USERNAME / ADMIN_PASSWORD. It then marks the setup as complete itself and creates its own item.
 // SIM_OPTS='{"chunkSize":1}' passes simulator options (see the head of e2e/honeywell-sim.js) for
 // the whole run. After the full run the core flow runs again with the reply framing variant of
 // the spec (SYN M CR echoed, CR LF after every reply, 1-byte chunks, length-framed pictures);
@@ -293,11 +295,29 @@ const allEnd = (cmds, ch) => cmds.length > 0 && cmds.every((c) => c.endsWith(ch)
 // setup
 // ================================================================================================
 async function setup(page) {
+  const user = process.env.USER || 'admin'
   await page.goto(BASE + '/login')
-  await page.fill('#u', process.env.USER || 'admin')
-  await page.fill('#p', process.env.PASS || 'correct-horse-1')
-  await page.click('button[type=submit]')
-  await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 10000 })
+  let failure = null
+  try {
+    await page.fill('#u', user, { timeout: 10000 })
+    await page.fill('#p', process.env.PASS || 'correct-horse-1')
+    await page.click('button[type=submit]')
+    await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 10000 })
+  } catch (e) {
+    failure = e
+  }
+  // Signed in? A new URL alone does not say so: on an instance without an administrator the login page moves
+  // on to First Setup by itself. Say why instead of failing later with a bare timeout or a 401.
+  const state = await page.evaluate(async () => ({
+    signedIn: (await fetch('/api/me')).ok,
+    status: await fetch('/api/setup/status').then((r) => r.json()).catch(() => null),
+  })).catch(() => ({}))
+  if (!state.signedIn) {
+    if (state.status?.has_admin === false) {
+      throw new Error(`${BASE} has no administrator yet (First Setup was not done): run e2e/smoke.cjs on it first, or start the server with ADMIN_USERNAME and ADMIN_PASSWORD`)
+    }
+    throw new Error(`Sign-in as "${user}" failed: set USER and PASS (shells set $USER to your own login name).${failure ? ' ' + String(failure.message).split('\n')[0] : ''}`)
+  }
   const r = await page.evaluate(async (serial) => {
     const me = await (await fetch('/api/me')).json()
     const h = { 'Content-Type': 'application/json', 'X-CSRF-Token': me.csrf_token }

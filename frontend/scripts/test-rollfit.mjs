@@ -1,8 +1,9 @@
 // node scripts/test-rollfit.mjs - src/lib/rollfit.js must decide like the server (backend/app/labels/escpos.py
 // orientation(), tests test_tall_label_with_rotate / test_wide_label_with_rotate): the print dialog's notes
-// ("turned to fit", "prints upright", "too wide") describe what the printer really gets.
+// ("turned to fit", "prints upright", "too wide") describe what the printer really gets. Also stillCalibrated():
+// which edits in Administration -> Printers keep the "calibrated" mark.
 import assert from 'node:assert/strict'
-import { orientation, rollFit, rollLayout, tilt } from '../src/lib/rollfit.js'
+import { orientation, rollFit, rollLayout, stillCalibrated, tilt } from '../src/lib/rollfit.js'
 
 let failed = 0
 const test = (name, fn) => {
@@ -60,6 +61,24 @@ test('rollLayout: what the print dialog says', () => {
   // 80 mm paper: 576-dot window
   assert.equal(rollFit(tpl(72, 30), srp({ paper_mm: 80, print_width_dots: 576 })), 'fits')
   assert.equal(rollLayout(tpl(72, 30), srp({ paper_mm: 80, print_width_dots: 576 })).printableMm, 72)
+})
+
+test('stillCalibrated: a fine-tune keeps the calibration, a new paper, print line or resolution does not', () => {
+  const saved = { kind: 'escpos_tcp', dpi: 203, options: { paper_mm: 40, head_dots: 576, print_width_dots: 256, offset_x_dots: 154, calibrated: true } }
+  const edit = (dpi, o) => ({ ...saved, dpi, options: { ...saved.options, ...o } })
+  assert.equal(stillCalibrated(saved, edit(203, {})), true, 'nothing changed')
+  assert.equal(stillCalibrated(saved, edit(203, { offset_x_dots: 162 })), true, '+1 mm')
+  assert.equal(stillCalibrated(saved, edit(203, { offset_x_dots: 0 })), true, 'a typed offset')
+  assert.equal(stillCalibrated(saved, edit(203, { print_width_dots: 240, offset_x_dots: 162 })), true, 'a narrower window')
+  assert.equal(stillCalibrated(saved, edit(203, { cut: 'full', feed_mm: 2.5 })), true, 'cut settings')
+  assert.equal(stillCalibrated(saved, edit(203, { paper_mm: 58 })), false, 'another paper width')
+  assert.equal(stillCalibrated(saved, edit(203, { head_dots: 512 })), false, 'another print line')
+  assert.equal(stillCalibrated(saved, edit(180, {})), false, 'another resolution')
+  // the form clears calibrated when it puts the window back to a default (paper preset 58 -> 40, connection type)
+  assert.equal(stillCalibrated(saved, edit(203, { offset_x_dots: 160, calibrated: false })), false, 'window reset by the form')
+  assert.equal(stillCalibrated({ ...saved, options: { ...saved.options, calibrated: false } }, edit(203, {})), false, 'never calibrated')
+  assert.equal(stillCalibrated(null, saved), false, 'a new printer')
+  assert.equal(stillCalibrated(saved, edit('203', { paper_mm: '40', head_dots: '576' })), true, 'numbers as strings')
 })
 
 console.log(`rollfit: ${failed} failed`)

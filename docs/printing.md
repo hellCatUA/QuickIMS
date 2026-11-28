@@ -172,9 +172,13 @@ Administration → Printers has the short version of this list.
        (p.18, p.51) - so it is not on your Wi-Fi. "Network mode must be set to Infrastructure to
        connect to AP" (p.52): set *Infrastructure* mode with your Wi-Fi's name and password over a USB
        cable with Net Configuration Tool or BIXOLON Utility (p.13), or join the printer's network and
-       use its web page at 192.168.1.1: *Wireless* → *infrastructure*, applied after a restart (Wi-Fi
-       Connection Manual EU RED Rev 1.00 p.7-8). The factory login is admin / password (p.51, EU RED
-       manual p.7); units sold in Europe then ask for a new password.
+       open its web page at **https://192.168.1.1**: *Wireless* → *infrastructure*, applied after a
+       restart (Wi-Fi Connection Manual EU RED Rev 1.00 p.7-8). Include `https://` in the address: the
+       page uses HTTPS with the printer's own self-signed certificate, so the browser shows a security
+       warning first - *Advanced*, then proceed (Network manual p.6; EU RED manual p.3, p.7). The
+       factory login is admin / password (p.51, EU RED manual p.7). The EU RED manual, which describes
+       the web page of units sold in Europe (p.3), adds that this login first leads to a page that asks
+       for a new password (p.7); BIXOLON does not say whether other units do the same.
    - Then reserve the printer's address in your router (DHCP reservation) so the address in QuickIMS
      stays right.
    - The printer serves one computer at a time: while one keeps its connection open, the others
@@ -225,10 +229,12 @@ for the chosen template: per piece, per label in a strip, or per label without a
 previewed before they are saved.
 
 A new BIXOLON SRP printer is marked *not calibrated* in the list (and the form offers *Calibrate*
-right after the first save) until the calibration wizard has saved a measured offset; a new paper
-width or print line, or moving the window, marks it again. A printer whose *Active* box is off stays
-in the list, marked *inactive*: it is not offered in print dialogs or as a device's default, and
-*Edit* switches it on again.
+right after the first save) until the calibration wizard has saved a measured offset. The wizard
+measures where the paper lies on the print line, so a new paper width, print line width or resolution
+marks the printer again; fine-tuning the offset afterwards (*−1 mm* / *+1 mm* or a typed value) or a
+new printable width keeps it calibrated. A printer whose *Active* box is off stays in the list, marked
+*inactive*: it is not offered in print dialogs or as a device's default, and *Edit* switches it on
+again.
 
 Buttons in the printer list:
 
@@ -489,12 +495,14 @@ manuals:
   p.25, partitions p.27, volume p.29, taken sensor p.30, DIP switch 2 (black mark sensor 2-2) and
   print density p.33-34, self-test and VMSM (items 2, 3, 7, 9) p.35-37, hex dump p.38, paper jam
   p.39, cleaning p.40, specifications (paper and printing width) p.41, linerless note p.42.
-- Network Connection Manual Ver. 1.04: supported models and interface cards p.7-11, Infrastructure
-  and Soft AP p.13, network settings printout p.14-18, factory reset p.43, factory values (LAN: DHCP,
-  port 9100, Inactivity Time 0; IFJ-EL V01.02 or older: 192.168.192.123; WLAN: Soft AP, 192.168.1.1,
-  Inactivity Time 10) p.51, Infrastructure mode for an access point p.52, Inactivity Time p.55.
-- Wi-Fi Connection Manual EU RED Rev 1.00 (on the SRP-S300 download page): Soft AP by default, web
-  page login and *Wireless* → *infrastructure* p.7-8.
+- Network Connection Manual Ver. 1.04: web page over HTTPS with a self-signed certificate (browser
+  warning) p.6, supported models and interface cards p.7-11, Infrastructure and Soft AP p.13, network
+  settings printout p.14-18, factory reset p.43, factory values (LAN: DHCP, port 9100, Inactivity
+  Time 0; IFJ-EL V01.02 or older: 192.168.192.123; WLAN: Soft AP, 192.168.1.1, Inactivity Time 10)
+  p.51, Infrastructure mode for an access point p.52, Inactivity Time p.55.
+- Wi-Fi Connection Manual EU RED Rev 1.00 (on the SRP-S300 download page): HTTPS by default on the
+  web page of units sold in Europe p.3, Soft AP by default p.5-6, `https://` with the browser warning
+  and the factory login (then a new password) p.7, *Wireless* → *infrastructure* p.8.
 - Unified POS Utility Manual Rev 1.11: *Setting method* (Memory Switch / DIP Switch) p.7, *Black
   Mark cut position* p.8. BIXOLON Utility for Android V1.35: *Switch setting*, *Black Mark cut
   position* p.13.

@@ -8,7 +8,7 @@ import SrpSetupHelp from '@/components/printer/SrpSetupHelp.vue'
 import { del, get, post, put } from '@/lib/api'
 import {
   ESCPOS_KINDS, KIND_GROUPS, SHORT_KIND_LABELS, checkPrinter, isEscpos, printerAction, printerSummary, printsDirectly, statusText,
-  toastPrintError,
+  stillCalibrated, toastPrintError,
 } from '@/lib/printing'
 import { loadBootstrap, store } from '@/lib/store'
 import { confirmDialog, toast, toastError } from '@/lib/ui'
@@ -146,18 +146,21 @@ async function kindChanged() {
 async function dpiChanged() {
   if (!escpos.value) return
   const d = await escposDefaults(o.value.paper_mm || 40, edit.value.dpi)
-  Object.assign(edit.value.options, { head_dots: d.options.head_dots, print_width_dots: d.options.print_width_dots, offset_x_dots: d.options.offset_x_dots })
+  Object.assign(edit.value.options, {
+    head_dots: d.options.head_dots, print_width_dots: d.options.print_width_dots, offset_x_dots: d.options.offset_x_dots, calibrated: false,
+  })
   rememberHead()
 }
 
-// Paper preset: printable width and a centered window from the server's paper table (User's Manual p.41).
+// Paper preset: printable width and a centered window from the server's paper table (User's Manual p.41). The
+// window is in the middle again, not where the calibration put it: calibrated is cleared (stillCalibrated()).
 async function setPaper(paper) {
   if (Number(o.value.paper_mm) === paper) return
   try {
     const d = await escposDefaults(paper, edit.value.dpi || 203)
     const row = d.papers.find((x) => x.paper_mm === paper)
     const width = Math.max(8, Math.min(head.value, row?.print_width_dots ?? d.options.print_width_dots))
-    Object.assign(edit.value.options, { paper_mm: paper, print_width_dots: width, offset_x_dots: Math.floor((head.value - width) / 2) })
+    Object.assign(edit.value.options, { paper_mm: paper, print_width_dots: width, offset_x_dots: Math.floor((head.value - width) / 2), calibrated: false })
   } catch (e) {
     toastError(e)
   }
@@ -224,16 +227,6 @@ function sdkOrigin(url) {
     return null
   }
 }
-// A calibration stays valid while the printable window stays where it was on the print line: same paper,
-// print line and resolution, and the same window center (a narrower or wider window keeps its center).
-function stillCalibrated(before, body) {
-  if (!before || !isEscpos(before) || !before.options?.calibrated || Number(before.dpi) !== Number(body.dpi)) return false
-  const a = before.options
-  const b = body.options
-  const center = (x) => Number(x.offset_x_dots) * 2 + Number(x.print_width_dots)
-  return Number(a.paper_mm) === Number(b.paper_mm) && Number(a.head_dots) === Number(b.head_dots) && center(a) === center(b)
-}
-
 async function save() {
   busy.value = true
   try {
@@ -244,7 +237,8 @@ async function save() {
       body.options.sdk_url = url
     }
     body.options = clean(body.options)
-    if (isEscpos(body)) body.options.calibrated = stillCalibrated(original.value, body)
+    // same paper, print line and resolution: a fine-tuned offset stays calibrated (lib/rollfit.js stillCalibrated)
+    if (isEscpos(body)) body.options.calibrated = isEscpos(original.value) && stillCalibrated(original.value, body)
     const saved = id ? await put(`/api/printers/${id}`, body) : await post('/api/printers', body)
     const before = original.value
     // The page may only reach Web Print SDK addresses it was loaded with (Content-Security-Policy connect-src).
@@ -333,7 +327,7 @@ async function remove(p) {
         <Icon :name="isEscpos(p) ? 'printer-pos' : 'printer'" class="muted" />
         <span class="grow"><span class="title">{{ p.name }} <span v-if="p.is_default" class="chip tiny info">default</span>
           <span v-if="!p.is_active" class="chip tiny" data-testid="printer-inactive" title="Not offered in print dialogs; Edit to switch it on again">inactive</span>
-          <span v-if="isEscpos(p) && !p.options?.calibrated" class="chip tiny warn" data-testid="printer-uncalibrated" title="The horizontal offset was not measured yet: Calibrate">not calibrated</span></span>
+          <span v-if="isEscpos(p) && !p.options?.calibrated" class="chip tiny warn" data-testid="printer-uncalibrated" title="The horizontal offset has not been measured for this paper and print line: Calibrate">not calibrated</span></span>
           <span class="sub">{{ printerSummary(p) }}<template v-if="!isEscpos(p) || p.dpi !== 203"> · {{ p.dpi }} dpi</template><template v-if="isEscpos(p)"> · offset {{ p.options.offset_x_dots }} dots</template></span></span>
         <span class="printer-actions">
           <Icon v-if="working[p.id]" name="sync" size="sm" class="spin muted" />
@@ -593,6 +587,8 @@ async function remove(p) {
 .printer-row.inactive > .icon, .printer-row.inactive > .grow { opacity: 0.6; }
 .printer-row > .grow { min-width: 14rem; }
 .printer-row .sub { white-space: normal; overflow-wrap: anywhere; }
+/* the name wraps instead of an ellipsis, so its chips (default, inactive, not calibrated) stay readable on a phone */
+.printer-row .title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.15rem 0.4rem; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
 .printer-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.35rem; margin-left: auto; }
 .print-result { flex-basis: 100%; margin: 0; }
 .print-result .grow { min-width: 0; overflow-wrap: anywhere; }
