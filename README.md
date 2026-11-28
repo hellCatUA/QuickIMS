@@ -131,6 +131,13 @@ node scripts/test-webprint.mjs
 node scripts/test-rollfit.mjs
 ```
 
+The address checks of First Setup and Administration → System (an https:// name, "different sites"
+by the Public Suffix List):
+
+```bash
+node scripts/test-site.mjs
+```
+
 Database changes: edit `backend/app/models.py`, then
 `alembic -c alembic.ini revision --autogenerate -m "…"` in `backend/`. Migrations run at start-up.
 
@@ -185,6 +192,14 @@ BASE=http://127.0.0.1:8000 USER=admin PASS=correct-horse-1 node e2e/scanner.cjs
   and expects nothing on `PRINTER_PORT + 2`. At the end it deletes **every printer that points at
   `PRINTER_HOST:PRINTER_PORT`**, also ones it did not create. On an instance that is not set up yet,
   give `TOKEN=<setup token>` as well: it then runs First Setup with the SRP-S300 itself.
+Sign-in and First Setup paths that must not be a dead end (an administrator that already exists,
+Sign out with "Sign in automatically", the local account during automatic sign-in), on another
+instance that is **not set up yet**, opened at an http:// address:
+
+```bash
+BASE=http://127.0.0.1:8001 TOKEN=$(cat /tmp/quickims-e2e-2/setup_token) node e2e/signin.cjs
+```
+
 - `scanner.cjs` drives the scanner pages with the simulated Honeywell scanner of
   `e2e/honeywell-sim.js`: `SECTIONS=sounds,photo` runs only some sections, `VARIANT=0` skips the second
   run with the other reply framing, `SIM_OPTS='{"chunkSize":1}'` passes simulator options.
