@@ -20,6 +20,7 @@ from .db import make_engine, make_sessionmaker, run_migrations
 from .deps import csrf_protect
 from .routers import admin, attachments, auth, bootstrap, items, labels, locations, lookup, meta, setup, workflows
 from .services.attachments import init_storage
+from .services.proxytrust import ProxyMonitor
 from .services.seed import seed_if_empty
 from .services.sysconfig import ConfigStore
 from .services.users import ensure_local_admin
@@ -34,6 +35,7 @@ MARKER_HEADER = "X-QuickIMS"
 
 class SecurityHeaders(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
+        request.app.state.proxy_monitor.observe(request.scope)
         response = await call_next(request)
         cfg = request.app.state.config.get()
         ancestors = " ".join(cfg.frame_ancestors)
@@ -158,6 +160,8 @@ def create_app(boot: BootSettings | None = None) -> FastAPI:
     app.state.engine = engine
     app.state.SessionLocal = SessionLocal
     app.state.config = config
+    app.state.proxy_monitor = ProxyMonitor()
+    app.state.proxy_monitor.startup_log()
     with SessionLocal() as db:
         app.state.connect_origins = labels.sdk_origins(db)
 

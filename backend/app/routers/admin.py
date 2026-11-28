@@ -38,6 +38,7 @@ router = APIRouter(prefix="/api/admin")
 
 def _system_payload(request: Request, cfg: SystemConfig) -> dict:
     attrs = cfg.cookie_attrs(request.url.scheme == "https")
+    proxy = request.app.state.proxy_monitor.report(request.scope, cfg["public_url"])
     return {
         "settings": cfg.admin_dict(),
         "derived": {
@@ -48,6 +49,12 @@ def _system_payload(request: Request, cfg: SystemConfig) -> dict:
             if cfg["nextcloud_url"] else "",
             "detected_url": str(request.base_url).rstrip("/"),
             "request_scheme": request.url.scheme,
+            # reverse proxy trust (FORWARDED_ALLOW_IPS): what is trusted, where that came from, proxies
+            # whose headers were ignored, and what this request looked like
+            "proxy": proxy,
+            # [{code, message}] to show as warnings on this page (codes: proxy_not_trusted,
+            # proxy_headers_ignored, proxy_trusts_everyone, request_not_https)
+            "warnings": list(proxy["warnings"]),
         },
     }
 
