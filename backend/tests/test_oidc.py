@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 import time
 from urllib.parse import parse_qs, quote, urlparse
 
@@ -14,7 +15,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 
-from app.auth import oidc
+from app.auth import handoff, oidc
 
 NC = "https://cloud.example.com"
 
@@ -275,3 +276,138 @@ def test_sso_sign_in_replaces_the_old_session(app, admin, idp):
     assert r.status_code == 302 and r.headers["location"] == "/items"
     assert c.get("/api/me").json()["username"] == "alice"
     assert admin.get("/api/me").status_code == 401  # that session was replaced
+
+
+# ---- sign-in window of QuickIMS inside Nextcloud on another site (HE-1) ---------------------------------
+
+
+
+def _window_start(app, idp, next_path="/items"):
+    """The pop-up window the frame opens: /auth/login?handoff=1 (its own cookie jar, a top-level page)."""
+    w = TestClient(app, follow_redirects=False)
+    r = w.get(f"/auth/login?next={quote(next_path, safe='')}&handoff=1")
+    assert r.status_code == 302, r.text
+    q = parse_qs(urlparse(r.headers["location"]).query)
+    idp.nonce, idp.challenge = q["nonce"][0], q["code_challenge"][0]
+    return w, q["state"][0]
+
+
+def _message(page: str) -> dict:
+    """The message the window's page posts to the frame (JSON inside its script)."""
+    m = re.search(r"var message = (\{.*?\});", page)
+    assert m, page
+    return json.loads(m.group(1))
+
+
+def _frame_post(app, code, origin="http://testserver", **headers):
+    """The frame inside Nextcloud (another cookie jar) exchanges the code."""
+    f = TestClient(app)
+    if origin:
+        headers["Origin"] = origin
+    return f, f.post("/api/auth/handoff", json={"code": code}, headers=headers)
+
+
+def test_handoff_signs_in_the_frame_not_the_window(app, admin, idp):
+    _configure(admin)
+    w, state = _window_start(app, idp, "/items?embedded=1")
+    assert state.startswith(handoff.STATE_PREFIX)
+    r = w.get(f"/auth/callback?code=good-code&state={state}")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
+    assert r.headers["cache-control"] == "no-store" and r.headers["referrer-policy"] == "no-referrer"
+    assert "cross-origin-opener-policy" not in r.headers
+    csp = r.headers["content-security-policy"]
+    nonce = re.search(r"script-src 'nonce-([^']+)'", csp).group(1)
+    assert "unsafe-inline" not in csp and "frame-ancestors 'none'" in csp
+    assert f'<script nonce="{nonce}">' in r.text
+    msg = _message(r.text)
+    code = msg["code"]
+    assert msg["type"] == "qims-sso-handoff" and len(code) >= 43  # 32 random bytes, base64url
+    # posted only to a QuickIMS window (same origin); the code is in no address: not in the callback's URL,
+    # no redirect, not in the page's link
+    assert "window.opener.location.origin === location.origin" in r.text and "postMessage(message, location.origin)" in r.text
+    assert code not in str(r.url) and "location" not in r.headers
+    assert all(code not in href for href in re.findall(r'href="([^"]*)"', r.text))
+    assert 'href="/items"' in r.text  # "Open QuickIMS in its own tab": without ?embedded=1
+    # the window gets no session (it would outlive a Sign out in the frame); its login cookie is cleared
+    set_cookies = r.headers.get_list("set-cookie")
+    assert not any(c.startswith("qims_session=") and "max-age=0" not in c.lower() for c in set_cookies), set_cookies
+    assert any(c.startswith("qims_login=") for c in set_cookies)
+    assert w.get("/api/me").status_code == 401
+    # the frame exchanges the code: a session in the frame's own cookie jar
+    f, res = _frame_post(app, code)
+    assert res.status_code == 200 and "qims_session=" in res.headers["set-cookie"]
+    me = f.get("/api/me").json()
+    assert me["username"] == "alice" and me["role"] == "admin"
+    # used up: a second exchange (any browser) gets nothing
+    f2, again = _frame_post(app, code)
+    assert again.status_code == 400 and "set-cookie" not in again.headers
+    assert f2.get("/api/me").status_code == 401
+
+
+def test_handoff_refuses_unknown_expired_and_foreign_requests(app, admin, idp, monkeypatch):
+    _configure(admin)
+    f, r = _frame_post(app, "not-a-code-" + "x" * 40)
+    assert r.status_code == 400 and "set-cookie" not in r.headers
+    w, state = _window_start(app, idp)
+    code = _message(w.get(f"/auth/callback?code=good-code&state={state}").text)["code"]
+    # another site's page cannot use it (and does not use it up); neither can a request without Origin
+    _, foreign = _frame_post(app, code, origin="https://evil.example")
+    assert foreign.status_code == 403 and "set-cookie" not in foreign.headers
+    _, bare = _frame_post(app, code, origin=None)
+    assert bare.status_code == 403 and "set-cookie" not in bare.headers
+    # expired after 60 seconds
+    start = time.monotonic()
+    monkeypatch.setattr(handoff.codes, "clock", lambda: start + handoff.TTL_SECONDS + 1)
+    _, late = _frame_post(app, code)
+    assert late.status_code == 400 and "set-cookie" not in late.headers
+    monkeypatch.setattr(handoff.codes, "clock", time.monotonic)
+    # same-origin fetch without Origin (Sec-Fetch-Site) is accepted
+    w, state = _window_start(app, idp)
+    code = _message(w.get(f"/auth/callback?code=good-code&state={state}").text)["code"]
+    f, res = _frame_post(app, code, origin=None, **{"Sec-Fetch-Site": "same-origin"})
+    assert res.status_code == 200 and f.get("/api/me").json()["username"] == "alice"
+
+
+def test_handoff_frame_with_an_old_session_cookie(app, admin, idp):
+    """A frame that still sends a session cookie needs no CSRF token for the exchange; that session ends."""
+    _configure(admin)
+    w, state = _window_start(app, idp)
+    code = _message(w.get(f"/auth/callback?code=good-code&state={state}").text)["code"]
+    old = admin.cookies.get("qims_session")
+    f = TestClient(app)
+    res = f.post("/api/auth/handoff", json={"code": code}, headers={"Origin": "http://testserver", "Cookie": f"qims_session={old}"})
+    assert res.status_code == 200
+    assert f.get("/api/me").json()["username"] == "alice"
+    assert admin.get("/api/me").status_code == 401
+
+
+def test_handoff_errors_are_shown_in_the_window_and_passed_to_the_frame(app, admin, idp):
+    _configure(admin)
+    w, state = _window_start(app, idp)
+    r = w.get(f"/auth/callback?error=access_denied&error_description=The+user+denied+access&state={state}")
+    assert r.status_code == 200 and "Sign-in failed" in r.text and "The user denied access" in r.text
+    assert _message(r.text) == {"type": "qims-sso-handoff", "error": "sso_denied", "detail": "The user denied access"}
+    assert r.headers["cache-control"] == "no-store"
+    r = w.get("/auth/callback?code=good-code&state=h.forged")
+    assert r.status_code == 200 and _message(r.text)["error"] == "state_mismatch"
+    w.cookies.clear()
+    r = w.get(f"/auth/callback?code=good-code&state={state}")
+    assert r.status_code == 200 and _message(r.text)["error"] == "login_cookie_missing"
+    # text from the identity provider cannot break out of the page's script or markup
+    r = w.get("/auth/callback?error=x&error_description=%3C%2Fscript%3E%3Cimg+src%3Dx%3E&state=h.1")
+    assert "</script><img" not in r.text and "&lt;/script&gt;&lt;img src=x&gt;" in r.text
+    assert _message(r.text)["detail"] == "</script><img src=x>"
+    # a normal sign-in still goes back to the sign-in page
+    c = TestClient(app, follow_redirects=False)
+    r = c.get("/auth/callback?error=access_denied&state=plain")
+    assert r.status_code == 302 and r.headers["location"].startswith("/login?error=sso_denied")
+
+
+def test_handoff_start_errors_and_redirect(app, admin, idp):
+    w = TestClient(app, follow_redirects=False)
+    r = w.get("/auth/login?handoff=1")  # single sign-on not configured
+    assert r.status_code == 200 and _message(r.text)["error"] == "sso_disabled"
+    _configure(admin, public_url="https://inv.example.com")
+    c = TestClient(app, base_url="http://10.0.0.5:8000", follow_redirects=False)
+    r = c.get("/auth/login?next=/items&handoff=1")
+    assert r.headers["location"] == "https://inv.example.com/auth/login?next=%2Fitems&moved=1&handoff=1"

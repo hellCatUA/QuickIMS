@@ -14,6 +14,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..auth.handoff import STATE_PREFIX as HANDOFF_STATE
+from ..auth.handoff import codes as handoff_codes
+from ..auth.handoff import handoff_page
 from ..auth.oidc import SSOError, authorize_url, complete_login
 from ..auth.passwords import hash_password, validate_new_password, verify_password
 from ..auth.sessions import (
@@ -62,7 +65,11 @@ def callback_url(cfg: SystemConfig, request: Request) -> str:
     return f"{base}/auth/callback"
 
 
-def _login_error(code: str, detail: str = "") -> RedirectResponse:
+def _login_error(code: str, detail: str = "", in_window: bool = False):
+    """Back to the sign-in page with the error - or, in the sign-in window of the Nextcloud frame, a page
+    that shows the error and passes it on to the frame."""
+    if in_window:
+        return handoff_page(error=code, detail=detail[:500])
     url = f"/login?error={quote(code, safe='')}"
     if detail:
         url += f"&detail={quote(detail[:500], safe='')}"
@@ -70,16 +77,20 @@ def _login_error(code: str, detail: str = "") -> RedirectResponse:
 
 
 @router.get("/auth/login", include_in_schema=False)
-def sso_start(request: Request, next: str = "/", moved: bool = False, cfg: SystemConfig = Depends(get_cfg)):
+def sso_start(
+    request: Request, next: str = "/", moved: bool = False, handoff: bool = False, cfg: SystemConfig = Depends(get_cfg)
+):
+    """Start single sign-on. ``handoff``: this is the pop-up window of QuickIMS inside Nextcloud (auth/handoff.py)."""
     if not cfg.sso_enabled:
-        return _login_error("sso_disabled", "Single sign-on is not configured yet.")
+        return _login_error("sso_disabled", "Single sign-on is not configured yet.", handoff)
     elsewhere = cfg["public_url"] and not addressed_to_public_url(request, cfg)
     if not moved and (elsewhere or (cfg.is_https and request.url.scheme != "https")):
         # The identity provider sends the browser back to the QuickIMS address, where a login cookie set
         # for another address would be missing (and one set over http:// for an https:// address is
         # Secure, which the browser refuses over http): start the sign-in there instead.
         return RedirectResponse(
-            f"{cfg['public_url'].rstrip('/')}/auth/login?next={quote(safe_next(next), safe='')}&moved=1",
+            f"{cfg['public_url'].rstrip('/')}/auth/login?next={quote(safe_next(next), safe='')}&moved=1"
+            + ("&handoff=1" if handoff else ""),
             status_code=302,
         )
     if elsewhere:
@@ -91,13 +102,17 @@ def sso_start(request: Request, next: str = "/", moved: bool = False, cfg: Syste
             cfg["public_url"], request.headers.get("host", ""),
         )
     state, nonce, verifier = secrets.token_urlsafe(24), secrets.token_urlsafe(24), secrets.token_urlsafe(48)
+    if handoff:
+        state = HANDOFF_STATE + state
     redirect_uri = callback_url(cfg, request)
     try:
         url = authorize_url(cfg, redirect_uri, state, nonce, verifier)
     except SSOError as exc:
         log.warning("SSO start failed: %s", exc)
-        return _login_error("sso_unavailable", str(exc))
+        return _login_error("sso_unavailable", str(exc), handoff)
     payload = {"s": state, "n": nonce, "v": verifier, "next": safe_next(next), "r": redirect_uri}
+    if handoff:
+        payload["h"] = 1
     resp = RedirectResponse(url, status_code=302)
     set_cookie(resp, LOGIN_COOKIE, _serializer(request).dumps(payload), cfg, request, _LOGIN_MAX_AGE)
     return resp
@@ -113,8 +128,10 @@ def sso_callback(
     db: Session = Depends(get_db),
     cfg: SystemConfig = Depends(get_cfg),
 ):
+    # the sign-in window of QuickIMS inside Nextcloud: errors are shown there and passed on to the frame
+    in_window = bool(state) and state.startswith(HANDOFF_STATE)
     if error:
-        return _login_error("sso_denied", error_description or error)
+        return _login_error("sso_denied", error_description or error, in_window)
     raws = cookie_values(request, LOGIN_COOKIE)
     if not raws:
         start = f"Start the sign-in at {cfg['public_url']}." if cfg["public_url"] else "Please try again."
@@ -123,6 +140,7 @@ def sso_callback(
             f"The browser did not keep the sign-in cookie. {start} If QuickIMS is shown inside Nextcloud on "
             "another domain, open QuickIMS in its own tab, or check Administration → System → Addresses & "
             "embedding in Nextcloud → Cookie SameSite and Partitioned cookie (CHIPS).",
+            in_window,
         )
     payload, valid, expired = None, False, False
     for raw in reversed(raws):  # newest first; a second copy can be left from other cookie settings
@@ -138,17 +156,24 @@ def sso_callback(
             payload = p
             break
     if not valid and expired:
-        return _login_error("login_expired", "The login took too long. Please try again.")
+        return _login_error("login_expired", "The login took too long. Please try again.", in_window)
     if not code or payload is None:
-        return _login_error("state_mismatch", "Login state mismatch. Please try again.")
+        return _login_error("state_mismatch", "Login state mismatch. Please try again.", in_window)
     try:
         identity = complete_login(cfg, code, payload["r"], payload["v"], payload["n"])
         user = upsert_sso_user(db, cfg, identity)
     except SSOError as exc:
         log.warning("SSO callback failed: %s", exc)
-        return _login_error("sso_failed", str(exc))
+        return _login_error("sso_failed", str(exc), in_window)
     except AccessDenied as exc:
-        return _login_error("access_denied", str(exc))
+        return _login_error("access_denied", str(exc), in_window)
+    if payload.get("h"):
+        # The pop-up window of QuickIMS inside Nextcloud: no session for this top-level window (it would
+        # outlive a Sign out in the frame); a one-time code for the frame instead, handed over by the page.
+        resp = handoff_page(code=handoff_codes.issue(user.id), next_path=safe_next(payload["next"]))
+        clear_cookie(resp, LOGIN_COOKIE, cfg, request)
+        log.info("User %s signed in via %s in the sign-in window of the Nextcloud frame", user.username, cfg["sso_provider"])
+        return resp
     replace_sessions(db, request)
     token = create_session(db, user, request.headers.get("user-agent", ""), cfg["session_days"])
     resp = RedirectResponse(encoded_next(safe_next(payload["next"])), status_code=302)
@@ -161,6 +186,28 @@ def sso_callback(
 def replace_sessions(db: Session, request: Request) -> None:
     """A new sign-in replaces the sessions of every session cookie this browser still sends."""
     delete_sessions(db, cookie_values(request, SESSION_COOKIE))
+
+
+class Handoff(BaseModel):
+    code: str = Field(min_length=1, max_length=256)
+
+
+@router.post("/api/auth/handoff")
+def sso_handoff(body: Handoff, request: Request, db: Session = Depends(get_db), cfg: SystemConfig = Depends(get_cfg)):
+    """QuickIMS inside Nextcloud: the frame exchanges the code from its sign-in window for a session.
+
+    The request comes from the frame, so the session cookie lands in the frame's own cookie jar (partitioned
+    under the Nextcloud site). The code works once and for 60 seconds (auth/handoff.py)."""
+    user_id = handoff_codes.redeem(body.code)
+    user = db.get(User, user_id) if user_id is not None else None
+    if user is None or not user.is_active or not cfg.sso_enabled:
+        raise HTTPException(400, "This sign-in has expired or was already used. Sign in again.")
+    replace_sessions(db, request)
+    token = create_session(db, user, request.headers.get("user-agent", ""), cfg["session_days"])
+    resp = JSONResponse({"ok": True})
+    set_cookie(resp, SESSION_COOKIE, token, cfg, request, cfg["session_days"] * 86400)
+    log.info("User %s signed in inside the Nextcloud frame (code from the sign-in window)", user.username)
+    return resp
 
 
 # ---- local accounts ------------------------------------------------------------------
