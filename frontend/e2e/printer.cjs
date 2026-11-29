@@ -1,9 +1,9 @@
 // End-to-end test: BIXOLON SRP-S300 printing (ESC/POS raster over raw TCP) through the QuickIMS UI.
 //
-//   BASE=http://127.0.0.1:8000 USER=admin PASS=correct-horse-1 SHOTS=/tmp/shots node e2e/printer.cjs
+//   BASE=http://127.0.0.1:8000 QUICKIMS_USER=admin PASS=correct-horse-1 SHOTS=/tmp/shots node e2e/printer.cjs
 //
-// Against an instance that is already set up it signs in with USER / PASS, like tour.cjs (pass USER
-// explicitly: shells set $USER to your own login name). On a fresh instance give the setup token instead,
+// Against an instance that is already set up it signs in with QUICKIMS_USER (default admin) / PASS, like
+// tour.cjs; it does not read $USER, which shells set to your own login name. On a fresh instance give the setup token instead,
 // as for smoke.cjs: TOKEN=<setup token> (container log or DATA_DIR/setup_token) and PASS for the new
 // administrator "admin"; the script then runs First Setup and picks the SRP-S300 in its printer step.
 //   PRINTER_PORT (default 8891), PRINTER_HOST (default 127.0.0.1): where the fake printer listens. The
@@ -57,7 +57,7 @@ const path = require('path')
 
 const BASE = (process.env.BASE || 'http://127.0.0.1:8000').replace(/\/+$/, '')
 const TOKEN = process.env.TOKEN || ''
-const USER = process.env.USER || 'admin'
+const USER = process.env.QUICKIMS_USER || 'admin'
 const PASS = process.env.PASS || 'correct-horse-1'
 const SHOTS = process.env.SHOTS || ''
 const PRINTER_HOST = process.env.PRINTER_HOST || '127.0.0.1'
@@ -354,7 +354,7 @@ async function login(page) {
   await page.fill('#p', PASS)
   await page.click('button[type=submit]')
   await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 15000 })
-    .catch(() => fail(`Sign-in as "${USER}" failed: set USER and PASS (shells set $USER to your own login name)`))
+    .catch(() => fail(`Sign-in as "${USER}" failed: set QUICKIMS_USER and PASS`))
 }
 const printerRow = (page, name) => page.locator('.printer-row', { has: page.locator('.title', { hasText: name }) }).first()
 /** The length estimate under "Preview on the roll" in the open printer form, once it contains `contains`. */

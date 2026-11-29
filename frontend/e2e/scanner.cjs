@@ -4,14 +4,20 @@
 // from the scanner in attachments, trigger button in scan fields, confirmation beeps on /scan, top
 // bar, sidebar, phone menu, device page), and checks both what reached the scanner (its active
 // and saved settings, events, BEL beeps, commands) and what the page shows. Fails on page errors.
-//   BASE=http://127.0.0.1:8000 USER=admin PASS=… SHOTS=/tmp/shots node e2e/scanner.cjs
-// It signs in with USER / PASS (pass USER explicitly: shells set $USER to your own login name), so the instance
-// needs that account: run it after e2e/smoke.cjs (see the README), or start the server on a new data directory
-// with ADMIN_USERNAME / ADMIN_PASSWORD. It then marks the setup as complete itself and creates its own item.
+//   BASE=http://127.0.0.1:8000 QUICKIMS_USER=admin PASS=… SHOTS=/tmp/shots node e2e/scanner.cjs
+// It signs in with QUICKIMS_USER (default admin) / PASS (default correct-horse-1); it does not read $USER, which
+// shells set to your own login name. The instance needs that account: run it after e2e/smoke.cjs (see the
+// README), or start the server on a new data directory with ADMIN_USERNAME / ADMIN_PASSWORD. It then marks the
+// setup as complete itself and creates its own item.
 // SIM_OPTS='{"chunkSize":1}' passes simulator options (see the head of e2e/honeywell-sim.js) for
 // the whole run. After the full run the core flow runs again with the reply framing variant of
 // the spec (SYN M CR echoed, CR LF after every reply, 1-byte chunks, length-framed pictures);
-// VARIANT=0 skips it. SECTIONS=sounds,photo runs only some sections (setup and connect always run).
+// VARIANT=0 skips it. SECTIONS=sounds,photo runs only some sections (setup and connect always run); the
+// sections: sounds scanning codes photo attachments lab advanced elsewhere limited ports open-error insecure
+// mobile unsupported variant. 'ports': another allowed serial device listed before the scanner (Choose another
+// port…, Show all ports, Forget this port, replug); 'open-error': a port the system does not open (the
+// per-system steps on the Scanner page and This device); 'insecure': QuickIMS at a plain http:// address that is
+// not localhost (only when BASE is http://127.0.0.1 or http://localhost: a second Chromium maps inv.test there).
 const { chromium } = require('playwright')
 const assert = require('node:assert/strict')
 const fs = require('fs')
@@ -19,6 +25,8 @@ const os = require('os')
 const path = require('path')
 
 const BASE = process.env.BASE || 'http://127.0.0.1:8000'
+const USER = process.env.QUICKIMS_USER || 'admin'
+const PASS = process.env.PASS || 'correct-horse-1'
 const SHOTS = process.env.SHOTS || ''
 const SIM_PATH = path.join(__dirname, 'honeywell-sim.js')
 const SIM_OPTS = parseJson(process.env.SIM_OPTS, 'SIM_OPTS')
@@ -295,14 +303,15 @@ const allEnd = (cmds, ch) => cmds.length > 0 && cmds.every((c) => c.endsWith(ch)
 // setup
 // ================================================================================================
 async function setup(page) {
-  const user = process.env.USER || 'admin'
+  const user = USER
   await page.goto(BASE + '/login?manual=1') // the local form also where single sign-on signs in automatically
   let failure = null
   try {
     await page.fill('#u', user, { timeout: 10000 })
-    await page.fill('#p', process.env.PASS || 'correct-horse-1')
+    await page.fill('#p', PASS)
     await page.click('button[type=submit]')
-    await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 10000 })
+    // signed in (another page), or refused (the form shows an error): no need to wait for a time-out
+    await page.waitForFunction(() => !location.pathname.startsWith('/login') || !!document.querySelector('[data-testid="login-local"] .error'), null, { timeout: 10000 })
   } catch (e) {
     failure = e
   }
@@ -316,7 +325,8 @@ async function setup(page) {
     if (state.status?.has_admin === false) {
       throw new Error(`${BASE} has no administrator yet (First Setup was not done): run e2e/smoke.cjs on it first, or start the server with ADMIN_USERNAME and ADMIN_PASSWORD`)
     }
-    throw new Error(`Sign-in as "${user}" failed: set USER and PASS (shells set $USER to your own login name).${failure ? ' ' + String(failure.message).split('\n')[0] : ''}`)
+    const said = await page.locator('[data-testid="login-local"] .error').first().innerText({ timeout: 1000 }).catch(() => '')
+    throw new Error(`Sign-in as "${user}" failed${said ? ` (${said})` : ''}: set QUICKIMS_USER and PASS.${failure ? ' ' + String(failure.message).split('\n')[0] : ''}`)
   }
   const r = await page.evaluate(async (serial) => {
     const me = await (await fetch('/api/me')).json()
@@ -355,8 +365,25 @@ async function connectSection(page) {
     const id = await S.run(page, () => window.__qimsSim.opts.identity)
     assert.equal(await text(page, 'scanner-identity'), `${id.productName} · S/N ${id.serial} · ${id.firmware}`)
     assert.match(await text(page, 'scanner-port'), /USB 0c2e:0b61 \(Honeywell\)/)
+    const asked = ev.find((e) => e.type === 'port-request' && e.detail.result === 'granted')
+    assert.deepEqual(asked.detail.filters, [{ usbVendorId: 0x0c2e }, { usbVendorId: 0x0536 }], 'the port list shows Honeywell devices')
+    assert.equal(ev.find((e) => e.type === 'port-open').detail.bufferSize, 65536, 'opened with 64 KiB buffers (photos)')
+    assert.ok(await count(page, tid('scanner-choose-port')), 'Choose another port… in the header')
+    assert.ok(await count(page, tid('scanner-forget-port')), 'Forget this port in the header')
     assert.ok(await count(page, tid('sound-volume-3')), 'the Sounds tab is shown first when the scanner is ready')
     await shot(page, '02-ready')
+  })
+
+  await step('connection: troubleshooting tips for Linux, the wrong device and the system log', async () => {
+    await openTab(page, 'connection')
+    await page.click(`${tid('scanner-tips')} summary`)
+    const tips = await text(page, 'scanner-tips')
+    for (const want of ['sudo usermod -aG dialout "$USER"', 'log out and back in', 'ModemManager', 'ATTRS{idVendor}=="0c2e", ENV{ID_MM_DEVICE_IGNORE}="1"',
+      'sudo udevadm control --reload-rules', 'sudo snap connect chromium:raw-usb', 'Google Chrome from its .deb package does not', 'not tested with the 1960g',
+      'Choose another port…', 'Forget this port', 'about://device-log', 'SerialAllowUsbDevicesForUrls']) {
+      assert.ok(tips.includes(want), `the tips mention ${want}`)
+    }
+    await page.click(`${tid('scanner-tips')} summary`)
   })
 
   await step('tabs: every tab opens from its button and from ?tab=', async () => {
@@ -462,6 +489,7 @@ async function connectSection(page) {
     await page.click(tid('scanner-refresh'))
     await waitText(page, 'conn-usback', /On/)
     assert.ok(await page.locator('.notice:has-text("ACK/NAK mode is on")').isVisible())
+    assert.ok(await page.locator(tid('scanner-usback-warning')).isVisible(), 'the warning is in the header')
     await page.click(tid('conn-usback-off'))
     await answerDialog(page, false, /ACK\/NAK/)
     assert.equal(await S.get(page, 'USBACK', 'saved'), '1')
@@ -470,6 +498,39 @@ async function connectSection(page) {
     await waitText(page, 'conn-usback', /Off \(factory default\)/)
     assert.equal(await S.get(page, 'USBACK', 'saved'), '0')
     assert.equal(await count(page, '.notice:has-text("ACK/NAK mode is on")'), 0)
+  })
+
+  await step('connection: ACK/NAK mode is read on connect - the warning on every tab, This device and the top bar', async () => {
+    await openTab(page, 'sounds')
+    await S.run(page, () => {
+      const s = window.__qimsSim
+      s.settings.set('USBACK', '1')
+      s.saved.set('USBACK', '1')
+      s.disconnect() // unplugged and plugged in again: QuickIMS connects again by itself
+      s.reconnect()
+    })
+    const t = Date.now() - 200
+    await page.waitForSelector(tid('scanner-usback-warning'))
+    await settle(page)
+    const cmds = await S.since(page, t)
+    assert.ok(cmds.includes('USBACK?!') && cmds.includes('USBCTS?!'), `read on connect: ${cmds.join(' ')}`)
+    assert.ok(cmds.indexOf('USBACK?!') > cmds.indexOf('BELBEP?!'), 'after the connection check and the sound settings')
+    assert.match(page.url(), /tab=sounds/)
+    await openTab(page, 'scanning')
+    assert.ok(await page.locator(tid('scanner-usback-warning')).isVisible(), 'on the Scanning tab too')
+    assert.match(await page.getAttribute(tid('topbar-scanner'), 'title'), /ACK\/NAK mode is on/)
+    await page.goto(BASE + '/me')
+    await page.waitForSelector(tid('device-scanner-usback'))
+    await shot(page, '06-device-usback')
+    await page.click(`${tid('device-scanner-usback')} a`)
+    await page.waitForURL(/\/me\/scanner\?tab=connection/)
+    await waitReady(page)
+    await settle(page)
+    await page.click(tid('scanner-usback-off'))
+    await answerDialog(page, true, /ACK\/NAK/)
+    await page.waitForSelector(tid('scanner-usback-warning'), { state: 'detached' })
+    assert.equal(await S.get(page, 'USBACK', 'saved'), '0')
+    assert.doesNotMatch(await page.getAttribute(tid('topbar-scanner'), 'title'), /ACK\/NAK/)
   })
 
   await step('header: reload from the scanner reads identity and both tables', async () => {
@@ -496,6 +557,8 @@ async function connectSection(page) {
     await page.click(tid('scanner-connect'))
     await waitStatus(page, 'no replies', 10000)
     assert.ok(await page.locator(tid('scanner-no-reply')).isVisible())
+    assert.match(await text(page, 'scanner-wrong-port'), /^QuickIMS may be connected to the wrong port \(USB 0c2e:0b61 \(Honeywell\)\)/)
+    assert.ok(await count(page, tid('scanner-no-reply-choose')), 'the notice offers Choose another port…')
     assert.ok(await page.locator(tid('good-test')).isDisabled(), 'sound tests need answers')
     // scans still arrive
     await S.scan(page, 'NO-REPLY-SCAN')
@@ -2105,6 +2168,238 @@ async function limitedSection(browser, state, item) {
 }
 
 // ================================================================================================
+// which port: another allowed serial device listed before the scanner
+// ================================================================================================
+const HONEYWELL_FILTERS = [{ usbVendorId: 0x0c2e }, { usbVendorId: 0x0536 }]
+const CABLE = { usbVendorId: 0x10c4, usbProductId: 0xea60 } // a CP210x USB-UART cable allowed earlier
+const storedPort = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('qims.serial.port') || 'null'))
+const setSim = (page, key, value) => page.evaluate(([k, v]) => window.__qimsSim.setOpt(k, v), [key, value])
+
+async function portsSection(browser, state) {
+  const { context, page } = await openPage(browser, { sim: { granted: true, extraPorts: [{ ...CABLE, granted: true }] }, storageState: cookiesOnly(state) })
+  current = page
+  await step('ports: another allowed serial device listed first - QuickIMS opens the scanner, not it', async () => {
+    await page.goto(BASE + '/me/scanner')
+    await waitReady(page)
+    await settle(page)
+    const listed = await page.evaluate(async () => (await navigator.serial.getPorts()).map((p) => p.getInfo().usbVendorId))
+    assert.deepEqual(listed, [0x10c4, 0x0c2e], 'the browser lists the cable first')
+    assert.match(await text(page, 'scanner-port'), /USB 0c2e:0b61 \(Honeywell\)/)
+    assert.equal((await S.events(page, 'foreign-open', 0)).length, 0, 'the cable stays closed')
+    assert.equal((await S.events(page, 'port-open', 0)).at(-1).detail.bufferSize, 65536)
+    assert.deepEqual(await storedPort(page), { usbVendorId: 0x0c2e, usbProductId: 0x0b61 })
+  })
+
+  await step('ports: Show all ports - the wrong device picked, the notice says so; Choose another port… picks the scanner', async () => {
+    await openTab(page, 'connection')
+    await setSim(page, 'pickPort', 0) // the user picks the cable in the list of every port
+    let t = Date.now()
+    await page.click(tid('conn-show-all-ports'))
+    await waitStatus(page, 'no replies', 10000)
+    assert.deepEqual((await S.events(page, 'port-request', t)).at(-1).detail.filters, [], 'every serial port listed')
+    assert.match(await text(page, 'scanner-port'), /USB 10c4:ea60/)
+    assert.equal((await S.events(page, 'foreign-open', t)).length, 1)
+    assert.match(await text(page, 'scanner-wrong-port'), /The open port \(USB 10c4:ea60\) is not a Honeywell device: QuickIMS may be connected to the wrong port/)
+    assert.deepEqual(await storedPort(page), CABLE)
+    await shot(page, '64-wrong-port')
+    // the same device opens again after a reload: it was picked last
+    await page.reload()
+    await waitStatus(page, 'no replies', 10000)
+    assert.match(await text(page, 'scanner-port'), /USB 10c4:ea60/)
+    await setSim(page, 'pickPort', 'scanner')
+    t = Date.now()
+    await page.click(tid('scanner-no-reply-choose'))
+    await waitStatus(page, 'Ready')
+    await settle(page)
+    const asked = (await S.events(page, 'port-request', t)).at(-1).detail
+    assert.deepEqual(asked.filters, HONEYWELL_FILTERS, 'Choose another port… lists Honeywell devices')
+    assert.deepEqual(asked.listed, [], 'the cable is not in that list')
+    assert.equal((await S.events(page, 'foreign-close', t)).length, 1, 'the cable was closed')
+    assert.match(await text(page, 'scanner-port'), /USB 0c2e:0b61 \(Honeywell\)/)
+    assert.deepEqual(await storedPort(page), { usbVendorId: 0x0c2e, usbProductId: 0x0b61 })
+    await page.reload()
+    await waitReady(page)
+    assert.match(await text(page, 'scanner-port'), /USB 0c2e:0b61/)
+  })
+
+  await step('ports: the Honeywell list closed without a pick - Show all ports is offered, the port stays open', async () => {
+    await setSim(page, 'requestPortCancel', true)
+    await page.click(tid('scanner-choose-port'))
+    await page.waitForSelector(`${tid('serial-problem')}[data-kind="not-picked"]`)
+    assert.match(await text(page, 'serial-problem'), /No port picked\.[\s\S]*only Honeywell devices[\s\S]*Show all ports/)
+    assert.equal(await text(page, 'scanner-status'), 'Ready', 'still connected')
+    await shot(page, '65-not-picked')
+    await setSim(page, 'requestPortCancel', false)
+    const t = Date.now()
+    await page.click(tid('serial-show-all'))
+    await page.waitForSelector(tid('serial-problem'), { state: 'detached' })
+    assert.deepEqual((await S.events(page, 'port-request', t)).at(-1).detail.filters, [])
+    assert.equal((await S.events(page, 'port-close', t)).length, 0, 'the open port picked again: no reconnect')
+  })
+
+  await step('ports: unplugged and plugged in again (a new port object) - the scanner reconnects, not the cable', async () => {
+    await setSim(page, 'newPortOnReconnect', true)
+    await S.run(page, () => window.__qimsSim.disconnect())
+    await waitStatus(page, 'Not connected')
+    const t = Date.now()
+    await S.run(page, () => window.__qimsSim.reconnect())
+    await waitStatus(page, 'Ready')
+    await settle(page)
+    assert.equal((await S.events(page, 'foreign-open', t)).length, 0)
+    assert.equal((await S.events(page, 'port-open', t)).length, 1)
+    await setSim(page, 'newPortOnReconnect', false)
+  })
+
+  await step('ports: Forget this port - closed, the permission taken back; nothing opens by itself; Connect asks again', async () => {
+    let t = Date.now()
+    await page.click(tid('scanner-forget-port'))
+    await waitStatus(page, 'Not connected')
+    await expectToast(page, /QuickIMS forgot this port/)
+    assert.equal((await S.events(page, 'port-forget', t)).length, 1)
+    assert.deepEqual(await storedPort(page), { forgotten: true })
+    await page.reload()
+    await page.waitForSelector(tid('scanner-status'))
+    await sleep(800)
+    assert.equal(await text(page, 'scanner-status'), 'Not connected', 'the cable is not opened instead')
+    assert.equal((await S.events(page, 'foreign-open', t)).length, 0)
+    t = Date.now()
+    await page.click(tid('scanner-connect'))
+    await waitStatus(page, 'Ready')
+    await settle(page)
+    assert.deepEqual((await S.events(page, 'port-request', t)).at(-1).detail.filters, HONEYWELL_FILTERS)
+  })
+
+  await step('device page: Choose another port… and Forget this port on the COM card', async () => {
+    await page.goto(BASE + '/me')
+    await waitText(page, 'device-scanner-status', /Ready/)
+    let t = Date.now()
+    await page.click(tid('device-scanner-choose-port'))
+    await page.waitForFunction((t) => window.__qimsSim.events.some((e) => e.type === 'port-request' && e.at >= t), t)
+    assert.deepEqual((await S.events(page, 'port-request', t)).at(-1).detail.filters, HONEYWELL_FILTERS)
+    await waitText(page, 'device-scanner-status', /Ready/)
+    await shot(page, '66-device-ports')
+    t = Date.now()
+    await page.click(tid('device-scanner-forget-port'))
+    await waitText(page, 'device-scanner-status', /Not connected/)
+    assert.equal((await S.events(page, 'port-forget', t)).length, 1)
+    await page.click(tid('device-scanner-connect'))
+    await waitText(page, 'device-scanner-status', /Ready/)
+  })
+  await context.close()
+}
+
+// ================================================================================================
+// a port the system does not open (Linux without the dialout group, or a port in use)
+// ================================================================================================
+// the system the browser reports (navigator.userAgentData.platform), as on that computer
+const fakePlatform = (platform) => `Object.defineProperty(Navigator.prototype, 'userAgentData', { configurable: true, get: () => ({ platform: ${JSON.stringify(platform)}, mobile: false, brands: [] }) })`
+// what the connection problem notice says: title, steps, browser message
+const problemText = async (page) => ({
+  title: await text(page, 'serial-problem-title'),
+  steps: await page.locator(tid('serial-problem-step')).allInnerTexts(),
+  details: await text(page, 'serial-problem-details'),
+})
+
+async function openErrorSection(browser, state) {
+  for (const [platform, first, absent] of [['Linux', /group dialout/, null], ['Windows', /another program \(EZConfig/, /dialout/]]) {
+    const { context, page } = await openPage(browser, { sim: { granted: true, openError: 'NetworkError' }, storageState: cookiesOnly(state), init: fakePlatform(platform) })
+    current = page
+    await step(`open error (${platform}): the Scanner page and This device show the same steps for this system`, async () => {
+      await page.goto(BASE + '/me/scanner')
+      await page.waitForSelector(`${tid('serial-problem')}[data-kind="open-failed"]`)
+      assert.equal(await text(page, 'scanner-status'), 'Not connected')
+      assert.equal(await text(page, 'serial-problem-title'), 'Could not open the serial port.')
+      const steps = await page.locator(tid('serial-problem-step')).allInnerTexts()
+      assert.match(steps[0], first)
+      if (absent) assert.doesNotMatch(steps.join('\n'), absent)
+      assert.match(steps.at(-1), /about:\/\/device-log/)
+      assert.equal(await text(page, 'serial-problem-details'), 'Browser message: NetworkError: Failed to open serial port.')
+      if (platform === 'Linux') {
+        assert.equal(await text(page, 'serial-problem-command'), 'sudo usermod -aG dialout "$USER"')
+        assert.match(steps[0], /log out and back in .*new login/)
+        assert.match(steps[1], /Another QuickIMS tab or window, or another program/)
+        assert.match(steps[2], /ModemManager/)
+        // the copy button copies the command
+        await page.click(`${tid('serial-problem')} .cmd button`)
+        await expectToast(page, /Copied/)
+        assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'sudo usermod -aG dialout "$USER"')
+      }
+      await shot(page, `67-open-error-${platform.toLowerCase()}`)
+      const onScannerPage = await problemText(page)
+      await page.goto(BASE + '/me')
+      await page.waitForSelector(`${tid('serial-problem')}[data-kind="open-failed"]`)
+      assert.deepEqual(await problemText(page), onScannerPage, 'the same wording on This device')
+      await shot(page, `68-open-error-device-${platform.toLowerCase()}`)
+      if (platform === 'Linux') {
+        await page.click(tid('serial-problem-tips'))
+        await page.waitForURL(/\/me\/scanner\?tab=connection&tips=1/)
+        await page.waitForSelector(`${tid('scanner-tips')}[open]`)
+        // scrolled to it: its start is on screen below the top bar (the list is taller than the window)
+        await page.waitForFunction(() => {
+          const r = document.querySelector('[data-testid="scanner-tips"]').getBoundingClientRect()
+          return r.top >= document.querySelector('header.topbar').getBoundingClientRect().bottom - 1 && r.top < innerHeight / 2
+        }, null, { timeout: 5000 })
+        assert.match(await text(page, 'scanner-tips'), /ID_MM_DEVICE_IGNORE[\s\S]*raw-usb/)
+      }
+      // the cause is gone (the user is in dialout now, or the other program closed): Connect works, the notice goes
+      await page.goto(BASE + '/me/scanner')
+      await page.waitForSelector(tid('serial-problem'))
+      await setSim(page, 'openError', '')
+      await page.click(tid('scanner-connect'))
+      await waitStatus(page, 'Ready')
+      assert.equal(await count(page, tid('serial-problem')), 0)
+    })
+    await context.close()
+  }
+}
+
+// ================================================================================================
+// plain http:// at an address that is not localhost: the browser hides Web Serial
+// ================================================================================================
+async function insecureSection() {
+  const base = new URL(BASE)
+  if (base.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(base.hostname)) {
+    console.log(`  skip insecure: BASE is not http://127.0.0.1 or http://localhost`)
+    return
+  }
+  // inv.test is resolved to the test server: a plain http:// address that is not "potentially trustworthy"
+  const insecureBase = `http://inv.test:${base.port || 80}`
+  const browser = await chromium.launch({ args: [`--host-resolver-rules=MAP inv.test ${base.hostname === 'localhost' ? '127.0.0.1' : base.hostname}`] })
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 860 } })
+    const page = await context.newPage()
+    page.setDefaultTimeout(15000)
+    watchErrors(page)
+    current = page
+    await step('plain http:// (not localhost): the pages say HTTPS is needed; the Scanner entry stays', async () => {
+      await page.goto(insecureBase + '/login?manual=1')
+      await page.fill('#u', USER)
+      await page.fill('#p', PASS)
+      await page.click('button[type=submit]')
+      await page.waitForURL((u) => !u.pathname.startsWith('/login'))
+      assert.deepEqual(await page.evaluate(() => ({ secure: window.isSecureContext, serial: 'serial' in navigator })), { secure: false, serial: false })
+      assert.equal(await count(page, tid('nav-scanner')), 1, 'the sidebar keeps the Scanner entry')
+      assert.equal(await page.getAttribute(tid('topbar-scanner'), 'href'), '/me/scanner')
+      await page.click(tid('nav-scanner'))
+      await page.waitForSelector(tid('scanner-unsupported'))
+      const said = await text(page, 'scanner-unavailable-reason')
+      assert.match(said, /^Not available over plain http:\/\/ - the browser hides serial ports on addresses without HTTPS\. Open QuickIMS at its https:\/\/ address/)
+      assert.doesNotMatch(said, /this browser has no Web Serial/)
+      await shot(page, '82-insecure-scanner')
+      await page.goto(insecureBase + '/me')
+      assert.match(await text(page, 'device-scanner-unavailable'), /Not available over plain http:\/\//)
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.locator('.bottomnav a', { hasText: 'More' }).click()
+      assert.equal(await count(page, tid('menu-scanner')), 1, 'the phone menu keeps the Scanner entry')
+      await shot(page, '83-insecure-menu')
+    })
+    await context.close()
+  } finally {
+    await browser.close()
+  }
+}
+
+// ================================================================================================
 // phone width, browsers without Web Serial
 // ================================================================================================
 async function mobileSection(browser, state) {
@@ -2378,6 +2673,9 @@ async function variantSection(browser, state, item) {
     if (want('elsewhere')) await elsewhereSection(page, item)
     await context.close()
     if (want('limited')) await limitedSection(browser, state, item)
+    if (want('ports')) await portsSection(browser, state)
+    if (want('open-error')) await openErrorSection(browser, state)
+    if (want('insecure')) await insecureSection()
     if (want('mobile')) await mobileSection(browser, state)
     if (want('unsupported')) await unsupportedSection(browser, state)
     if (process.env.VARIANT !== '0' && want('variant')) await variantSection(browser, state, item)
