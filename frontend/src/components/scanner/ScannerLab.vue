@@ -325,17 +325,17 @@ onBeforeUnmount(() => {
         <div class="field">
           <label for="lab-photo-storage">Storage character</label>
           <select id="lab-photo-storage" v-model="hwSettings.photo.storage" data-testid="lab-photo-storage">
-            <option value="!">! - temporary table (QuickIMS default)</option>
-            <option value=".">. - saved table</option>
+            <option value="!">! temporary (QuickIMS default)</option>
+            <option value=".">. saved table</option>
             <option value="">None</option>
           </select>
         </div>
         <div class="field">
           <label for="lab-photo-protocol">Transfer protocol</label>
           <select id="lab-photo-protocol" v-model="hwSettings.photo.protocol" data-testid="lab-photo-protocol">
-            <option value="2">2P - none, the USB default (QuickIMS default)</option>
-            <option value="0">0P - none (raw data)</option>
-            <option value="">No P modifier (the scanner's own setting)</option>
+            <option value="2">2P (QuickIMS default)</option>
+            <option value="0">0P raw data</option>
+            <option value="">No P (scanner setting)</option>
           </select>
         </div>
         <div class="field" style="justify-content: flex-end">

@@ -320,7 +320,8 @@ dl.props dd { margin: 0; overflow-wrap: anywhere; }
 .toast.ok { background: var(--success); color: #fff; }
 .toast.err { background: var(--danger); color: #fff; }
 .toast.warn { background: var(--warning); color: #fff; }
-.toast button { margin-left: auto; color: inherit; border-color: currentColor; }
+/* the toast's own colors: a plain .btn background would hide the label (light on white, dark on dark) */
+.toast button { margin-left: auto; color: inherit; border-color: currentColor; background: transparent; flex-shrink: 0; }
 
 /* ---------- scanning ---------- */
 .scan-flash { animation: flash 0.45s ease-out; }

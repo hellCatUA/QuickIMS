@@ -2574,7 +2574,7 @@ async function fixesSection(browser, state) {
     await page.waitForSelector(tid('sounds-savebar'))
     await page.click('nav.sidebar a[href="/items"]')
     await page.waitForURL(/\/items/)
-    await expectToast(page, /Scanner changes are not saved yet: 1 unsaved change \(Sounds\)/)
+    await expectToast(page, /1 unsaved scanner change \(Sounds\): kept until you save or discard it/)
     await page.click('.toast button:has-text("Back to scanner settings")')
     await page.waitForURL(/\/me\/scanner\?tab=sounds/)
     await page.waitForSelector(tid('sounds-savebar'))

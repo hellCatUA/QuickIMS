@@ -305,7 +305,8 @@ export function useLeaveGuard() {
     if (!tabs.length || to.path === '/me/scanner') return
     const n = tabs.reduce((sum, t) => sum + t.count, 0)
     const where = tabs.map((t) => t.label).join(', ')
-    toast(`Scanner changes are not saved yet: ${n} unsaved ${n === 1 ? 'change' : 'changes'} (${where}). They stay until you save or discard them, but a reload loses them.`, 'warn', {
+    // the plain toast colors: readable in both themes (white on the dark theme's amber is not)
+    toast(`${n} unsaved scanner ${n === 1 ? 'change' : 'changes'} (${where}): kept until you save or discard ${n === 1 ? 'it' : 'them'}.`, '', {
       duration: 9000,
       action: { label: 'Back to scanner settings', run: () => router.push({ path: '/me/scanner', query: { tab: tabs[0].id } }) },
     })

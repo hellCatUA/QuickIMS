@@ -42,7 +42,7 @@ export const PROBES = [
   { id: 'trigger', title: 'Trigger from QuickIMS', kind: 'ask', help: 'Starts a scan from QuickIMS (SYN T CR) and asks whether the scanner lit up.' },
   {
     id: 'triggerQuery', title: 'Trigger mode query (">")', kind: 'auto', experimental: true, manual: true,
-    help: 'Experimental, not part of "Run automatic tests": sends the ">" query from the User Guide\'s query list ("What is the PAP sub command", p. 240, no example) on its own, shows the raw reply, then checks that the scanner still answers other commands (the guide notes that with ">", all other commands return NAK). If it reports the trigger mode, the Scanning tab can read it.',
+    help: 'Experimental, runs only on its own: sends the ">" query of the User Guide (p. 240, no example) alone, shows the reply, then checks that other commands still work. If it reports the trigger mode, the Scanning tab shows it.',
   },
 ]
 
