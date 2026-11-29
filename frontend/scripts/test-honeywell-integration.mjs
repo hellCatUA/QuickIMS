@@ -1045,6 +1045,27 @@ async function suite(variant) {
     assert.ok(!sent(c0).some((x) => x.startsWith('IMGSNP')), 'no photo command after the cancel')
   })
 
+  // A transfer that stops for longer than the photo's stall time (4 s) and then goes on: the photo fails as
+  // incomplete, and the rest of the picture is dropped when it comes, never turned into scans. The simulated scanner
+  // answers what it got meanwhile (the in-stand sensor restore) after the picture. Run with the variants that change
+  // how a picture arrives (it takes 5 s).
+  if (!Object.keys(variant).length || variant.chunkSize || variant.imageFraming) {
+    await s(`capturePhoto: a picture that stops longer than its stall time and then comes after all is dropped, never scans`, async (t) => {
+      sim.setOpt('imageStall', { after: 300, ms: 4700 })
+      const l0 = hw.log.at(-1)
+      const e0 = sim.events.length
+      await assert.rejects(H.capturePhoto({ waitForTrigger: false, immediateTimeoutMs: 1000 }), (e) => e.code === 'incomplete')
+      sim.setOpt('imageStall', null)
+      await until(() => eventsSince(e0, 'image-stall').length === 1, 1000, 'the picture to stall')
+      await until(() => logSince(l0).some((l) => /Dropped a JPEG picture/.test(l.text)), 8000, 'the rest of the picture to be dropped')
+      await until(() => !hw.restores.TRGSSW && sim.settings.get('TRGSSW') === '1' && hw.values.TRGSSW === '1' && !hw.busy, 8000,
+        () => `the in-stand sensor back on (scanner ${sim.settings.get('TRGSSW')}, QuickIMS ${hw.values.TRGSSW}, pending ${JSON.stringify(hw.restores)})`)
+      sim.scan('AFTER-STALL')
+      await t.take(['AFTER-STALL'])
+      assert.equal((await H.command('BEPLVL?', { storage: '!' })).status, 'ack', 'commands work after the picture')
+    })
+  }
+
   await s(`sound tests: beginSoundTest / beginErrorToneTest, restore, auto restore, pagehide`, async (t) => {
     await H.readSettings(H.keysIn('sound'))
     let c0 = sim.commands.length

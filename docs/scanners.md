@@ -329,7 +329,10 @@ workflows and Free mode). At the bottom of the Sounds tab, *Play confirmations o
   10 seconds for it by default - *Wait for the picture at most*), scanner lights (p. 217), beep
   (p. 217), JPEG quality (QuickIMS 80, scanner default 50, p. 224), size full / half / third
   (p. 225-226), rotate (p. 223), auto contrast (p. 222), sharpen edges (p. 221). A picture that is
-  still arriving is not cut off at these times: it ends after 4 seconds without data.
+  still arriving is not cut off at these times: it ends after 4 seconds without data. If the rest of
+  such a picture comes after all (within 30 seconds), QuickIMS drops it too, so it never turns into
+  scans; codes read and replies to commands in the meantime still arrive (a code once the scanner has
+  been quiet for 0.4 seconds).
 - *Command sent to the scanner* shows the command, by default `IMGSNP1P1T1L1B;IMGSHP6F80J2P` (sent
   with `!`). It always names the transfer protocol: 2P = none, "the default for USB" (p. 225). The
   guide gives 3P (Hmodem, which QuickIMS cannot read) as the RS232 default and does not say which

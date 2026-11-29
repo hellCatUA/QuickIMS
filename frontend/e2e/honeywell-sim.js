@@ -16,6 +16,9 @@
 //   echoStorage     false = drop the final '.'/'!' from replies, as the guide prints them ('CBRENA0-1[ACK]')
 //   itemSeparator   text after each ',' / ';' of a reply ('\r\n' = one item per line, like the guide's cbr?. example)
 //   chunkSize       0 = each reply / scan / image in one chunk, n = chunks of n bytes; chunkGapMs = delay between chunks
+//   imageStall      null | { after, ms }: a shipped picture stops after `after` bytes for `ms` ms, then the rest
+//                   follows (a transfer that stalls - for tests of the host side; nothing the guide describes). Output
+//                   stays in order: what the scanner sends meanwhile (replies, scans) comes after the picture.
 //   latencyMs       delay before device output; replyLatencyMs overrides it for command replies (late replies)
 //   customPitch     BEPFQ1/BEPFQ2 accept any Hz in 400-9000 / 200-9000 (false: only the three presets)
 //   hostAck         the scanner knows HSTACK/HSTATO and the [ESC]x, commands (documented for the cordless 1962 only)
@@ -47,7 +50,7 @@
 //   flush(), belCount(), lastCommands(n), reset(), disconnect({ powerOff }), reconnect(), powerCycle(),
 //   setOpt(k, v), get(key, table), state(), txText(), rxText(), visible(x), note(type, detail), destroy()
 // Event types: command bel beep error-tone menu-sound scan trigger-on trigger-off trigger-timeout trigger-pull
-//   trigger-click photo reset interface power-up connect disconnect esc led junk, and from the mock port:
+//   trigger-click photo image-stall reset interface power-up connect disconnect esc led junk, and from the mock port:
 //   port-request port-open port-close port-forget signals, and from other serial devices (extraPorts):
 //   foreign-open foreign-close foreign-forget ({ index }).
 //
@@ -238,8 +241,8 @@
   }
 
   const SIM_DEFAULTS = {
-    echoPrefix: false, trailer: '', echoStorage: true, itemSeparator: '', chunkSize: 0, chunkGapMs: 0, latencyMs: 3,
-    replyLatencyMs: null, customPitch: true, hostAck: false, belBeep: true, belWithGoodReadOff: true, suffix: '\r',
+    echoPrefix: false, trailer: '', echoStorage: true, itemSeparator: '', chunkSize: 0, chunkGapMs: 0, imageStall: null,
+    latencyMs: 3, replyLatencyMs: null, customPitch: true, hostAck: false, belBeep: true, belWithGoodReadOff: true, suffix: '\r',
     imageFraming: 'raw', menuSoundOnCommand: false, bareCommands: true, respond: true, commandIdleMs: 50,
     triggerScanDelayMs: 50, captureMs: 20, photoTriggerTimeoutMs: 0, inStand: false, interfaceSwitchDelayMs: 20,
     busyWhileArmed: 'queue', infoOrder: 'text-first',
@@ -679,7 +682,16 @@
       logBytes(rxLog, bytes, { kind })
       const size = opts.chunkSize > 0 ? opts.chunkSize : bytes.length
       const lat = latency != null ? latency : opts.latencyMs
-      for (let off = 0, i = 0; off < bytes.length; off += size, i++) push({ bytes: bytes.slice(off, off + size) }, lat + i * (opts.chunkGapMs || 0))
+      const st = opts.imageStall
+      const stallAt = kind === 'image' && st && st.ms > 0 && st.after > 0 && st.after < bytes.length ? st.after : -1
+      let i = 0
+      const send = (part, delay) => {
+        for (let off = 0; off < part.length; off += size, i++) push({ bytes: part.slice(off, off + size) }, delay + i * (opts.chunkGapMs || 0))
+      }
+      if (stallAt < 0) return send(bytes, lat)
+      send(bytes.subarray(0, stallAt), lat)
+      push({ fn: () => ev('image-stall', { after: stallAt, ms: st.ms, bytes: bytes.length }) }, 0)
+      send(bytes.subarray(stallAt), lat + st.ms)
     }
     function afterOutput(fn) { push({ fn }, 0) }
     function replyLatency() { return opts.replyLatencyMs != null ? opts.replyLatencyMs : opts.latencyMs }

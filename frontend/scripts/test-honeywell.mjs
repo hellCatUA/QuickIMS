@@ -430,12 +430,24 @@ test('router: a picture outside a photo request is dropped; a scan right after i
   // the echo that trails a picture without a line end (echo after the image), then a scan at once
   t.feed(concatBytes(B('\x16\xfe\x8f\x03\x00\x00\r'), JPEG, B('IMGSNP1P1T\x06;IMGSHP6F\x06.GLUED\r')), 9)
   assert.deepEqual(t.scans, ['BEFORE', 'AFTER', 'BMP-AFTER', 'GLUED'])
-  // a picture that is cut off: bytes are dropped until the line is quiet
+  // a picture that is cut off: what comes with it is dropped. Its rest may still follow after a pause, so a scan in
+  // the pause is passed on once the line has been quiet for a moment.
   t.feed(JPEG.subarray(0, 200))
   t.feed('CUT-OFF\r')
   t.clock.advance(400)
   t.feed('NEXT\r')
+  assert.deepEqual(t.scans, ['BEFORE', 'AFTER', 'BMP-AFTER', 'GLUED'], 'held while the line is not quiet')
+  t.clock.advance(400)
   assert.deepEqual(t.scans, ['BEFORE', 'AFTER', 'BMP-AFTER', 'GLUED', 'NEXT'])
+  t.feed(JPEG.subarray(200)) // the rest after all: dropped up to its end
+  t.feed('LAST\r')
+  assert.deepEqual(t.scans, ['BEFORE', 'AFTER', 'BMP-AFTER', 'GLUED', 'NEXT', 'LAST'])
+  assert.equal(t.r.mode, 'normal')
+  // a TIFF has no end marker: dropped until the line is quiet
+  t.feed(B([0x49, 0x49, 0x2a, 0x00, 8, 0, 0, 0, 1, 2, 3]))
+  t.clock.advance(400)
+  t.feed('AFTER-TIFF\r')
+  assert.deepEqual(t.scans.at(-1), 'AFTER-TIFF')
 })
 
 test('router: expect(menu) - reply in one chunk, chunk size 1, prefix echo, CRLF trailer', async () => {
@@ -749,6 +761,115 @@ test('router: stallMs - a picture that keeps arriving is not cut off at the time
   t.feed(big.subarray(3000))
   t.clock.advance(500)
   assert.deepEqual(t.scans, [])
+})
+
+/** A JPEG with random entropy data, byte-stuffed like a real one: CR, LF, status bytes, punctuation, anything. */
+function noisyJpeg(size = 40000, seed = 11) {
+  let x = seed
+  const rnd = () => ((x = (x * 1103515245 + 12345) >>> 0) >>> 16) & 0xff
+  const out = [0xff, 0xd8, 0xff, 0xda, 0x00, 0x08, 1, 1, 0, 0, 0x3f, 0]
+  for (let i = 0; i < size; i++) {
+    const v = rnd()
+    out.push(v)
+    if (v === 0xff) out.push(0x00)
+  }
+  out.push(0xff, 0xd9)
+  return Uint8Array.from(out)
+}
+
+test('router: a picture that stops past its time-out is dropped also when its rest comes much later; scans, replies and photos in the pause work', async () => {
+  const pic = noisyJpeg()
+  assert.equal(extractImage(pic).done, true, 'the fixture is a complete picture')
+  const echo = B('IMGSNP1P1T1L1B\x06;IMGSHP6F80J2P\x06!')
+  const stoppedPhoto = async (t) => {
+    const p = t.r.expect({ kind: 'image', firstTag: 'IMGSNP', timeoutMs: 1000, stallMs: 400 })
+    t.clock.advance(500)
+    t.feed(pic.subarray(0, 4000), 64) // the trigger is pulled, the picture starts and stops
+    t.clock.advance(1000)
+    const res = await state(p)
+    assert.equal(res.status, 'timeout')
+    assert.equal(extractImage(res.bytes).done, false)
+  }
+  for (const size of [1, 7, 64, 0]) {
+    const dropped = []
+    const t = makeRouter({ onPictureDropped: (b) => dropped.push(b.length) })
+    await stoppedPhoto(t)
+    let quiet = false
+    t.r.whenQuiet(5000).then((q) => (quiet = q))
+    await tick()
+    assert.equal(quiet, true, `chunk ${size}: the picture stopped, so whenQuiet() lets a command go`)
+    t.clock.advance(6000) // a long pause, longer than the photo's stall time
+    // a scan in the pause: not part of the picture; passed on once the line is quiet
+    t.feed('SCAN-IN-PAUSE\r', size)
+    assert.deepEqual(t.scans, [], `chunk ${size}: held while the line is not quiet`)
+    t.clock.advance(400)
+    assert.deepEqual(t.scans, ['SCAN-IN-PAUSE'], `chunk ${size}`)
+    // a command in the pause (the in-stand sensor restore) gets its reply at once
+    const q = t.r.expect({ kind: 'menu', storage: '!', firstTag: 'TRGSSW', timeoutMs: 1500, items: 1 })
+    t.clock.advance(5)
+    t.feed('TRGSSW1\x06!', size)
+    const reply = await state(q)
+    assert.equal(reply.status, 'ok', `chunk ${size}: reply in the pause`)
+    assert.equal(parseReply(reply.bytes, { firstTag: 'TRGSSW' }).status, 'ack')
+    t.clock.advance(3000)
+    // the rest of the picture after all, and the echo of the photo command: dropped, never scans
+    t.feed(concatBytes(pic.subarray(4000), echo), size)
+    t.clock.advance(1000)
+    assert.deepEqual(t.scans, ['SCAN-IN-PAUSE'], `chunk ${size}: no part of the picture became a scan`)
+    assert.deepEqual(dropped, [pic.length], `chunk ${size}: the whole picture dropped once`)
+    assert.equal(t.r.mode, 'normal', `chunk ${size}`)
+    t.feed('AFTER\r', size)
+    assert.deepEqual(t.scans, ['SCAN-IN-PAUSE', 'AFTER'], `chunk ${size}: scans right away again`)
+  }
+  // the rest comes while a command waits (a scanner that answers it after the picture): no part of the picture is
+  // taken for the reply or becomes a scan, whatever the chunk size
+  for (const size of [1, 7, 64, 0]) {
+    const t = makeRouter()
+    await stoppedPhoto(t)
+    t.clock.advance(300)
+    const q = t.r.expect({ kind: 'menu', storage: '!', firstTag: 'TRGSSW', timeoutMs: 1500, items: 1 })
+    t.clock.advance(400)
+    t.feed(concatBytes(pic.subarray(4000), B('TRGSSW1\x06!')), size)
+    const r = await state(q)
+    assert.equal(r.status, 'ok', `chunk ${size}`)
+    assert.match(str(r.bytes), /^TRGSSW1\x06!?$/, `chunk ${size}: only the reply`)
+    assert.deepEqual(r.scansBefore, [], `chunk ${size}`)
+    t.clock.advance(1000)
+    assert.deepEqual(t.scans, [], `chunk ${size}: nothing of the picture became a scan`)
+    assert.equal(t.r.mode, 'normal', `chunk ${size}`)
+  }
+  // a new photo in the pause gets its own picture, not the rest of the old one
+  let t = makeRouter()
+  await stoppedPhoto(t)
+  t.clock.advance(3000)
+  const p = t.r.expect({ kind: 'image', firstTag: 'IMGSNP', timeoutMs: 10000, idleMs: 300 })
+  t.feed(concatBytes(B('IMGSNP1P0T1L1B\x06;IMGSHP6F80J2P\x06!'), JPEG), 64)
+  t.clock.advance(300)
+  const res = await state(p)
+  assert.deepEqual([res.status, res.endedBy], ['ok', 'image'])
+  assert.deepEqual([...extractImage(res.bytes).image], [...JPEG])
+  // the rest never comes: dropping ends after junkStallMs; text in the pause was passed on, scans are immediate again
+  t = makeRouter({ junkStallMs: 20000 })
+  await stoppedPhoto(t) // timed out at 1000 ms, now 1500 ms
+  t.clock.advance(10000)
+  t.feed('ABC') // a scan without suffix in the pause
+  t.clock.advance(400)
+  assert.deepEqual(t.scans, ['ABC'])
+  t.clock.advance(9000) // 20900 ms: text does not make the picture last longer
+  assert.equal(t.r.mode, 'junk', 'the rest may still come')
+  t.clock.advance(200)
+  assert.equal(t.r.mode, 'normal', 'junkStallMs without picture data')
+  t.feed('LATER\r')
+  assert.deepEqual(t.scans, ['ABC', 'LATER'])
+  // binary data in the pause is the rest of the picture, also when a text-like piece came first
+  t = makeRouter()
+  await stoppedPhoto(t)
+  t.clock.advance(2000)
+  t.feed('AB') // the picture goes on with two text-like bytes ...
+  t.feed(pic.subarray(4000, 4100)) // ... and then binary ones, without a pause
+  t.clock.advance(1000)
+  assert.deepEqual(t.scans, [], 'the text-like start of the rest is part of the picture')
+  assert.equal(t.r.mode, 'junk')
 })
 
 test('router: a late picture in front of a menu reply never leaks into scans', async () => {

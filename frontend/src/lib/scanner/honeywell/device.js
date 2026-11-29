@@ -31,7 +31,7 @@ const TRIGGER_KEY = 'qims.honeywell.triggerMode'
 const RESTORES_KEY = 'qims.honeywell.restores'
 const MAX_COMMAND = 180
 const PHOTO_STALL_MS = 4000 // a picture that stops arriving for this long is broken
-const PICTURE_DRAIN_MS = 15000 // a dropped picture may still stream in this long before a restore is sent
+const PICTURE_DRAIN_MS = 15000 // a dropped picture may still stream in this long before a restore is sent (one that stopped is not waited for)
 const LINE_WAIT_MAX_MS = 2500 // longest wait for a scan that is still arriving before a command is sent
 
 function readStore(key, fallback) {
@@ -909,7 +909,9 @@ export function capturePhoto(opts = {}) {
       if (restore !== null) {
         if (!transport.connected()) addRestores({ TRGSSW: restore }, { tests: { TRGSSW: '0' }, ...IN_STAND }) // checked at the next connection
         else {
-          await router.whenQuiet(PICTURE_DRAIN_MS) // the rest of a canceled or timed-out picture is dropped first
+          // a canceled or timed-out picture that is still arriving is dropped first; one that stopped is not waited for
+          // (its rest is still dropped if it comes, and the reply to the restore gets through)
+          await router.whenQuiet(PICTURE_DRAIN_MS)
           await restoreCore({ TRGSSW: restore }, { tests: { TRGSSW: '0' }, ...IN_STAND })
         }
       }
