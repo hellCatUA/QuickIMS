@@ -2,12 +2,15 @@
 // folder). Module state, so it survives tab switches (and leaving the page):
 //  - drafts: unsaved changes per tab, kept as a patch over the scanner's own values. "Try" sends
 //    draft values temporarily ('!', lost at power-off) and remembers what the scanner used before,
-//    so Discard, closing a test or leaving the page can put that back.
+//    so Discard, closing a test or leaving the page can put that back. Leaving the page keeps the
+//    drafts but says so (useLeaveGuard); a reload or closing the tab asks first (they would be lost).
 //  - which settings were already read from the scanner (active and saved table)
 //  - the scans that arrived while the page was open (they do not open the scan page here)
 import { computed, onBeforeUnmount, onMounted, reactive, watch } from 'vue'
+import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { onScan } from '@/lib/scanner/bus'
 import { TRIGGER_MODES, applySettings, entry, hw, readSettings, restoreAllTests, valueLabel } from '@/lib/scanner/honeywell'
+import { toast } from '@/lib/ui'
 
 const known = (v) => v !== undefined && v !== null
 
@@ -82,7 +85,7 @@ export function centeringOnScanner() {
 
 const DERIVED = {
   CENTERING: centeringOnScanner,
-  TRIGGER_MODE: () => null, // write-only: the scanner cannot report it (not documented)
+  TRIGGER_MODE: () => null, // not read back: the guide describes no way (only a '>' query without an example, p. 240)
 }
 
 /** Label of one change for the save bar. -> { key, label, fromLabel, toLabel } */
@@ -272,6 +275,43 @@ function createDraft(id) {
   })
 }
 
+// ---- unsaved drafts: say so when leaving ------------------------------------------------------------
+const DRAFT_TABS = [
+  { id: 'sounds', label: 'Sounds' },
+  { id: 'scanning', label: 'Scanning' },
+  { id: 'codes', label: 'Codes' },
+]
+/** Tabs with unsaved changes: [{ id, label, count }]. */
+export function unsavedTabs() {
+  return DRAFT_TABS.filter((t) => drafts[t.id]?.dirty).map((t) => ({ ...t, count: drafts[t.id].count }))
+}
+if (typeof window !== 'undefined' && window.addEventListener) {
+  // A reload or closing the tab loses the drafts (they live in this page only): the browser asks first.
+  window.addEventListener('beforeunload', (e) => {
+    if (!unsavedTabs().length) return
+    e.preventDefault()
+    e.returnValue = ''
+  })
+}
+
+/**
+ * In the scanner page: leaving it keeps unsaved changes for later (they survive inside QuickIMS), but a toast says
+ * so, with a way back to the tab.
+ */
+export function useLeaveGuard() {
+  const router = useRouter()
+  onBeforeRouteLeave((to) => {
+    const tabs = unsavedTabs()
+    if (!tabs.length || to.path === '/me/scanner') return
+    const n = tabs.reduce((sum, t) => sum + t.count, 0)
+    const where = tabs.map((t) => t.label).join(', ')
+    toast(`Scanner changes are not saved yet: ${n} unsaved ${n === 1 ? 'change' : 'changes'} (${where}). They stay until you save or discard them, but a reload loses them.`, 'warn', {
+      duration: 9000,
+      action: { label: 'Back to scanner settings', run: () => router.push({ path: '/me/scanner', query: { tab: tabs[0].id } }) },
+    })
+  })
+}
+
 /** Put back everything QuickIMS is trying on the scanner (all tabs and the Lab's sound tests). */
 export function restoreScanner() {
   return Promise.all([...Object.values(drafts).map((d) => d.restore()), restoreAllTests()])
@@ -358,9 +398,9 @@ export function visibleText(s) {
 // ---- sound descriptions -------------------------------------------------------------------------
 const plural = (n, word) => `${n} ${word}${Number(n) === 1 ? '' : 's'}`
 
-/** '2 beeps · 2700 Hz · normal' for good-read values (BEPBEP, BEPFQ1, BEPBIP, BEPRPT). */
+/** '2 beeps · 2700 Hz · normal' for good-read values (BEPBEP, BEPFQ1, BEPBIP, BEPRPT; BEPLED without a beep). */
 export function goodSoundText(v = {}) {
-  if (String(v.BEPBEP) === '0') return 'No beep · light only'
+  if (String(v.BEPBEP) === '0') return String(v.BEPLED) === '0' ? 'No beep · no light' : 'No beep · light only'
   if (!known(v.BEPFQ1) || !known(v.BEPRPT) || !known(v.BEPBIP)) return 'Not read yet'
   return `${plural(v.BEPRPT, 'beep')} · ${v.BEPFQ1} Hz · ${String(v.BEPBIP) === '1' ? 'short' : 'normal'}`
 }

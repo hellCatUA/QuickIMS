@@ -10,7 +10,8 @@ import {
   bel,
   buildReport,
   clearLog,
-  command,
+  consoleCommand,
+  consoleDanger,
   hw,
   hwSettings,
   labState,
@@ -34,6 +35,7 @@ const PROBE_ICONS = {
   errorTone: 'alert',
   photo: 'camera-iris',
   trigger: 'gesture-tap-button',
+  triggerQuery: 'help-circle',
 }
 // Help under a test's question, and what "do it again" repeats (for answers the user missed).
 const ASK_HINTS = {
@@ -194,25 +196,6 @@ const STATUS_TEXT = {
 }
 const STATUS_CHIP = { ack: 'ok', enq: 'warn', nak: 'warn', mixed: 'warn', timeout: 'err', disconnected: 'err', error: 'err' }
 const EXAMPLES = ['BEPLVL?', 'BEP?', 'BEPFQ1*', 'TRGSSW?', 'REVINF', 'PLGINF', 'HSTACK?']
-// Commands that change the interface or erase settings: confirm first (the serial port can vanish).
-const DANGER = [
-  { re: /^DEF(ALT|OVR)/i, why: 'resets the scanner settings (factory defaults). The scanner returns to keyboard mode and the serial port disappears.' },
-  { re: /^PAP\d/i, why: 'changes the scanner interface (PAP124 = USB keyboard). The serial port disappears and QuickIMS loses the connection.' },
-  { re: /^TRM(?!USB130(\D|$))/i, why: 'changes the scanner interface. The serial port can disappear and QuickIMS loses the connection.' },
-  { re: /^HSTACK1/i, why: 'turns on Host ACK: the scanner then waits for an answer from the computer after every scan, which QuickIMS does not send (documented for cordless scanners only).' },
-  { re: /^USBACK1/i, why: 'turns on ACK/NAK mode: the scanner then waits for an answer after every transmission, which QuickIMS does not send.' },
-]
-
-// The first dangerous part of a command ('DEFALT', 'BEPLVL2;PAP124'); queries ('PAP?') are harmless.
-function dangerOf(body) {
-  for (const part of String(body).split(';')) {
-    const p = part.trim()
-    if (!p || /[?^*]$/.test(p)) continue
-    const d = DANGER.find((x) => x.re.test(p))
-    if (d) return d
-  }
-  return null
-}
 
 async function send() {
   let body = con.body.trim()
@@ -224,12 +207,14 @@ async function send() {
     body = body.slice(0, -1)
   }
   if (!body) return
-  const danger = dangerOf(body)
-  if (danger && !(await confirmDialog('Send this command?', `${body} ${danger.why}\n\nSend it anyway?`, { confirmText: 'Send', danger: true }))) return
+  // Commands that change the interface or reset settings ask first (lab.js CONSOLE_DANGER): the serial port can vanish.
+  const danger = consoleDanger(body)
+  if (danger && !(await confirmDialog('Send this command?', `${danger.item} ${danger.why}\n\nSend it anyway?`, { confirmText: 'Send', danger: true }))) return
   con.sending = true
   const storage = con.storage
   try {
-    const r = await command(body, { storage, prefix: con.prefix })
+    // consoleCommand: what the other tabs show is read again after a change (and a query's values are kept)
+    const r = await consoleCommand(body, { storage, prefix: con.prefix })
     con.last = { body, storage, prefix: con.prefix, status: r.status, ms: r.ms, items: r.items || [], text: r.text || '', error: r.error || '' }
   } catch (e) {
     con.last = { body, storage, prefix: con.prefix, status: 'error', ms: 0, items: [], text: '', error: e?.message || String(e) }
@@ -311,7 +296,7 @@ onBeforeUnmount(() => {
           <div class="grow">
             <div class="row wrap" style="gap: 0.35rem">
               <span class="strong">{{ p.title }}</span>
-              <span class="chip tiny">{{ p.kind === 'auto' ? 'Automatic' : 'Asks you' }}</span>
+              <span class="chip tiny">{{ p.kind === 'auto' ? (p.manual ? 'Automatic, run on its own' : 'Automatic') : 'Asks you' }}</span>
               <span v-if="p.experimental" class="chip warn tiny">Experimental</span>
               <span class="chip tiny" :class="chipClass(p.id)" :data-testid="`lab-status-${p.id}`">{{ statusText(p.id) }}</span>
             </div>

@@ -291,11 +291,14 @@ export function diffSettings(current, next) {
   return out
 }
 
-// ---- trigger modes (write-only: the guide documents no query for them) ------------------
+// ---- trigger modes ----------------------------------------------------------------------------
+// The guide describes no way to read the mode back: its query list only names a '>' query, "What is the PAP sub
+// command", without an example (p. 240). The Lab tries it (readTriggerMode in device.js). serialTrigger: QuickIMS
+// can trigger the scanner in this mode (any manual trigger mode, p. 242).
 export const TRIGGER_MODES = [
   {
     id: 'PAPHHF', label: 'Manual trigger – Normal', page: 82, default: true, serialTrigger: true,
-    help: 'Scans while the trigger is pulled, until a code is read. Good speed and the longest working range. Needed when QuickIMS triggers the scanner.',
+    help: 'Scans while the trigger is pulled, until a code is read. Good speed and the longest working range.',
   },
   {
     id: 'PAPHHS', label: 'Manual trigger – Enhanced', page: 82, serialTrigger: true,

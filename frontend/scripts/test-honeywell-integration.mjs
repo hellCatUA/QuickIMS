@@ -901,6 +901,8 @@ async function suite(variant) {
       errorTone: () => assert.deepEqual([hw.caps.errorToneTest, hw.caps.errorToneDataSent], [true, false]),
       photo: () => assert.deepEqual([hw.caps.photo.format, hw.caps.photo.width, hw.caps.photo.height], ['jpeg', 32, 24]),
       trigger: () => assert.equal(hw.caps.trigger, true),
+      // the guide lists '>' without an example reply; the simulator does not know it (ENQ), and commands work after it
+      triggerQuery: () => assert.deepEqual([hw.caps.triggerQuery.status, hw.caps.triggerQuery.mode, hw.caps.triggerQuery.after], ['enq', null, 'ack']),
     }
     assert.deepEqual(H.PROBES.map((p) => p.id), Object.keys(expectCaps), 'every probe is covered')
     for (const p of H.PROBES) {
@@ -1045,6 +1047,38 @@ async function suite(variant) {
     tones.length = 0
     assert.equal(H.previewValues({ ...hw.values, BEPLVL: '0' }, 'good'), false)
     assert.deepEqual(tones, [], 'volume off: silent')
+    // Beep on BEL not read yet: the computer plays as well (a scanner with it off ignores the BELs)
+    hwSettings.feedback.mode = 'scanner'
+    sim.settings.set('BELBEP', '0')
+    sim.saved.set('BELBEP', '0')
+    delete hw.values.BELBEP
+    tones.length = 0
+    ui.feedback.ok()
+    assert.deepEqual(tones.map((x) => x.freq), [1760, 2349], 'unknown: the computer plays too')
+    // "Ask the scanner for its settings on connect" off: a scanner mode still reads Beep on BEL at connect
+    await serialMod.disconnectSerial()
+    hwSettings.autoHello = false
+    const c0 = sim.commands.length
+    assert.equal(await serialMod.connectSerial({ prompt: false }), true)
+    await until(ready, 4000, 'ready')
+    assert.deepEqual(sent(c0), ['BEPLVL?!', 'BELBEP?!'])
+    assert.equal(hw.values.BELBEP, '0')
+    tones.length = 0
+    const x0 = sim.txLog.length
+    ui.feedback.error()
+    assert.ok(tones.length > 0, 'Beep on BEL off: the computer plays')
+    await sleep(40)
+    assert.ok(!sim.txLog.slice(x0).some((x) => x.bytes.includes(0x07)), 'and no BEL is sent')
+    // reads: the camera's read sound stays on the computer in the scanner modes; the scanner's own read does not
+    sim.settings.set('BELBEP', '1')
+    hw.values.BELBEP = '1'
+    tones.length = 0
+    ui.feedback.read('camera')
+    assert.deepEqual(tones.map((x) => x.freq), [2600])
+    tones.length = 0
+    ui.feedback.read('serial')
+    assert.deepEqual(tones, [])
+    hwSettings.autoHello = true
     // back to the computer speaker and Beep on BEL off
     assert.equal(await H.setFeedbackMode('computer'), null)
     assert.equal((await H.applySettings({ BELBEP: '0' })).status, 'ack')

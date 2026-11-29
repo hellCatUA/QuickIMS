@@ -849,6 +849,18 @@ test('texts: US spelling in the app and the docs (the UI is US English only)', (
   assert.deepEqual(found, [], 'British spellings (use gray, color, center, recognize, behavior, canceled, ...)')
 })
 
+test('sounds: "Light only" turns the light on and is matched by the beep alone; the setup-code sound is the cordless 1962\'s', () => {
+  const silent = GOOD_PRESETS.find((p) => p.id === 'silent')
+  assert.deepEqual(silent.values, { BEPBEP: '0', BEPLED: '1' })
+  const base = { BEPFQ1: '2700', BEPBIP: '0', BEPRPT: '1' }
+  assert.equal(matchPreset({ ...base, BEPBEP: '0', BEPLED: '0' }, GOOD_PRESETS), 'silent', 'no Custom box for a light that is off')
+  assert.equal(matchPreset({ ...base, BEPBEP: '0', BEPLED: '1' }, GOOD_PRESETS), 'silent')
+  const double = GOOD_PRESETS.find((p) => p.id === 'double')
+  assert.match(double.help, /"2 beeps"/)
+  assert.match(double.help, /cordless 1962/)
+  assert.match(double.help, /corded 1960g it gives no description/)
+})
+
 test('sounds: presets, matchPreset, preview', () => {
   for (const p of GOOD_PRESETS) {
     for (const [k, v] of Object.entries(p.values)) assert.equal(validateValue(k, v).ok, true, `${p.id} ${k}`)
@@ -951,6 +963,8 @@ function createFakeScanner(opts = {}) {
     if (o.silent) return
     const table = storage === '.' ? saved : active
     if (/^REVINF$/i.test(body)) return send((o.echoPrefix ? '\x16M\r' : '') + o.revinf + 'REVINF\x06' + storage + o.trailer)
+    // the '>' query (p. 240) has no example in the guide: papReply stands in for whatever a scanner sends
+    if (/^PAP>$/i.test(body) && o.papReply !== undefined) return send(o.papReply + '\x06' + storage + o.trailer)
     if (body === '?') {
       // query in the Tag position: every setting of the table, ',' within a tag, ';' between tags
       const groups = new Map()
@@ -1599,6 +1613,56 @@ test('lab: an error-sound test the scanner does not end is retried until it does
   assert.equal((await t2.restore()).status, 'ack', 'restore() now reports the background success')
   assert.equal(t2.state, 'restored')
   assert.equal(fake.commands.length, n, 'without sending anything again')
+})
+
+test('lab: the console asks before every interface-changing or reset command of the guide (p. 244), not before queries', () => {
+  const ask = ['PAP_AT', 'PAPLTD', 'PAP232', 'PAPSPH', 'PAPSPT', 'PAP124', 'PAP125', 'PAP131', 'PAPRBY', 'PAPGLB', 'PAPBIO', 'PAPMAG',
+    'PAPWNX', 'PAPBTL', 'PAPWMA', 'TRMUSB134', 'TRMUSB124', 'PAPDFT', 'PAPDFT&', 'DEFALT', 'DEFOVR', 'USBSPD1', 'HSTACK1', 'USBACK1',
+    'pap_at', 'BEPLVL2;PAP124', 'PAPHHF,124', 'BEPLVL2;DEFALT']
+  for (const body of ask) assert.ok(hwMod.consoleDanger(body), `${body} asks first`)
+  assert.equal(hwMod.consoleDanger('PAPHHF,124').item, 'PAP124', 'the second item of a tag is checked with its tag')
+  assert.match(hwMod.consoleDanger('PAPDFT&').why, /defaults/)
+  assert.match(hwMod.consoleDanger('PAP_AT').why, /interface/)
+  const quiet = ['PAPHHF', 'PAPHHS', 'PAPTPR', 'PAPSPN', 'PAPSPE', 'PAP?', 'PAP>', 'PAP124?', 'DEFALT?', 'TRMUSB130', 'TRMUSB?', 'USBACK0', 'USBSPD0',
+    'BEPLVL2', 'BEP?', 'REVINF', 'HSTACK?', '?']
+  for (const body of quiet) assert.equal(hwMod.consoleDanger(body), null, `${body} is sent without asking`)
+})
+
+test('device: console commands keep the shown values current; readTriggerMode sends ">" alone', async () => {
+  let fake = await connect()
+  await hwMod.readSettings(['BELBEP', 'BEPLVL'])
+  await hwMod.readSettings(['BEPLVL'], { table: 'saved' })
+  let r = await hwMod.consoleCommand('BELBEP0', { storage: '.' })
+  assert.equal(r.status, 'ack')
+  assert.deepEqual([hw.values.BELBEP, hw.saved.BELBEP], ['0', '0'], 'a saved write is read back from both tables')
+  r = await hwMod.consoleCommand('BEPLVL1', { storage: '!' })
+  assert.deepEqual([hw.values.BEPLVL, hw.saved.BEPLVL], ['1', '3'], 'a temporary write changes only the active value')
+  fake.active.set('BEPBIP', '1')
+  await hwMod.consoleCommand('BEP?', { storage: '!' })
+  assert.equal(hw.values.BEPBIP, '1', 'what a query returned is kept')
+  await hwMod.consoleCommand('BEPLVL^', { storage: '!' })
+  assert.equal(hw.values.BEPLVL, '1', 'a default query changes nothing')
+  await hwMod.consoleCommand('BEPLVL*', { storage: '!' })
+  assert.equal(hw.values.BEPLVL, '1', 'a range query changes nothing')
+  await hwMod.consoleCommand('PAPHHS', { storage: '.' })
+  assert.equal(hw.lastTriggerMode, 'PAPHHS')
+  // with Beep on BEL now off, a confirmation goes to the computer, not to a silent scanner
+  hwSettings.feedback.mode = 'scanner'
+  assert.deepEqual(hwMod.routeFeedback('ok'), { computer: true })
+  hwSettings.feedback.mode = 'computer'
+  // the '>' query: alone, then a normal query checks that commands work
+  fake.commands.length = 0
+  let q = await hwMod.readTriggerMode()
+  assert.deepEqual(fake.commands.map((c) => c.body + c.storage), ['PAP>!', 'BEPLVL?!'])
+  assert.deepEqual([q.status, q.mode, q.after], ['enq', null, 'ack'])
+  fake = await connect({ papReply: 'PAPHHS' })
+  q = await hwMod.readTriggerMode()
+  assert.deepEqual([q.status, q.mode, q.after], ['ack', 'PAPHHS', 'ack'])
+  const res = await hwMod.runProbe('triggerQuery')
+  assert.equal(res.status, 'ok')
+  assert.match(res.summary, /reports PAPHHS \(Manual trigger – Enhanced\)/)
+  assert.equal(hw.caps.triggerQuery.mode, 'PAPHHS')
+  assert.ok(!(await hwMod.runAutoProbes()).some((x) => x.id === 'triggerQuery'), 'not part of the automatic tests')
 })
 
 test('lab: probes with scripted answers, report', async () => {

@@ -13,6 +13,7 @@ import {
   hwLog,
   photoSizeText,
   readSettings,
+  readTriggerMode,
   restoreTarget,
   restoreTemporary,
   retryRestores,
@@ -21,6 +22,7 @@ import {
   setCaps,
   trigger,
 } from './device.js'
+import { TRIGGER_MODES } from './catalog.js'
 import { visible } from './protocol.js'
 import { hwSettings } from './settings.js'
 
@@ -38,7 +40,47 @@ export const PROBES = [
   },
   { id: 'photo', title: 'Photo', kind: 'auto', help: 'Takes a small photo right away and records format, size and timing.' },
   { id: 'trigger', title: 'Trigger from QuickIMS', kind: 'ask', help: 'Starts a scan from QuickIMS (SYN T CR) and asks whether the scanner lit up.' },
+  {
+    id: 'triggerQuery', title: 'Trigger mode query (">")', kind: 'auto', experimental: true, manual: true,
+    help: 'Experimental, not part of "Run automatic tests": sends the ">" query from the User Guide\'s query list ("What is the PAP sub command", p. 240, no example) on its own, shows the raw reply, then checks that the scanner still answers other commands (the guide notes that with ">", all other commands return NAK). If it reports the trigger mode, the Scanning tab can read it.',
+  },
 ]
+
+// ---- the console's "ask first" list ----------------------------------------------------------------
+// Commands that change the interface or reset settings (the serial port can disappear), or make the scanner wait
+// for answers QuickIMS does not send. Every "Program the Interface" code of the User Guide's menu command table
+// (p. 244: PAP_AT, PAPLTD, PAP232, PAPSPH, PAPSPT, PAP124, PAP125, PAP131, PAPRBY, PAPGLB, PAPBIO, PAPMAG,
+// PAPWNX, PAPBTL, PAPWMA, TRMUSB…) except the trigger modes (PAPHHF, PAPHHS, PAPTPR, PAPSPN, PAPSPE).
+export const CONSOLE_DANGER = [
+  { re: /^DEF(ALT|OVR)/i, why: 'resets the scanner settings (defaults, User Guide p. 238). The scanner returns to keyboard mode and the serial port disappears.' },
+  { re: /^PAPDFT/i, why: 'resets settings to the custom or factory defaults (documented for cordless scanners, p. 67, 244). The scanner can return to keyboard mode and the serial port disappear.' },
+  { re: /^PAP(?!HHF|HHS|TPR|SPN|SPE)[A-Z0-9_&]{3}/i, why: 'changes the scanner interface (for example PAP124 = USB keyboard, PAP232 = RS232, User Guide p. 244). The serial port disappears and QuickIMS loses the connection.' },
+  { re: /^TRM(?!USB130(\D|$))/i, why: 'changes the scanner interface. The serial port can disappear and QuickIMS loses the connection.' },
+  { re: /^USBSPD1/i, why: 'turns on High Speed USB, which the User Guide says works only with cable CBL-500-120-S00-HS (p. 12). With another cable the connection may stop working.' },
+  { re: /^HSTACK1/i, why: 'turns on Host ACK: the scanner then waits for an answer from the computer after every scan, which QuickIMS does not send (documented for cordless scanners only).' },
+  { re: /^USBACK1/i, why: 'turns on ACK/NAK mode: the scanner then waits for an answer after every transmission, which QuickIMS does not send.' },
+]
+
+/**
+ * The first dangerous item of a console command ('DEFALT', 'BEPLVL2;PAP124', 'PAPHHF,124' = PAPHHF and PAP124),
+ * as { item, why }, or null. Queries ('PAP?', 'PAP>') are harmless.
+ */
+export function consoleDanger(body) {
+  for (const part of String(body ?? '').split(';')) {
+    let tag = ''
+    const items = part.split(',')
+    for (let i = 0; i < items.length; i++) {
+      const raw = items[i].trim()
+      if (!raw) continue
+      const full = i === 0 ? raw : tag + raw
+      if (i === 0) tag = raw.slice(0, 3)
+      if (/[?^*>]$/.test(full)) continue
+      const d = CONSOLE_DANGER.find((x) => x.re.test(full))
+      if (d) return { item: full.toUpperCase(), why: d.why }
+    }
+  }
+  return null
+}
 
 // Each probe can also be run directly: PROBES[i].run(ask) (same as runProbe(id, ask)).
 for (const p of PROBES) p.run = (ask) => runProbe(p.id, ask)
@@ -360,6 +402,19 @@ const RUNNERS = {
     }
   },
 
+  async triggerQuery() {
+    const r = await readTriggerMode()
+    if (r.status === 'disconnected') return failed('The scanner is not connected.')
+    const label = TRIGGER_MODES.find((m) => m.id === r.mode)?.label
+    setCaps({ triggerQuery: { status: r.status, mode: r.mode, reply: r.reply.slice(0, 120), after: r.after } })
+    if (r.after !== 'ack') {
+      return failed(`Reply: ${r.reply || 'none'} (${r.status}). Afterwards the scanner answered another command with ${r.after}: unplug it and plug it in again.`)
+    }
+    if (r.mode) return ok(`The scanner reports ${r.mode} (${label}). Reply: ${r.reply}. Other commands work afterwards; the Scanning tab can read the trigger mode.`)
+    if (r.status === 'enq') return ok(`Not supported (ENQ): this scanner does not know the ">" query. Reply: ${r.reply}`)
+    return ok(`No trigger mode in the reply (${r.status}): ${r.reply || 'nothing'}. Other commands work afterwards.`)
+  },
+
   async trigger(ask) {
     let scanned = null
     const off = onScan(({ value }) => (scanned = value), { allowRepeat: true })
@@ -404,10 +459,10 @@ export async function runProbe(id, ask = async () => null) {
   }
 }
 
-/** Run every automatic probe in order. -> [result] */
+/** Run every automatic probe in order (not the ones that run on their own only). -> [result] */
 export async function runAutoProbes() {
   const out = []
-  for (const p of PROBES.filter((x) => x.kind === 'auto')) out.push(await runProbe(p.id))
+  for (const p of PROBES.filter((x) => x.kind === 'auto' && !x.manual)) out.push(await runProbe(p.id))
   return out
 }
 

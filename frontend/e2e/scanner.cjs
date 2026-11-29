@@ -41,7 +41,7 @@ const GOOD_PRESETS = {
   chirp: { BEPBEP: '1', BEPFQ1: '4200', BEPBIP: '1', BEPRPT: '1' },
   low: { BEPBEP: '1', BEPFQ1: '1600', BEPBIP: '0', BEPRPT: '1' },
   triple: { BEPBEP: '1', BEPFQ1: '2700', BEPBIP: '1', BEPRPT: '3' },
-  silent: { BEPBEP: '0' },
+  silent: { BEPBEP: '0', BEPLED: '1' },
 }
 const ERROR_PRESETS = {
   razz: { BEPFQ2: '250', BEPERR: '1' },
@@ -49,6 +49,7 @@ const ERROR_PRESETS = {
   medium: { BEPFQ2: '3250', BEPERR: '1' },
   high: { BEPFQ2: '4200', BEPERR: '1' },
 }
+// sounds.js: "Light only" also turns the good-read light on (its name promises it); it is matched by BEPBEP alone
 const SCANNING_DEFAULTS = { DLYGRD: '0', DLYRRD: '750', DLY2RR: '0', TRGPTO: '5000', TRGSTO: '30000', TRGSSW: '1', SCNLED: '1', SCNAIM: '2', DECWIN: '0', DECLDI: '0', TRGPCK: '1' }
 const CODES_DEFAULTS = { QRCENA: '1', IDMENA: '1', PDFENA: '1', AZTENA: '1', MAXENA: '0', MPDENA: '0', COMENA: '0', DOTENA: '0', QRCWEB: '1', DPMENA: '0', POSTAL: '0', RMVFNC: '0' }
 const TRIGGER_MODES = ['PAPHHF', 'PAPHHS', 'PAPTPR', 'PAPSPN', 'PAPSPE']
@@ -142,6 +143,13 @@ async function openPage(browser, { viewport = { width: 1280, height: 860 }, sim 
   const page = await context.newPage()
   page.setDefaultTimeout(15000)
   watchErrors(page)
+  // Unsaved scanner changes make a reload ask first ("Leave site?"): count those prompts and leave.
+  page.beforeUnloads = 0
+  page.on('dialog', (d) => {
+    if (d.type() !== 'beforeunload') return d.dismiss().catch(() => {})
+    page.beforeUnloads++
+    return d.accept().catch(() => {})
+  })
   return { context, page }
 }
 const cookiesOnly = (state) => ({ cookies: state.cookies, origins: [] })
@@ -2425,6 +2433,166 @@ async function variantSection(browser, state, item) {
 }
 
 // ================================================================================================
+// Texts, presets, the console, leaving with unsaved changes (the scanner-fixes items of the protocol lane)
+// ================================================================================================
+const labelOf = (page, key) => page.innerText(`.field[data-setting="${key}"] > label`).then((s) => s.replace(/\s+/g, ' ').trim())
+
+async function fixesSection(browser, state) {
+  // not connected: the controls say their value was not read yet, with a space before it
+  let { context, page } = await openPage(browser, { sim: { granted: false }, storageState: cookiesOnly(state) })
+  current = page
+  await step('fixes: "(not read yet)" after a label, with a space (select, pill, number and checkbox settings)', async () => {
+    await page.goto(BASE + '/me/scanner?tab=sounds')
+    await page.waitForSelector('.field[data-setting="BEPLVL"]')
+    assert.equal(await labelOf(page, 'BEPLVL'), 'Good-read beep volume (not read yet)')
+    assert.equal(await labelOf(page, 'BEPFQ2'), 'Error pitch (not read yet)')
+    assert.equal(await labelOf(page, 'BEPERR'), 'Error beeps (not read yet)')
+    await page.click(tid('tab-scanning'))
+    await page.waitForSelector('.field[data-setting="SCNAIM"]')
+    assert.equal(await labelOf(page, 'SCNAIM'), 'Aimer (not read yet)')
+    assert.equal(await labelOf(page, 'DLYGRD'), 'Good read delay (ms) (not read yet)')
+    assert.match((await page.innerText('.field[data-setting="SCNLED"] label')).replace(/\s+/g, ' '), /Illumination lights \(not read yet\)/)
+  })
+  await context.close()
+  ;({ context, page } = await openPage(browser, { sim: { granted: true }, storageState: cookiesOnly(state) }))
+  current = page
+
+  await step('fixes: Scanning tab - trigger mode texts follow the guide (p. 240, 242, 89, 91)', async () => {
+    await fresh(page, '/me/scanner?tab=scanning')
+    const help = await text(page, 'trigger-mode-help')
+    assert.doesNotMatch(help, /no query is documented/)
+    assert.match(help, /either manual trigger mode \(User Guide p\. 242\)/)
+    assert.match(help, /"What is the PAP sub command", without an example - p\. 240/)
+    assert.doesNotMatch(await text(page, 'trigger-mode-PAPHHF'), /Needed/)
+    assert.match(await text(page, 'trigger-mode-instand'), /stream while it is in the stand and use the manual trigger out of it \(p\. 91\)/)
+    assert.equal(await count(page, tid('trigger-mode-read')), 0, 'not read: the Lab has not found that the ">" query works')
+  })
+
+  await step('fixes: Codes tab - prefix/suffix not read back, the suffix setting by its label', async () => {
+    await openTab(page, 'codes')
+    assert.match(await text(page, 'codes-data-format-help'), /QuickIMS does not read the prefix or suffix back \(the User Guide shows no example for it\)/)
+    await page.click(tid('data-clear-suffix'))
+    const dlg = await page.innerText('.modal[role=alertdialog]')
+    assert.match(dlg, /"End a scan without CR after \(ms\)" on the Connection tab/)
+    assert.doesNotMatch(dlg, /Idle flush/)
+    await answerDialog(page, false)
+  })
+
+  await step('fixes: Sounds - "Light only" with the light off says so; picking it turns the light on; setup-code sound source', async () => {
+    await S.run(page, () => {
+      for (const t of [window.__qimsSim.settings, window.__qimsSim.saved]) {
+        t.set('BEPBEP', '0')
+        t.set('BEPLED', '0')
+      }
+    })
+    await openTab(page, 'sounds')
+    await page.click(tid('scanner-refresh')) // read both tables again
+    await settle(page)
+    await waitText(page, 'good-summary', /^No beep · no light$/)
+    assert.equal(await pressed(page, 'good-preset-silent'), true, 'matched by the beep alone (no Custom box)')
+    assert.match(await text(page, 'good-preset-silent'), /No beep · no light/)
+    assert.equal(await count(page, tid('good-custom')), 0)
+    await page.click(tid('good-preset-silent')) // "Light only" promises the light
+    await waitText(page, 'good-summary', /^No beep · light only$/)
+    await page.click(tid('sounds-save'))
+    await page.waitForSelector(tid('sounds-savebar'), { state: 'detached' })
+    await settle(page)
+    await expectSaved(page, { BEPBEP: '0', BEPLED: '1' })
+    await page.click(tid('good-preset-double'))
+    assert.match(await page.innerText(tid('good-section')), /"2 beeps" for a successful menu change, p\. 42\), without pitch or length; for the corded 1960g it gives no description/)
+    await page.click(tid('good-preset-standard'))
+    await page.click(tid('sounds-save'))
+    await page.waitForSelector(tid('sounds-savebar'), { state: 'detached' })
+    await settle(page)
+    await expectSaved(page, { BEPBEP: '1', BEPLED: '1', BEPRPT: '1' })
+  })
+
+  await step('fixes: This device → Feedback is about the computer; the scanner card says what changes its beeps', async () => {
+    await page.selectOption(tid('confirm-mode'), 'scanner')
+    await page.waitForFunction(() => window.__qimsSim.saved.get('BELBEP') === '1')
+    assert.match(await page.innerText(`${tid('confirm-card')} .help`), /This device → Feedback → Computer sounds does not change these beeps/)
+    await page.click('nav.sidebar a[href="/me"]')
+    await page.waitForSelector(tid('device-feedback-sound'))
+    assert.equal((await page.innerText('label[for="device-feedback-sound"]')).trim(), 'Computer sounds')
+    assert.match(await text(page, 'device-feedback-scanner-help'), /For this computer's speaker only\. Beeps that QuickIMS plays on a USB Serial scanner are set in Scanner settings → Sounds → QuickIMS confirmation on the scanner/)
+    await page.click(`${tid('device-feedback-scanner-help')} a`)
+    await page.waitForURL(/\/me\/scanner\?tab=sounds/)
+    await page.waitForSelector(tid('confirm-mode'))
+    await page.selectOption(tid('confirm-mode'), 'computer')
+  })
+
+  await step('fixes: console - every interface or reset code asks first; a change shows on the other tabs', async () => {
+    await openTab(page, 'lab')
+    for (const body of ['PAP_AT', 'PAPSPH', 'PAPDFT&', 'PAPHHF,124', 'USBSPD1']) {
+      await page.fill(tid('console-input'), body)
+      const t = Date.now()
+      await page.click(tid('console-send'))
+      await answerDialog(page, false, /Send this command/)
+      await sleep(150)
+      assert.deepEqual(await S.since(page, t), [], `${body} not sent`)
+    }
+    // console writes update what the tabs show: Beep on BEL off -> the confirmations go to the computer
+    await openTab(page, 'sounds')
+    await page.selectOption(tid('confirm-mode'), 'scanner')
+    await page.waitForFunction(() => window.__qimsSim.saved.get('BELBEP') === '1')
+    await openTab(page, 'lab')
+    await consoleSend(page, 'BELBEP0', '.')
+    await waitText(page, 'console-status', /ACK/)
+    await consoleSend(page, 'BEPLVL0', '.')
+    await openTab(page, 'sounds')
+    await waitText(page, 'confirm-bel-state', /Off/)
+    const n = await tones(page)
+    const t = Date.now()
+    await page.click(tid('confirm-test-ok'))
+    await sleep(400)
+    assert.ok((await tones(page)) > n, 'Beep on BEL off: the computer plays the confirmation')
+    assert.equal((await S.events(page, 'bel', t)).length, 0)
+    assert.equal(await pressed(page, 'sound-volume-0'), true, 'the volume set in the console is shown')
+    await page.click(tid('sound-volume-3'))
+    await page.waitForSelector(tid('sounds-savebar'))
+    await page.click(tid('sounds-save'))
+    await page.waitForSelector(tid('sounds-savebar'), { state: 'detached' })
+    await page.click(tid('confirm-bel-on'))
+    await page.waitForFunction(() => window.__qimsSim.saved.get('BELBEP') === '1')
+    await page.selectOption(tid('confirm-mode'), 'computer')
+    await settle(page)
+  })
+
+  await step('fixes: Lab - the ">" trigger mode query runs on its own and reports what came back', async () => {
+    await openTab(page, 'lab')
+    assert.match(await page.innerText(tid('lab-row-triggerQuery')), /Experimental/)
+    const t = Date.now()
+    await page.click(tid('lab-probe-triggerQuery'))
+    await waitLab(page, 'triggerQuery', 'Done')
+    assert.deepEqual(await S.since(page, t), ['PAP>!', 'BEPLVL?!'], 'the query alone, then a check that commands still work')
+    assert.match(await text(page, 'lab-summary-triggerQuery'), /Not supported \(ENQ\)/)
+  })
+
+  await step('fixes: leaving the page with unsaved changes says so; a reload asks first', async () => {
+    await openTab(page, 'sounds')
+    await page.click(tid('good-preset-double'))
+    await page.waitForSelector(tid('sounds-savebar'))
+    await page.click('nav.sidebar a[href="/items"]')
+    await page.waitForURL(/\/items/)
+    await expectToast(page, /Scanner changes are not saved yet: 1 unsaved change \(Sounds\)/)
+    await page.click('.toast button:has-text("Back to scanner settings")')
+    await page.waitForURL(/\/me\/scanner\?tab=sounds/)
+    await page.waitForSelector(tid('sounds-savebar'))
+    assert.equal(await pressed(page, 'good-preset-double'), true, 'the draft is still there')
+    const before = page.beforeUnloads
+    await page.reload()
+    await waitReady(page)
+    assert.equal(page.beforeUnloads, before + 1, 'the browser asked before the reload')
+    await settle(page)
+    // without changes: no question
+    await page.reload()
+    await waitReady(page)
+    assert.equal(page.beforeUnloads, before + 1)
+  })
+  await context.close()
+}
+
+// ================================================================================================
 ;(async () => {
   const browser = await chromium.launch()
   const started = Date.now()
@@ -2454,6 +2622,7 @@ async function variantSection(browser, state, item) {
     if (want('limited')) await limitedSection(browser, state, item)
     if (want('mobile')) await mobileSection(browser, state)
     if (want('unsupported')) await unsupportedSection(browser, state)
+    if (want('fixes')) await fixesSection(browser, state)
     if (process.env.VARIANT !== '0' && want('variant')) await variantSection(browser, state, item)
   } catch (e) {
     results.push({ name: 'run', ok: false, error: e })

@@ -102,7 +102,7 @@ const pickError = (p) => d.setMany(p.values)
 function preview(values, kind) {
   const v = { ...eff.value, ...values }
   if (previewValues(v, kind)) return
-  if (kind === 'good' && String(v.BEPBEP) === '0') toast('Light only - this sound has no beep')
+  if (kind === 'good' && String(v.BEPBEP) === '0') toast(String(v.BEPLED) === '0' ? 'No beep and no light - this gives no good-read sound or light' : 'Light only - this sound has no beep')
   else if (String(v.BEPLVL) === '0') toast('The volume is Off')
   else toast('This browser cannot play sounds', 'warn')
 }
@@ -344,7 +344,7 @@ const panelSummary = computed(() => {
           <button type="button" class="tile-main" :data-testid="`good-preset-${p.id}`" :aria-pressed="goodSelected === p.id" :disabled="off('BEPBEP')" @click="pickGood(p)">
             <span class="tile-title">{{ title(p) }}</span>
             <span v-if="tagline(p)" class="tile-tag"><Icon name="star" size="sm" /> {{ tagline(p) }}</span>
-            <span class="tile-sub">{{ goodSoundText(p.values) }}</span>
+            <span class="tile-sub">{{ goodSoundText(goodSelected === p.id ? { ...p.values, BEPLED: eff.BEPLED } : p.values) }}</span>
             <span v-if="goodSaved === p.id" class="chip ok tiny">On the scanner</span>
           </button>
           <button type="button" class="btn ghost small icon-only tile-play" :data-testid="`good-preview-${p.id}`" :title="`Preview ${title(p)} on this computer (approximate)`" @click="preview(p.values, 'good')">

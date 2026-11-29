@@ -136,8 +136,13 @@ const testSound = ref('ok')
       <h2>Feedback</h2>
       <div class="form-grid two">
         <div class="field">
-          <label>Sounds</label>
-          <select v-model="fb.sound"><option value="all">All</option><option value="errors">Errors only</option><option value="off">Off</option></select>
+          <label for="device-feedback-sound">Computer sounds</label>
+          <select id="device-feedback-sound" v-model="fb.sound" data-testid="device-feedback-sound"><option value="all">All</option><option value="errors">Errors only</option><option value="off">Off</option></select>
+          <span v-if="serial.supported" class="help" data-testid="device-feedback-scanner-help">
+            For this computer's speaker only. Beeps that QuickIMS plays on a USB Serial scanner are set in
+            <RouterLink to="/me/scanner?tab=sounds">Scanner settings → Sounds → QuickIMS confirmation on the scanner</RouterLink>
+            (0 beeps = none).
+          </span>
         </div>
         <div class="field" style="justify-content: flex-end"><label class="check"><input v-model="fb.vibrate" type="checkbox" /> Vibrate (Android; not iPhone, not inside frames)</label></div>
       </div>

@@ -584,6 +584,59 @@ async function retryCore({ check = false } = {}) {
   return { status: left().length ? r.status : 'ack', left: left() }
 }
 
+// ---- the Lab console ------------------------------------------------------------------------------
+/** Items of a command body: [{ tag, sub, data, key, query: '?'|'^'|'*'|'>'|'' }] ('BEP?' -> one item, sub '?'). */
+export function commandItems(body) {
+  const out = []
+  for (const part of String(body ?? '').split(';')) {
+    let tag = ''
+    part.split(',').forEach((raw, i) => {
+      const t = raw.trim().toUpperCase()
+      if (!t) return
+      let sub
+      let data
+      if (i === 0) {
+        tag = t.slice(0, 3)
+        sub = t.slice(3, 6)
+        data = t.slice(6)
+      } else {
+        sub = t.slice(0, 3)
+        data = t.slice(3)
+      }
+      const q = /[?^*>]$/.exec(tag.length < 3 ? tag : sub.length < 3 ? sub : data)
+      out.push({ tag, sub, data, key: tag + sub, query: q ? q[0] : '' })
+    })
+  }
+  return out
+}
+
+/**
+ * A command typed in the Lab console: like command(), and afterwards what QuickIMS shows stays true. Values a '?'
+ * query returned go to the table it read ('!' active, '.' saved); settings a command changed are read again from
+ * both tables (the other tabs and the confirmation beeps use them). Defaults ('^') and ranges ('*') change nothing.
+ * Only settings QuickIMS shows or has read are read again. -> command result
+ */
+export function consoleCommand(body, opts = {}) {
+  return enqueue(opts.label || String(body), async () => {
+    const r = await exec(body, opts)
+    if (!['ack', 'mixed', 'nak', 'enq'].includes(r.status)) return r
+    const items = commandItems(r.body)
+    const target = r.storage === '!' ? hw.values : r.storage === '.' ? hw.saved : null
+    if (target && items.some((it) => it.query === '?')) {
+      for (const it of r.items) if (it.status === 'ack' && it.sub && /^[A-Z0-9_]{6}$/.test(it.tag + it.sub) && !/[?^*>]/.test(it.data)) target[it.tag + it.sub] = it.data
+    }
+    const tracked = (k) => !!BY_KEY[k] || k in hw.values || k in hw.saved
+    const written = [...new Set(items.filter((it) => !it.query && it.key.length === 6 && tracked(it.key)).map((it) => it.key))]
+    if (written.length) {
+      await readCore(written, 'active')
+      await readCore(written, 'saved')
+    }
+    const mode = items.length === 1 && !items[0].query ? items[0].key + items[0].data : ''
+    if (r.status === 'ack' && TRIGGER_MODE_IDS.includes(mode)) setLastTriggerMode(mode)
+    return r
+  })
+}
+
 /**
  * Every setting of a table ('?' in the Tag position): saved ('.') or active ('!').
  * -> { status, items, lines: ['BEPBEP=1', …], text (one KEY=value per line), raw, ms }
@@ -612,6 +665,27 @@ export function factoryReset() {
     if (steps.length === FACTORY_RESET.length && ['ack', 'disconnected'].includes(last)) setLastTriggerMode(TRIGGER_MODES.find((m) => m.default)?.id)
     else if (steps.length === FACTORY_RESET.length && last === 'timeout') setLastTriggerMode(null)
     return { status, steps }
+  })
+}
+
+// ---- trigger mode query ------------------------------------------------------------------------
+/**
+ * Ask for the trigger mode with the '>' query: the guide's query list names it "What is the PAP sub command" without
+ * an example and notes "When using the >, all other commands will return NAK" (User Guide p. 240). So it is sent as
+ * a command of its own ('PAP>!'), and a normal query (BEPLVL?) checks afterwards that the scanner answers again.
+ * -> { status, mode: a TRIGGER_MODES id the reply names, or null; reply: the raw reply (visible); after: the
+ *    status of the check }
+ */
+export function readTriggerMode() {
+  return enqueue('Reading the trigger mode', async () => {
+    const r = await exec('PAP>', { storage: '!', firstTag: 'PAP', kind: 'menu' })
+    const reply = visible(r.raw)
+    const named = /PAP(HHF|HHS|TPR|SPN|SPE)/i.exec(r.raw ? Array.from(r.raw, (c) => String.fromCharCode(c)).join('') : '')
+    const mode = r.status === 'ack' && named ? `PAP${named[1].toUpperCase()}` : null
+    if (r.status === 'disconnected') return { status: r.status, mode: null, reply, after: 'disconnected' }
+    const check = await exec('BEPLVL?', { storage: '!', firstTag: 'BEPLVL' })
+    if (check.status !== 'ack') hwLog('error', `After the ">" query the scanner answered BEPLVL? with ${check.status}`)
+    return { status: r.status, mode, reply, after: check.status }
   })
 }
 
