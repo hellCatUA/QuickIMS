@@ -125,10 +125,16 @@ complete (100 ms) and how long to wait for an answer to a command (1500 ms).
 - **Test on the scanner** sends a draft **temporarily** (`!`, the volatile table: lost at power-off,
   p. 240). Closing the test, *Discard*, *Disconnect* or leaving the page puts the previous values
   back.
+- Drafts stay when you leave the page (a toast says so, with *Back to scanner settings*). They live
+  in the open page only: a reload or closing the tab asks first.
 - **Save to scanner** stores it **permanently** (`.`, the non-volatile table: kept through a power
   cycle, p. 240).
 - If the scanner runs temporary values that differ from its saved ones (for example after a test
   that could not be undone), the bar says so and offers *Use saved* or *Save them*.
+- A test value the scanner did not confirm putting back (no answer) is not forgotten: QuickIMS keeps
+  it in the browser, says so (a toast, and a notice on the Sounds, Scanning or Photo tab with *Try
+  again now*) and sends it again - a few seconds later, after a late picture and at the next
+  connection, where it first checks that the scanner still has the test value.
 - Everything that clears prefixes or suffixes, changes the interface or resets the scanner asks
   first. A setting the scanner answers with ENQ ("invalid Tag or SubTag", p. 241) is grayed out.
 - *Reload from scanner* (top of the page) reads everything again.
@@ -142,10 +148,11 @@ complete (100 ms) and how long to wait for an answer to a command (1500 ms).
   *Short high chirp* (4200 Hz, short), *Low beep* (1600 Hz), *Three short beeps*, *Light only (no
   beep)* - or *Custom*: pitch 1600 / 2700 / 4200 Hz or your own value (400-9000 Hz), normal or short,
   1-9 beeps (p. 79-80). Plus the green good-read light on or off (p. 80).
-  - The User Guide describes the sound of a programming (setup) code only as "2 Beeps" for a
-    successful menu change (indicator table, p. 42), without pitch or length. The closest
-    documented setting is two good-read beeps (*Number of Beeps – Good Read*, p. 80), hence *Double
-    beep*. Compare by ear with *Test on the scanner*.
+  - The User Guide describes the sound of a programming (setup) code only for the cordless 1962:
+    "2 Beeps" for a successful menu change (indicator table in the chapter *Cordless System
+    Operation*, p. 42), without pitch or length. For the corded 1960g it gives no description. The
+    closest documented setting is two good-read beeps (*Number of Beeps – Good Read*, p. 80), hence
+    *Double beep*. Compare by ear with *Test on the scanner*.
   - Pitches other than the three presets are only hinted at by the command table ("min 400 Hz" /
     "max 9000 Hz", p. 254). The Lab test *Custom beep pitch* checks your scanner; if it refuses
     them, the own-value field is hidden.
@@ -164,10 +171,15 @@ complete (100 ms) and how long to wait for an answer to a command (1500 ms).
   transmitted" (p. 145-146). That a scan counts as not matching when no data format is defined at
   all is an assumption - the Lab test *Error sound test* checks it. For the test QuickIMS also turns
   *Data Format Non-Match Error Tone* on (p. 146-147), and it puts both settings back, at the latest
-  after 20 seconds (*Start again* repeats the test). If the scanner ever keeps rejecting every scan
-  with the error sound, unplug it and plug it in again - the test values are temporary.
-- *Light only* turns off just the good-read beep: "All error and menu beeps are still audible"
-  (p. 78).
+  after 20 seconds (*Start again* repeats the test). The panel says *back to normal* only once the
+  scanner confirmed that; otherwise it says *Not ended* with *Try again now*, and QuickIMS keeps
+  sending it (see [How changes reach the scanner](#how-changes-reach-the-scanner)). If the scanner
+  ever keeps rejecting every scan with the error sound, unplug it and plug it in again - the test
+  values are temporary. The panel also shows the good-read volume: the guide names the volume for the
+  good-read beep only (p. 79), so whether it changes the error sound is not documented.
+- *Light only (no beep)* turns the good-read beep off and the good-read light on: "All error and
+  menu beeps are still audible" (p. 78). With both the beep and the light off the tab says *No beep ·
+  no light*.
 - **Restore Honeywell defaults** saves the factory sounds right away (*Beep on BEL* is not changed).
 
 ### QuickIMS confirmations on the scanner
@@ -181,8 +193,13 @@ workflows and Free mode). At the bottom of the Sounds tab, *Play confirmations o
   turns *Beep on BEL* on (saved).
 - Beeps per event (0-5 each, with a *Test* button): *Scan accepted* 1, *Needs attention* 2, *Scan
   rejected* 3, *Every scan* 0; 150 ms between beeps.
-- Without a ready COM scanner QuickIMS uses the computer speaker. The *Sounds* setting under *This
-  device* → *Feedback* only concerns the computer speaker.
+- Without a ready COM scanner, or while the scanner's *Beep on BEL* is off as far as QuickIMS last
+  read it (for example after a factory reset), QuickIMS plays its confirmations on the computer
+  speaker; while it has not read *Beep on BEL* yet, it plays them on both. With *Ask the scanner for
+  its settings on connect* off, a scanner mode still reads *Beep on BEL* at connect. The camera's
+  own read sound stays on the computer.
+- *Computer sounds* under *This device* → *Feedback* (All / Errors only / Off) concerns the computer
+  speaker only, not these scanner beeps - set those here (0 beeps = none). Both pages say so.
 - *Turn off the scanner's own good-read beep* (saved, `BEPBEP0`) leaves the confirmations to
   QuickIMS. Error and menu beeps stay; when QuickIMS is not open, good reads are silent.
 - Which tone a BEL plays, and whether it still sounds with the good-read beep off, is not
@@ -192,9 +209,14 @@ workflows and Free mode). At the bottom of the Sounds tab, *Play confirmations o
 
 - **Trigger mode:** *Manual trigger – Normal* (factory default) or *– Enhanced* (p. 82),
   *Presentation* (hands-free; needs enough room light, p. 85), *Streaming presentation – Normal* or
-  *– Enhanced* (p. 91). The guide documents no way to read the mode back (its query list only names
-  a `>` query, "What is the PAP sub command", without an example, p. 240), so QuickIMS shows the
-  mode it set last (*Last set by QuickIMS*).
+  *– Enhanced* (p. 91). QuickIMS can trigger the scanner in either manual trigger mode (p. 242).
+  The guide documents no way to read the mode back (its query list only names a `>` query, "What is
+  the PAP sub command", without an example, p. 240), so QuickIMS shows the mode it set last (*Last
+  set by QuickIMS*). The Lab test *Trigger mode query* tries the `>` query; where it reports the
+  mode, the tab reads it too (*Reported by the scanner*, *Ask the scanner*).
+- With the in-stand sensor on (factory default, p. 89), choosing a streaming mode and then a manual
+  mode makes the scanner stream while it is in the stand and use the manual trigger out of it
+  (*Streaming Presentation In-Stand*, p. 91). *Last set by QuickIMS* shows only the last mode sent.
 - **Reading:** illumination lights (p. 95), aimer (p. 96), poor-quality 1D reading (p. 89),
   centering window (p. 98) and *Single code centering* - the scanner reads the code closest to the
   center of the image, useful when codes are close together, e.g. on a sheet of labels (p. 97).
@@ -215,7 +237,9 @@ workflows and Free mode). At the bottom of the Sounds tab, *Play confirmations o
 - **Data format** (sent right away, after a confirmation, because they clear other prefixes or
   suffixes): *Add CR suffix* (p. 125), *Remove all suffixes* (p. 126), *AIM ID prefix on* (p. 124;
   the AIM ID tells QuickIMS the symbology, which helps to recognize GS1 data, and QuickIMS removes it
-  from the scanned text) and *AIM ID prefix off* (removes all prefixes, p. 125).
+  from the scanned text) and *AIM ID prefix off* (removes all prefixes, p. 125). QuickIMS does not
+  read the prefix or suffix back (the guide shows no example for it), so the tab shows the result of
+  the last command.
 
 ### Photos from the scanner
 
@@ -225,15 +249,23 @@ workflows and Free mode). At the bottom of the Sounds tab, *Play confirmations o
   `scanner-YYYYMMDD-HHMMSS.jpg`), *Retake* or *Save to this device*. Codes read while the window is
   open are ignored.
 - The **Photo** tab holds the options. They are stored in this browser and sent with each photo
-  command; imaging options apply to one picture only (p. 215), so nothing in the scanner changes
-  for good. Wait for the trigger (at most 1 minute by default; off = the picture is taken at once,
-  p. 217), scanner lights (p. 217), beep (p. 217), JPEG quality (QuickIMS 80, scanner default 50,
-  p. 224), size full / half / third (p. 225-226), rotate (p. 223), auto contrast (p. 222), sharpen
-  edges (p. 221). *Command sent to the scanner* shows the command, by default
-  `IMGSNP1P1T1L1B;IMGSHP6F80J`. *Take a test photo* shows the picture with its format, size in
-  pixels, KB and time.
+  command; imaging options apply to one picture only (p. 215), and the command ends with `!`, the
+  volatile table (p. 240), so the scanner's saved settings are not written. Wait for the trigger (at
+  most 1 minute by default; off = the picture is taken at once, p. 217, and QuickIMS waits at most
+  10 seconds for it by default - *Wait for the picture at most*), scanner lights (p. 217), beep
+  (p. 217), JPEG quality (QuickIMS 80, scanner default 50, p. 224), size full / half / third
+  (p. 225-226), rotate (p. 223), auto contrast (p. 222), sharpen edges (p. 221). A picture that is
+  still arriving is not cut off at these times: it ends after 4 seconds without data.
+- *Command sent to the scanner* shows the command, by default `IMGSNP1P1T1L1B;IMGSHP6F80J2P` (sent
+  with `!`). It always names the transfer protocol: 2P = none, "the default for USB" (p. 225). The
+  guide gives 3P (Hmodem, which QuickIMS cannot read) as the RS232 default and does not say which
+  default applies in USB Serial mode, which emulates an RS232 port. *Take a test photo* shows the
+  picture with its format (grayscale or color as the JPEG itself says), size in pixels, file size
+  and time.
 - In a stand "you must set the In-Stand Sensor Mode to Off in order to take images" (p. 215):
-  QuickIMS turns it off temporarily for each photo and back on afterwards.
+  QuickIMS turns it off temporarily for each photo and back on afterwards. If the scanner does not
+  confirm that (for example while it still waits for the trigger of a canceled photo), the Photo and
+  Scanning tabs show a notice and QuickIMS turns it back on once the scanner answers.
 
 ### Remote trigger
 
@@ -249,8 +281,9 @@ workflows and Free mode). At the bottom of the Sounds tab, *Play confirmations o
 The User Guide leaves several things open. The Lab finds them out on your scanner and puts back
 everything it changes. Results are stored in this browser per scanner serial number, and the other
 tabs use them (for example to hide the own-pitch field). *Run automatic tests* runs the five
-automatic tests; the others ask you what you heard or saw. *Copy report* / *Download report*
-collect the scanner's identity, the results, its settings and the last log lines for support.
+automatic tests; the others ask you what you heard or saw, and the experimental *Trigger mode
+query* runs only on its own. *Copy report* / *Download report* collect the scanner's identity, the
+results, its settings and the last log lines for support.
 
 | Test | Kind | Finds out |
 | --- | --- | --- |
@@ -264,13 +297,17 @@ collect the scanner's identity, the results, its settings and the last log lines
 | Error sound test (experimental) | asks you | whether the data-format trick plays the error sound |
 | Photo | automatic | format, size, transfer time and first/last bytes of a small photo |
 | Trigger from QuickIMS | asks you | whether `SYN T CR` makes the scanner light up |
+| Trigger mode query (experimental) | automatic, on its own | whether the `>` query (p. 240, no example) reports the trigger mode; sent alone (the guide: "When using the >, all other commands will return NAK"), then a normal query checks that commands work |
 
-The tab also has *Photo command (troubleshooting)* - storage character, transfer protocol (`2P` or
-`0P`, p. 225) and the `SYN M CR` prefix, for when the photo test fails - and a **Console** that sends
-one menu command and shows the raw reply and a live log (hex view, download). Queries: `?` current
-value, `^` default, `*` range (p. 240); ending with `!` reads the active settings, with `.` the
-saved ones. Commands that reset the scanner, change its interface, or turn on Host ACK or ACK/NAK
-mode ask first.
+The tab also has *Photo command (troubleshooting)* - storage character (`!` by default, `.` or
+none), transfer protocol (`2P` by default, `0P`, or no P modifier, p. 225) and the `SYN M CR`
+prefix, for when the photo test fails - and a **Console** that sends one menu command and shows the
+raw reply and a live log (hex view, download). Queries: `?` current value, `^` default, `*` range
+(p. 240); ending with `!` reads the active settings, with `.` the saved ones. What a command changes
+is read back, so the other tabs show it. These ask first: resets (`DEFALT`, `DEFOVR`, `PAPDFT`,
+`PAPDFT&`), every interface code of the menu command table (*Program the Interface*, p. 244, such as
+`PAP_AT`, `PAP124`, `PAPSPH` or `TRMUSB134`; not the trigger modes), *High Speed USB* (`USBSPD1`,
+which needs a special cable, p. 12), Host ACK and ACK/NAK mode.
 
 ### Advanced: profiles and maintenance
 
@@ -300,13 +337,15 @@ your real one.
 | --- | --- | --- |
 | Do menu commands work over USB Serial? | The serial-command chapter asks for an RS232 interface (p. 239); USB Serial emulates an RS232 COM port (p. 12); serial triggering is allowed in USB Serial (p. 84) | *Check connection*; Lab *Commands and replies* |
 | How is a reply framed? | The command is echoed with ACK/ENQ/NAK before each punctuation mark (p. 241). Not said: whether `SYN M CR` is repeated or CR/LF follows; the one-item examples show no final "." (p. 241-242) | Accepts every variant; Lab *Commands and replies* |
-| What does *Show Software Revision* print? | "the current software revision, unit serial number, and other product information" (p. 235), no example | Reads "Name: value" lines; Lab *Scanner information* |
+| What does *Show Software Revision* print? | "the current software revision, unit serial number, and other product information" (p. 235), no example; whether the text comes before or after the echo is not said | Reads "Name: value" lines in either order; Lab *Scanner information* |
 | Other pitches than the presets? | Only "min 400 Hz" / "max 9000 Hz" (error: "min 200 Hz") in the command table (p. 254) | Lab *Custom beep pitch* |
-| What does a programming code sound like? | "2 Beeps" for a successful menu change (p. 42); no pitch or length | Preset *Double beep*; Lab *Setup-code sound on commands* |
+| What does a programming code sound like? | Only for the cordless 1962: "2 Beeps" for a successful menu change (p. 42, chapter *Cordless System Operation*); no pitch or length; nothing for the corded 1960g | Preset *Double beep*; Lab *Setup-code sound on commands* |
 | Which tone does a BEL play? Also with the good-read beep off? | Beeps on every BEL (p. 78), tone not described; with the good-read beep off: "All error and menu beeps are still audible" (p. 78) | Lab *Beep on BEL* and *BEL with the good-read beep off* |
 | Can the computer play the error sound? | No command; *Data Format Required* rejects non-matching data with the error tone (p. 145-146) | Experimental error test; Lab *Error sound test* |
-| Can the trigger mode be read back? | No query described; only a `>` query, "What is the PAP sub command" (p. 240) | Shows the mode QuickIMS set last |
+| Can the trigger mode be read back? | No example; only a `>` query, "What is the PAP sub command" (p. 240) | Shows the mode QuickIMS set last; Lab *Trigger mode query* tries `>` |
 | How is a picture sent? | Commands and options (p. 215-226); the byte layout of the reply is not described | Asks for JPEG and finds it in any framing; Lab *Photo* |
+| Which transfer protocol in USB Serial mode? | 2P "default for USB", 3P (Hmodem) "default for RS232" (p. 225) | Always sends 2P |
+| Does the scanner answer other commands while a photo waits for its trigger? | Not described: 1T "waits for a trigger press" (p. 217) | A restore without an answer is kept and sent again |
 | Host ACK on a corded 1960g? | Documented for cordless systems only (p. 73-75) | Lab *Host acknowledgment*; never turned on |
 | Text encoding of scans over USB Serial? | Not described | Automatic (UTF-8, else Windows-1252), selectable |
 | ACK/NAK mode over USB? | Only the On/Off codes (p. 12) | Shown on the Connection tab, with *Turn off* |
@@ -328,15 +367,18 @@ your real one.
   Web Serial. (MDN's compatibility data lists Web Serial in Firefox from version 151; QuickIMS has
   not been tried with it.)
 - **One program or tab at a time** owns the port; close EZConfig or a terminal program first.
-- **The trigger mode cannot be read** from the scanner (see above).
+- **The trigger mode is not read back** (see above), except where the Lab found that the `>` query
+  reports it.
 - **A photo that waits for the trigger cannot be canceled on the scanner** - the guide documents no
   way to. After *Cancel* the scanner may still take a picture at the next trigger pull; QuickIMS
-  ignores it - pull the trigger again to read the code.
+  ignores it - pull the trigger again to read the code. Until then the scanner may not answer
+  commands either (not documented): QuickIMS turns the in-stand sensor back on once it answers.
 - **Scans during a long transfer can be lost:** a scan that arrives while a photo or a long reply
   (full settings dump, software revision) is coming in cannot be told apart from it. Scan again.
 - **Temporary values last until power-off.** If the browser is closed during a test, QuickIMS tries
-  to put the previous values back; unplugging the scanner always clears them, and the save bar shows
-  *The scanner is using temporary values* when QuickIMS finds some.
+  to put the previous values back, and what the scanner did not confirm is checked again at the next
+  connection; unplugging the scanner always clears them, and the save bar shows *The scanner is using
+  temporary values* when QuickIMS finds some.
 - **The full settings dump is not a backup** - use a settings profile.
 
 ### Troubleshooting
@@ -375,7 +417,8 @@ your real one.
   (keyboard mode / HID)*). Its confirmations go back to the computer speaker; the COM options stay
   stored in the browser for next time.
 - **Back to USB Serial:** Windows driver first, then the *USB Serial* code (p. 12), *Connect* and
-  *Prepare scanner for QuickIMS*.
+  *Prepare scanner for QuickIMS*. A factory reset also turns *Beep on BEL* off: choosing *Scanner
+  beeps from QuickIMS* or *Both* again turns it back on.
 
 ## Camera
 
