@@ -190,7 +190,7 @@ const STATUS_TEXT = {
   timeout: 'No reply',
   disconnected: 'Not connected',
   error: 'Could not send',
-  cancelled: 'Cancelled',
+  cancelled: 'Canceled',
 }
 const STATUS_CHIP = { ack: 'ok', enq: 'warn', nak: 'warn', mixed: 'warn', timeout: 'err', disconnected: 'err', error: 'err' }
 const EXAMPLES = ['BEPLVL?', 'BEP?', 'BEPFQ1*', 'TRGSSW?', 'REVINF', 'PLGINF', 'HSTACK?']

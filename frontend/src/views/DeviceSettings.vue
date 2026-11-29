@@ -78,7 +78,7 @@ const testSound = ref('ok')
 
     <div class="card">
       <h2>Barcode scanner (keyboard mode / HID)</h2>
-      <p class="small muted">Honeywell and most scanners type like a keyboard. QuickIMS recognises their fast typing anywhere on the page, also with a Ukrainian/Russian keyboard layout active.</p>
+      <p class="small muted">Honeywell and most scanners type like a keyboard. QuickIMS recognizes their fast typing anywhere on the page, also with a Ukrainian/Russian keyboard layout active.</p>
       <label class="check mb"><input v-model="scanSettings.wedge" type="checkbox" /> Listen for scanner input</label>
       <div class="form-grid two">
         <div class="field">

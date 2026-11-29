@@ -249,7 +249,7 @@ export function createRouter({
   }
 
   // ---- stray pictures ---------------------------------------------------------------------
-  // A picture outside a photo request (late, or after a cancelled capture) is dropped. When its
+  // A picture outside a photo request (late, or after a canceled capture) is dropped. When its
   // format is known, normal operation resumes right after its last byte; otherwise (or when it
   // is cut off) after junkIdleMs without data.
   function enterJunk(reason, bytes = null) {
@@ -635,7 +635,7 @@ export function createRouter({
     settle({ status: 'cancelled', bytes, endedBy: 'cancel' })
     if (kind === 'image') {
       // Part of the picture already here: drop the rest of it as it streams in. A picture that
-      // comes later (e.g. after the trigger) is recognised by its magic bytes in normal mode.
+      // comes later (e.g. after the trigger) is recognized by its magic bytes in normal mode.
       if (bytes.length && imageMagicIndex(bytes) >= 0) enterJunk('', bytes)
     } else if (kind === 'menu' && bytes.length) processDetached(bytes)
     return true

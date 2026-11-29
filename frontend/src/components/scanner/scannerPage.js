@@ -319,7 +319,7 @@ export const STATUS_TEXT = {
   timeout: 'no reply from the scanner',
   disconnected: 'the scanner is not connected',
   error: 'could not be sent',
-  cancelled: 'cancelled',
+  cancelled: 'canceled',
 }
 
 /** Text for the keys of an applySettings() result that were not accepted, or '' when all were. */

@@ -4,7 +4,7 @@
 import { reactive } from 'vue'
 import { onScan } from '../bus.js'
 import { serial } from '../serial.js'
-import { applySettings, bel, capturePhoto, command, hw, hwLog, readSettings, revinf, setCaps, trigger } from './device.js'
+import { applySettings, bel, capturePhoto, command, hw, hwLog, photoSizeText, readSettings, revinf, setCaps, trigger } from './device.js'
 import { visible } from './protocol.js'
 import { hwSettings } from './settings.js'
 
@@ -296,11 +296,12 @@ const RUNNERS = {
   async photo() {
     try {
       const p = await capturePhoto({ waitForTrigger: false, size: 'half', quality: 50 })
-      if (p.cancelled) return skipped('Cancelled')
-      setCaps({ photo: { format: p.format, width: p.width, height: p.height, bytes: p.bytes, ms: p.ms, rawHead: p.rawHead, rawTail: p.rawTail } })
+      if (p.cancelled) return skipped('Canceled')
+      setCaps({ photo: { format: p.format, width: p.width, height: p.height, components: p.components, bytes: p.bytes, ms: p.ms, rawHead: p.rawHead, rawTail: p.rawTail } })
       if (labState.photoUrl && typeof URL !== 'undefined' && URL.revokeObjectURL) URL.revokeObjectURL(labState.photoUrl)
       labState.photoUrl = p.url
-      return ok(`${p.format.toUpperCase()} ${p.width} × ${p.height}, ${Math.round(p.bytes / 1024)} KB in ${p.ms} ms`)
+      const color = p.components === 1 ? ' (grayscale)' : p.components === 3 ? ' (color)' : ''
+      return ok(`${p.format.toUpperCase()} ${p.width} × ${p.height}${color}, ${photoSizeText(p.bytes)} in ${p.ms} ms`)
     } catch (e) {
       setCaps({ photo: { error: e.message, code: e.code || '', rawHead: e.rawHead || '', rawTail: e.rawTail || '' } })
       return failed(e.message)

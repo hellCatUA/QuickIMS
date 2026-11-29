@@ -1277,7 +1277,8 @@ async function photoNow(page) {
   const img = await lastShipped(page, t)
   assert.equal(img.format, 'jpeg')
   const info = await text(page, 'photo-test-info')
-  assert.match(info, /JPEG/)
+  assert.match(info, /JPEG \(grayscale\)/, 'the color depth comes from the picture (the simulator sends a grayscale JPEG)')
+  assert.match(info, /\d+ (bytes|KB)/)
   assert.match(info, new RegExp(`${img.width} × ${img.height} pixels`))
   assert.equal(await page.$eval(tid('photo-test-image'), (el) => el.naturalWidth), img.width, 'the picture decodes')
 }
@@ -1358,7 +1359,7 @@ async function photoSection(page) {
     await page.click(tid('photo-test'))
     await waitArmed(page, t)
     await page.click(tid('photo-cancel'))
-    await page.waitForFunction(() => /Cancelled/.test(document.body.innerText))
+    await page.waitForFunction(() => /Canceled/.test(document.body.innerText))
     await page.waitForFunction(() => window.__qimsSim.settings.get('TRGSSW') === '1', null, { timeout: 5000 })
     assert.equal(await page.isDisabled(tid('photo-test')), false)
     // the scanner may still be waiting: the late picture is ignored
@@ -1487,7 +1488,8 @@ async function labAuto(page) {
   assert.match(await text(page, 'lab-summary-identity'), new RegExp(`${id.productName} · S/N ${id.serial}`))
   assert.match(await text(page, 'lab-summary-customPitch'), /accepted/)
   assert.match(await text(page, 'lab-summary-hostAck'), /Not supported/)
-  assert.match(await text(page, 'lab-summary-photo'), /JPEG \d+ × \d+/)
+  assert.match(await text(page, 'lab-summary-photo'), /JPEG \d+ × \d+ \(grayscale\), \d+ (bytes|KB) in/)
+  assert.doesNotMatch(await text(page, 'lab-summary-photo'), /\b0 KB\b/)
   await page.waitForSelector(tid('lab-photo-image'))
   await expectActive(page, { BEPFQ1: '2700', BEPFQ2: '250' }, 'pitches restored -')
 }

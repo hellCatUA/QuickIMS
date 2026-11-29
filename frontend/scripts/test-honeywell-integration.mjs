@@ -867,6 +867,12 @@ async function suite(variant) {
       assert.equal(asked.length > 0, p.kind === 'ask', `${p.id} asks questions only when it is an 'ask' probe`)
       expectCaps[p.id]()
       if (p.id === 'trigger') assert.match(r.summary, /It read: LAB-TRIGGER-1/)
+      if (p.id === 'photo') {
+        // the simulator's half-size picture is a few hundred bytes: never "0 KB"; the color depth comes from the JPEG
+        assert.match(r.summary, /^JPEG 32 × 24 \(grayscale\), \d+ (bytes|KB) in \d+ ms$/)
+        assert.doesNotMatch(r.summary, /\b0 KB\b/)
+        assert.equal(hw.caps.photo.components, 1)
+      }
     }
     assert.equal(H.labState.running, null)
     assert.deepEqual(tables(), before, 'every probe restored what it changed')

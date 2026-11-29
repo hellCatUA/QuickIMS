@@ -191,7 +191,7 @@ async function discard() {
             <span v-if="centering === null" class="muted tiny">(not read yet)</span>
           </label>
           <span class="help">
-            Reads only the code right under the centre of the aimer - useful where many codes are close together, e.g. on a sheet of labels.
+            Reads only the code right under the center of the aimer - useful where many codes are close together, e.g. on a sheet of labels.
             Sets the centering window to 49-51 % (User Guide p. 97); off turns the centering window off.
           </span>
         </div>

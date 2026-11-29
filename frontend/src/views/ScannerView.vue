@@ -374,7 +374,7 @@ onBeforeUnmount(() => {
           </dl>
           <div v-if="usbAck === '1'" class="notice warn small mt mb0">
             <Icon name="alert-outline" size="sm" />
-            <span>ACK/NAK mode is on (User Guide p. 12; its behaviour is not described there). QuickIMS does not answer scans with ACK/NAK - if scans stop or repeat, turn it off.</span>
+            <span>ACK/NAK mode is on (User Guide p. 12; its behavior is not described there). QuickIMS does not answer scans with ACK/NAK - if scans stop or repeat, turn it off.</span>
           </div>
         </section>
 

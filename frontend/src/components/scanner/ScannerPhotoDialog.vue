@@ -1,7 +1,7 @@
 <script>
 // Helpers shared with the Photo tab (ScannerPhotoSettings.vue).
 
-// After a cancelled or timed-out "wait for the trigger" photo. The User Guide documents no way to
+// After a canceled or timed-out "wait for the trigger" photo. The User Guide documents no way to
 // cancel it (p. 217), so the scanner may still take a picture on the next trigger pull.
 export const STILL_WAITING =
   'The scanner may still be waiting for its trigger. If your next trigger pull does not read a code, pull it again - QuickIMS ignores that picture.'
@@ -24,6 +24,11 @@ export function photoErrorMessage(err, { waitForTrigger = false, timeoutMs = 600
   }
 }
 
+/** 'grayscale' / 'color' from the picture's own header (capturePhoto().components), '' when not known. */
+export function photoColorText(photo) {
+  return photo?.components === 1 ? 'grayscale' : photo?.components === 3 ? 'color' : ''
+}
+
 /** File name for a scanner photo: scanner-YYYYMMDD-HHMMSS.jpg (local time). */
 export function photoFileName(format = 'jpeg', date = new Date()) {
   const d = date instanceof Date && !Number.isNaN(date.getTime()) ? date : new Date()
@@ -42,7 +47,7 @@ import Icon from '@/components/Icon.vue'
 import Modal from '@/components/Modal.vue'
 import { net } from '@/lib/api'
 import { onScan } from '@/lib/scanner/bus'
-import { cancelCapture, capturePhoto, hw, hwSettings } from '@/lib/scanner/honeywell'
+import { cancelCapture, capturePhoto, hw, hwSettings, photoSizeText } from '@/lib/scanner/honeywell'
 import { downloadBlob, toast } from '@/lib/ui'
 
 const props = defineProps({
@@ -75,7 +80,7 @@ const details = computed(() => {
   const p = photo.value
   if (!p) return ''
   const size = p.width && p.height ? `${p.width} × ${p.height}` : 'size unknown'
-  return `${String(p.format || '').toUpperCase()} · ${size} · ${Math.max(1, Math.round(p.bytes / 1024))} KB · greyscale`
+  return [String(p.format || '').toUpperCase(), size, photoSizeText(p.bytes), photoColorText(p)].filter(Boolean).join(' · ')
 })
 
 function dropPhoto() {
@@ -109,7 +114,7 @@ async function take() {
     }
     if (p.cancelled) {
       phase.value = 'failed'
-      error.value = 'The photo was cancelled.'
+      error.value = 'The photo was canceled.'
       return
     }
     photo.value = p
@@ -127,7 +132,7 @@ function cancel() {
   if (phase.value === 'uploading') return // the result is on its way; the dialog closes by itself
   if (phase.value === 'capturing') {
     cancelCapture()
-    if (waiting.value && !receiving.value) toast(`Photo cancelled. ${STILL_WAITING}`, '', { duration: 7000 })
+    if (waiting.value && !receiving.value) toast(`Photo canceled. ${STILL_WAITING}`, '', { duration: 7000 })
   }
   emit('close')
 }

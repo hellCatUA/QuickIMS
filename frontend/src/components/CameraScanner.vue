@@ -149,12 +149,12 @@ function handle(codes, w, h) {
     hit.value = false
     return
   }
-  // Prefer the code closest to the centre of the frame.
-  const centre = (c) => {
+  // Prefer the code closest to the center of the frame.
+  const center = (c) => {
     const b = c.boundingBox || { x: 0, y: 0, width: w, height: h }
     return Math.hypot(b.x + b.width / 2 - w / 2, b.y + b.height / 2 - h / 2)
   }
-  const best = [...codes].sort((a, b) => centre(a) - centre(b))[0]
+  const best = [...codes].sort((a, b) => center(a) - center(b))[0]
   const value = best.rawValue
   if (!value) return
   hit.value = true

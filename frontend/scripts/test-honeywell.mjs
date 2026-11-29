@@ -3,6 +3,7 @@
 // 2. device.js, feedback.js, lab.js against a small fake scanner defined below (real timers,
 //    short time-outs). Plain node:assert, no framework, no network, no browser.
 import assert from 'node:assert/strict'
+import { readFileSync, readdirSync } from 'node:fs'
 import { register } from 'node:module'
 import {
   ACK, BEL, CR, ENQ, LF, NAK, SYN, TRIGGER_OFF, TRIGGER_ON,
@@ -217,6 +218,7 @@ test('extractImage: JPEG (real Pillow file) with surrounding framing', () => {
     assert.equal(img.height, 12, name)
     assert.deepEqual([...img.image], [...JPEG], name)
     assert.equal(img.end - img.start, JPEG.length, name)
+    assert.equal(img.components, 1, `${name}: the grayscale fixture has one color component`)
   }
   const partial = extractImage(concatBytes(pre, JPEG.subarray(0, 200)))
   assert.equal(partial.done, false)
@@ -231,6 +233,7 @@ test('extractImage: progressive JPEG and a COM segment containing FF D9', () => 
   assert.equal(prog.width, 20)
   assert.equal(prog.height, 10)
   assert.equal(prog.image.length, JPEG_PROG_20x10.length)
+  assert.equal(prog.components, 3, 'the RGB fixture has three color components')
   const com = new Uint8Array(JPEG_COMMENT_8x8)
   const at = com.findIndex((b, i) => b === 0xff && com[i + 1] === 0xd9)
   assert.ok(at > 0 && at < com.length - 2, 'fixture has FF D9 inside the comment')
@@ -255,6 +258,7 @@ test('extractImage: BMP (bottom-up and top-down) and TIFF', () => {
   assert.equal(img.done, false)
   img = extractImage(makeBmp(7, 3, { topDown: true }))
   assert.equal(img.height, 3)
+  assert.equal(img.components, null, 'a BMP: color depth not read')
   assert.equal(extractImage(B('BM12345 a scan')).format, null)
   const tif = extractImage(B('II*\x00\x08\x00\x00\x00rest'))
   assert.equal(tif.format, 'tiff')
@@ -729,6 +733,39 @@ test('catalog: validateValue, valueLabel, diff and profiles', () => {
   assert.equal(bad.invalid[0].key, 'BEPLVL')
   assert.ok(parseProfile('not json').error)
   assert.equal(Object.keys(defaultsOf(keysIn('codes'))).length, keysIn('codes').length)
+})
+
+test('texts: US spelling in the app and the docs (the UI is US English only)', () => {
+  // British forms that slipped in before; status keys and identifiers such as 'cancelled' stay as they are.
+  const BRITISH = /\b\w*(grey|colour|centre|recognis|behaviour|cancell|millimetre|organis|favourit|licence)\w*/i
+  const KEYS = [/['"]cancelled['"]/g, /\.cancelled\b/g, /\bcancelled\s*[:(]/g, /\bconst cancelled\b/g, /\b[a-z]\w*Cancelled\b/g]
+  const root = new URL('../', import.meta.url)
+  const files = []
+  const walk = (dir) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const f = new URL(e.name + (e.isDirectory() ? '/' : ''), dir)
+      if (e.isDirectory()) walk(f)
+      else if (/\.(vue|js)$/.test(e.name)) files.push(f)
+    }
+  }
+  walk(new URL('src/', root))
+  for (const doc of readdirSync(new URL('../docs/', root))) if (doc.endsWith('.md')) files.push(new URL(`../docs/${doc}`, root))
+  const found = []
+  for (const f of files) {
+    const code = !f.pathname.endsWith('.md')
+    readFileSync(f, 'utf8').split('\n').forEach((line, i) => {
+      let t = line
+      if (code) {
+        if (/^\s*(\*|\/\*)/.test(t)) return // comment lines
+        t = t.replace(/(^|[^:'"`\w])\/\/.*$/, '$1') // line comments (not the // of a URL)
+        for (const re of KEYS) t = t.replace(re, '')
+      }
+      const m = BRITISH.exec(t)
+      if (m) found.push(`${f.pathname.split('/frontend/').pop()}:${i + 1}: ${m[0]}`)
+    })
+  }
+  assert.ok(files.length > 50, 'the app sources were found')
+  assert.deepEqual(found, [], 'British spellings (use gray, color, center, recognize, behavior, canceled, ...)')
 })
 
 test('sounds: presets, matchPreset, preview', () => {

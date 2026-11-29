@@ -90,7 +90,7 @@ export const CATALOG = [
     help: `The scanner beeps every time it receives a BEL character - this is how QuickIMS makes the scanner beep. Which tone it plays is ${NOT_DOCUMENTED}.`,
   },
 
-  // ---- scanning behaviour --------------------------------------------------------------
+  // ---- scanning behavior ---------------------------------------------------------------
   {
     key: 'DLYGRD', group: 'scanning', type: 'int', unit: 'ms', label: 'Good read delay', default: '0', page: 81, min: 0, max: 30000,
     presets: [
@@ -240,7 +240,7 @@ export function defaultsOf(keys = ALL_KEYS) {
 }
 
 /**
- * Check a value for a catalog key. -> { ok, value (normalised string), error }
+ * Check a value for a catalog key. -> { ok, value (normalized string), error }
  * Unknown keys are accepted when the value is plain data (no punctuation, query characters).
  */
 export function validateValue(key, value) {

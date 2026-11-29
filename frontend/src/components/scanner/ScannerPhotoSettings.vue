@@ -5,9 +5,9 @@
 // (User Guide p. 215), so nothing in the scanner is changed permanently.
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import Icon from '@/components/Icon.vue'
-import { HW_DEFAULTS, cancelCapture, capturePhoto, hw, hwSettings, photoBody } from '@/lib/scanner/honeywell'
+import { HW_DEFAULTS, cancelCapture, capturePhoto, hw, hwSettings, photoBody, photoSizeText } from '@/lib/scanner/honeywell'
 import { confirmDialog, downloadBlob } from '@/lib/ui'
-import { STILL_WAITING, photoErrorMessage, photoFileName } from './ScannerPhotoDialog.vue'
+import { STILL_WAITING, photoColorText, photoErrorMessage, photoFileName } from './ScannerPhotoDialog.vue'
 
 const TIMEOUTS = [
   { value: 15000, label: '15 seconds' },
@@ -63,7 +63,7 @@ async function takeTest() {
       return
     }
     if (p.cancelled) {
-      test.note = wait && !(hw.photo.received > 0) ? `Cancelled. ${STILL_WAITING}` : 'Cancelled.'
+      test.note = wait && !(hw.photo.received > 0) ? `Canceled. ${STILL_WAITING}` : 'Canceled.'
       return
     }
     test.photo = p
@@ -105,9 +105,9 @@ onBeforeUnmount(() => {
       <div class="card-head"><h2>Photos from the scanner</h2><Icon name="camera-iris" class="muted" /></div>
       <p class="small">
         The scanner can take a photo of a label or a device and QuickIMS attaches it to an item or location
-        (<strong>From scanner</strong> under Photos &amp; documents). Photos are <strong>greyscale only</strong>, up to
-        1280 × 1080 pixels (about 1.4 megapixels; take a test photo to see what this scanner really sends). Hold the
-        scanner 10-15 cm (4-6 in) from the label (User Guide p. 216).
+        (<strong>From scanner</strong> under Photos &amp; documents). The User Guide documents only <strong>grayscale</strong>
+        (and black-and-white) pictures (p. 220-221), up to 1280 × 1080 pixels (about 1.4 megapixels; take a test photo to see
+        what this scanner really sends). Hold the scanner 10-15 cm (4-6 in) from the label (User Guide p. 216).
       </p>
       <p v-if="hwSettings.photo.waitForTrigger" class="small">
         With <strong>Wait for the trigger</strong> on, QuickIMS asks for a photo and the scanner takes it when you
@@ -127,7 +127,7 @@ onBeforeUnmount(() => {
         </div>
         <div class="field">
           <label class="check"><input v-model="hwSettings.photo.lights" type="checkbox" data-testid="photo-lights" /> Scanner lights on</label>
-          <span class="help">Best when hand-held. Off uses room light only, which is better for glossy or colour documents in a stand (User Guide p. 217).</span>
+          <span class="help">On is preferred when the scanner is hand-held; off (room light only) for color documents such as ID cards, especially in a stand (User Guide p. 217).</span>
         </div>
         <div class="field">
           <label class="check"><input v-model="hwSettings.photo.beep" type="checkbox" data-testid="photo-beep" /> Beep when the photo is taken</label>
@@ -161,7 +161,7 @@ onBeforeUnmount(() => {
         </div>
         <div class="field">
           <label class="check"><input v-model="hwSettings.photo.autoContrast" type="checkbox" data-testid="photo-contrast" /> Auto contrast</label>
-          <span class="help">Stretches the grey levels for more contrast (histogram stretch, User Guide p. 222).</span>
+          <span class="help">Stretches the gray levels for more contrast (histogram stretch, User Guide p. 222).</span>
         </div>
         <div class="field">
           <label class="check"><input v-model="hwSettings.photo.sharpen" type="checkbox" data-testid="photo-sharpen" /> Sharpen edges</label>
@@ -208,9 +208,9 @@ onBeforeUnmount(() => {
           <img :src="test.photo.url" alt="Test photo from the scanner" data-testid="photo-test-image" style="max-height: 360px; border-radius: var(--radius-sm)" />
         </div>
         <dl class="props mt" data-testid="photo-test-info">
-          <dt>Format</dt><dd>{{ String(test.photo.format || '').toUpperCase() }} (greyscale)</dd>
+          <dt>Format</dt><dd>{{ String(test.photo.format || '').toUpperCase() }}<template v-if="photoColorText(test.photo)"> ({{ photoColorText(test.photo) }})</template></dd>
           <dt>Size</dt><dd>{{ test.photo.width && test.photo.height ? `${test.photo.width} × ${test.photo.height} pixels` : 'unknown' }}</dd>
-          <dt>File</dt><dd>{{ Math.max(1, Math.round(test.photo.bytes / 1024)) }} KB</dd>
+          <dt>File</dt><dd>{{ photoSizeText(test.photo.bytes) }}</dd>
           <dt>Time</dt><dd>{{ test.photo.ms }} ms<span v-if="test.waiting" class="muted small"> (including the wait for the trigger)</span></dd>
         </dl>
       </div>

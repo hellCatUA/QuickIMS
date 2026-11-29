@@ -233,7 +233,7 @@ async function exec(body, { storage = '.', kind, timeoutMs, firstTag, prefix = t
     if (r.status === 'timeout') hwLog('error', `No reply after ${r.ms} ms${r.bytes.length ? `; received ${short(r.bytes)}` : ''}`, r.bytes)
     else hwLog('info', `Command ${r.status}`)
     if (kind === 'image' && r.bytes.length) {
-      // what did arrive: part of a picture, or a refusal the router could not recognise in time
+      // what did arrive: part of a picture, or a refusal the router could not recognize in time
       const { img, parsed } = pictureParts()
       return { ...res, status: r.status, items: parsed.items, text: parsed.text, prefixEchoed: parsed.prefixEchoed, image: img }
     }
@@ -355,7 +355,7 @@ export function splitCommands(changes, max = MAX_COMMAND) {
   return out
 }
 
-function normaliseChanges(changes) {
+function normalizeChanges(changes) {
   const norm = {}
   for (const [k, v] of Object.entries(changes || {})) {
     const key = String(k).toUpperCase()
@@ -367,7 +367,7 @@ function normaliseChanges(changes) {
 }
 
 async function applyCore(changes, temporary = false) {
-  const norm = normaliseChanges(changes)
+  const norm = normalizeChanges(changes)
   const storage = temporary ? '!' : '.'
   const perKey = {}
   for (const { body, keys } of splitCommands(norm)) {
@@ -561,6 +561,12 @@ export function photoBody(opts = {}) {
   return s
 }
 
+/** Size of a picture for the UI: '411 bytes' below 1 KB, otherwise '23 KB'. */
+export function photoSizeText(bytes) {
+  const n = Math.max(0, Math.round(Number(bytes) || 0))
+  return n < 1024 ? `${n} bytes` : `${Math.round(n / 1024)} KB`
+}
+
 let photoCancelled = false
 function photoError(message, code, extra = {}) {
   return Object.assign(new Error(message), { code }, extra)
@@ -568,7 +574,8 @@ function photoError(message, code, extra = {}) {
 
 /**
  * Take a picture with the scanner and receive it.
- * -> { blob, url, format, width, height, bytes, ms, rawHead, rawTail, image, command, reply }
+ * -> { blob, url, format, width, height, components, bytes, ms, rawHead, rawTail, image, command, reply }
+ *    (components: 1 = grayscale, 3 = color, null = not known; read from the JPEG frame header)
  *    or { cancelled: true } after cancelCapture().
  * Throws Error('No picture received') (code 'timeout' / 'incomplete' / 'disconnected') or
  * Error('The scanner refused the photo command') (code 'refused').
@@ -630,6 +637,7 @@ export function capturePhoto(opts = {}) {
         format: img.format,
         width: img.width,
         height: img.height,
+        components: img.components ?? null,
         bytes: image.length,
         ms: r.ms,
         rawHead,

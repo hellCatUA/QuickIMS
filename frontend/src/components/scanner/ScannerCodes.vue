@@ -58,7 +58,7 @@ const DATA_ACTIONS = [
   {
     id: 'aimIdOn', testid: 'data-aim-on', icon: 'identifier', button: 'AIM ID prefix on',
     title: 'Send the AIM ID before every scan?',
-    message: 'The AIM ID (for example ]C1, ]d2, ]Q3) tells QuickIMS the symbology, which helps to recognise GS1 data. QuickIMS removes it from the scanned text. This clears every other prefix programmed on the scanner and is saved on the scanner (User Guide p. 124).',
+    message: 'The AIM ID (for example ]C1, ]d2, ]Q3) tells QuickIMS the symbology, which helps to recognize GS1 data. QuickIMS removes it from the scanned text. This clears every other prefix programmed on the scanner and is saved on the scanner (User Guide p. 124).',
     confirm: 'Turn on',
   },
   {
