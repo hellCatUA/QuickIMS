@@ -259,14 +259,18 @@ await step('serial.js: Permissions Policy, prompt needs a click, cancelled promp
   await assert.rejects(serialMod.writeSerial(Uint8Array.of(0x07)), /Scanner not connected/)
   sim.granted = false
   assert.equal(await serialMod.connectSerial({ prompt: false }), false, 'no permission and no prompt')
-  // the prompt without a click is refused by the browser
+  // the prompt without a click is refused by the browser: plain words, the browser's text in the details
   assert.equal(await serialMod.connectSerial({ prompt: true }), false)
-  assert.match(serial.error, /user gesture/i)
-  // the user closes the port chooser
+  assert.match(serial.error, /click Connect again/i)
+  assert.equal(serial.problem.kind, 'blocked')
+  assert.match(serial.problem.details, /^SecurityError: .*user gesture/i)
+  // the user closes the port chooser (Honeywell devices only): "Show all ports" is offered
   userActive = true
   sim.setOpt('requestPortCancel', true)
   assert.equal(await serialMod.connectSerial(), false)
   assert.equal(serial.error, 'No port selected.')
+  assert.equal(serial.problem.kind, 'not-picked')
+  assert.equal(serial.problem.showAll, true)
   sim.setOpt('requestPortCancel', false)
   assert.equal(await serialMod.connectSerial(), true, serial.error)
   userActive = false
@@ -278,6 +282,235 @@ await step('serial.js: Permissions Policy, prompt needs a click, cancelled promp
   assert.deepEqual(states, [false, true], 'no calls after unsubscribing')
   assert.equal(await serialMod.connectSerial({ prompt: false }), true, 'granted now: no prompt needed')
   await until(ready, 4000, 'ready')
+})
+
+// =================================================================================================
+// Which port (lane S1): the port picked last opens, not the first one the browser allowed; "Choose
+// another port…" (Honeywell devices only), "Show all ports", "Forget this port"; a replug opens the
+// 'connect' event's port. Buffers, errors in plain words, the dead port after an unplug.
+// =================================================================================================
+const PORT_KEY = 'qims.serial.port'
+const storedPort = () => JSON.parse(localStorage.getItem(PORT_KEY) || 'null')
+
+await step('serial.js: the port picked last opens, not the first allowed one; choose, show all, forget; replug', async () => {
+  await serialMod.disconnectSerial()
+  await until(() => hw.status === 'disconnected' && !serial.connecting, 3000, 'the port to close')
+  // a USB-UART cable allowed earlier, listed by the browser before the scanner; it never answers
+  const cable = sim.addForeignPort({ usbVendorId: 0x10c4, usbProductId: 0xea60, granted: true })
+  try {
+    // pickPort(): the stored ids first, else a Honeywell port, else - nothing stored yet - the only allowed port
+    const scannerIds = { usbVendorId: 0x0c2e, usbProductId: 0x0b61 }
+    const cableIds = { usbVendorId: 0x10c4, usbProductId: 0xea60 }
+    assert.equal(serialMod.pickPort([cable, sim.port], cableIds), cable)
+    assert.equal(serialMod.pickPort([cable, sim.port], scannerIds), sim.port)
+    assert.equal(serialMod.pickPort([cable, sim.port], undefined), sim.port, 'nothing stored: the Honeywell port')
+    assert.equal(serialMod.pickPort([cable], undefined), cable, 'nothing stored, one allowed port (picked with an older QuickIMS)')
+    assert.equal(serialMod.pickPort([cable], { forgotten: true }), null)
+    assert.equal(serialMod.pickPort([cable], scannerIds), null, 'the stored port is not there: not another brand')
+    assert.deepEqual(storedPort(), scannerIds, 'the scanner, picked in the step before')
+
+    // page load: the cable comes first in getPorts(), the scanner opens
+    sim.granted = true
+    assert.deepEqual(await navigator.serial.getPorts(), [cable, sim.port])
+    let e = sim.events.length
+    assert.equal(await serialMod.connectSerial({ prompt: false }), true, serial.error)
+    assert.equal(eventsSince(e, 'foreign-open').length, 0, 'the cable stays closed')
+    assert.equal(eventsSince(e, 'port-open').length, 1)
+    assert.equal(eventsSince(e, 'port-open')[0].detail.bufferSize, 65536, 'opened with 64 KiB buffers')
+    assert.equal(serial.bufferSize, 65536)
+    await until(ready, 4000, 'ready')
+
+    // "Show all ports": the user picks the cable - QuickIMS closes the scanner, opens the cable, remembers it
+    sim.setOpt('pickPort', 0)
+    userActive = true
+    e = sim.events.length
+    const all = serialMod.choosePort({ all: true })
+    userActive = false
+    assert.equal(await all, true, serial.error)
+    assert.deepEqual(eventsSince(e, 'port-request').at(-1).detail.filters, [], 'every serial port listed')
+    assert.equal(eventsSince(e, 'port-close').length, 1, 'the scanner was closed first')
+    assert.equal(eventsSince(e, 'foreign-open').length, 1)
+    assert.equal(serial.info, 'USB 10c4:ea60')
+    assert.deepEqual(storedPort(), cableIds)
+    await until(() => hw.status === 'no-reply' && !hw.busy, 4000, 'no replies from the cable')
+    assert.match(serialMod.wrongPortHint(), /USB 10c4:ea60.*not a Honeywell device.*wrong port/)
+
+    // the next page load opens the cable again: the choice is stored
+    await serialMod.disconnectSerial()
+    e = sim.events.length
+    assert.equal(await serialMod.connectSerial({ prompt: false }), true)
+    assert.equal(eventsSince(e, 'foreign-open').length, 1)
+    assert.equal(eventsSince(e, 'port-open').length, 0)
+    await until(() => hw.status === 'no-reply' && !hw.busy, 4000, 'no replies again')
+
+    // "Choose another port…": the browser lists Honeywell devices only (not the cable); the scanner is picked
+    sim.setOpt('pickPort', 'scanner')
+    userActive = true
+    e = sim.events.length
+    const choosing = serialMod.choosePort()
+    userActive = false
+    assert.equal(await choosing, true, serial.error)
+    const asked = eventsSince(e, 'port-request').at(-1).detail
+    assert.deepEqual(asked.filters, [{ usbVendorId: 0x0c2e }, { usbVendorId: 0x0536 }])
+    assert.deepEqual(asked.listed, [], 'the cable is not in the Honeywell list')
+    assert.equal(asked.scanner, true)
+    assert.equal(eventsSince(e, 'foreign-close').length, 1)
+    await until(ready, 4000, 'ready on the scanner')
+    assert.equal(serial.info, 'USB 0c2e:0b61 (Honeywell)')
+    assert.deepEqual(storedPort(), scannerIds)
+
+    // the Honeywell list closed without a pick: "Show all ports" is offered, the open port stays open
+    sim.setOpt('requestPortCancel', true)
+    userActive = true
+    const cancelled = serialMod.choosePort()
+    userActive = false
+    assert.equal(await cancelled, false)
+    sim.setOpt('requestPortCancel', false)
+    assert.equal(serial.problem?.kind, 'not-picked')
+    assert.equal(serial.problem.showAll, true)
+    assert.equal(serial.connected, true)
+    // picking the open port again changes nothing
+    userActive = true
+    e = sim.events.length
+    const same = serialMod.choosePort()
+    userActive = false
+    assert.equal(await same, true)
+    assert.equal(eventsSince(e, 'port-close').length + eventsSince(e, 'port-open').length, 0, 'no reconnect for the same port')
+    assert.equal(serial.problem, null)
+
+    // unplugged and plugged in again: the 'connect' event's port (a new SerialPort object) opens, not the cable
+    sim.setOpt('newPortOnReconnect', true)
+    const before = sim.port
+    sim.disconnect()
+    await until(() => !serial.connected && hw.status === 'disconnected', 2000, 'unplugged')
+    e = sim.events.length
+    sim.reconnect()
+    await until(ready, 4000, 'ready after plugging in again')
+    assert.notEqual(sim.port, before, 'a new port object')
+    assert.equal(eventsSince(e, 'foreign-open').length, 0)
+    assert.equal(eventsSince(e, 'port-open').length, 1)
+    sim.setOpt('newPortOnReconnect', false)
+
+    // the cable plugged in while nothing is connected: not opened by itself
+    await serialMod.disconnectSerial()
+    e = sim.events.length
+    assert.equal(sim.plugInForeign(0), true)
+    await sleep(30)
+    assert.equal(serial.connected, false)
+    assert.equal(eventsSince(e, 'foreign-open').length, 0)
+
+    // "Forget this port": closed, the permission taken back, nothing opens by itself afterwards
+    assert.equal(await serialMod.connectSerial({ prompt: false }), true)
+    await until(ready, 4000, 'ready')
+    e = sim.events.length
+    assert.deepEqual(await serialMod.forgetSerial(), { port: true, forgotten: true })
+    assert.equal(eventsSince(e, 'port-forget').length, 1)
+    assert.equal(serial.connected, false)
+    assert.equal(hw.status, 'disconnected')
+    assert.deepEqual(storedPort(), { forgotten: true })
+    assert.deepEqual(await navigator.serial.getPorts(), [cable])
+    assert.equal(await serialMod.connectSerial({ prompt: false }), false, 'the cable is not taken instead')
+    assert.equal(eventsSince(e, 'foreign-open').length, 0)
+  } finally {
+    for (const f of sim.foreignPorts) await f.close().catch(() => {})
+    sim.removeForeignPorts()
+    sim.setOpt('pickPort', 'scanner')
+    sim.setOpt('requestPortCancel', false)
+    sim.setOpt('newPortOnReconnect', false)
+    userActive = false
+  }
+  // back to the scanner for the suites (Connect: getPorts() first, then the list - the click's activation lasts)
+  userActive = true
+  assert.equal(await serialMod.connectSerial(), true, serial.error)
+  userActive = false
+  await until(ready, 4000, 'ready')
+})
+
+await step('serial.js: 64 KiB buffers or smaller, open errors in plain words per system, the dead port closed after an unplug', async () => {
+  const netErr = Object.assign(new Error("Failed to execute 'open' on 'SerialPort': Failed to open serial port."), { name: 'NetworkError' })
+  // Linux: the dialout group first (the command, a new login), then another tab or program, then ModemManager
+  const linux = serialMod.describeSerialError(netErr, { platform: 'linux' })
+  assert.equal(linux.kind, 'open-failed')
+  assert.match(linux.steps[0].text, /group dialout/)
+  assert.equal(linux.steps[0].command, 'sudo usermod -aG dialout "$USER"')
+  assert.match(linux.steps[0].after, /log out and back in .*new login/)
+  assert.match(linux.steps[1].text, /Another QuickIMS tab or window, or another program/)
+  assert.match(linux.steps[2].text, /ModemManager/)
+  assert.match(linux.steps.at(-1).text, /about:\/\/device-log/)
+  assert.match(linux.error, /dialout/)
+  assert.equal(linux.details, "NetworkError: Failed to execute 'open' on 'SerialPort': Failed to open serial port.")
+  const windows = serialMod.describeSerialError(netErr, { platform: 'windows' })
+  assert.match(windows.steps[0].text, /another program \(EZConfig/)
+  assert.match(windows.steps[1].text, /Honeywell USB serial driver/)
+  assert.ok(!JSON.stringify(windows).includes('dialout'), 'no Linux advice on Windows')
+  for (const platform of ['mac', 'chromeos']) {
+    const d = serialMod.describeSerialError(netErr, { platform })
+    assert.match(d.steps[0].text, /Another QuickIMS tab or window/)
+    assert.match(d.steps.at(-1).text, /about:\/\/device-log/)
+    assert.ok(!JSON.stringify(d).includes('dialout'), `no Linux advice on ${platform}`)
+  }
+  assert.match(JSON.stringify(serialMod.describeSerialError(netErr, { platform: '' })), /dialout/, 'an unknown system mentions Linux too')
+  const named = (name, message) => Object.assign(new Error(message), { name })
+  assert.equal(serialMod.describeSerialError(named('InvalidStateError', 'The port is already open.')).kind, 'already-open')
+  assert.equal(serialMod.describeSerialError(named('TypeError', 'bad')).kind, 'bad-options')
+  assert.match(serialMod.describeSerialError(named('SecurityError', 'x')).error, /click Connect again/i)
+  assert.equal(serialMod.describeSerialError(named('NotFoundError', 'x')).showAll, false, 'an unfiltered list has no wider one')
+  // the system, from userAgentData or the user agent string
+  assert.equal(serialMod.clientPlatform({ userAgentData: { platform: 'Linux' } }), 'linux')
+  assert.equal(serialMod.clientPlatform({ userAgentData: { platform: 'Chrome OS' } }), 'chromeos')
+  assert.equal(serialMod.clientPlatform({ userAgent: 'Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) Chrome/120.0' }), 'chromeos')
+  assert.equal(serialMod.clientPlatform({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) Chrome/120.0' }), 'linux')
+  assert.equal(serialMod.clientPlatform({ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }), 'windows')
+  assert.equal(serialMod.clientPlatform({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)' }), 'mac')
+  assert.equal(serialMod.clientPlatform({}), '')
+
+  try {
+    // a port the system does not open (no access rights, or in use): connect fails with the help, not a raw text
+    await serialMod.disconnectSerial()
+    assert.ok((await navigator.serial.getPorts()).includes(sim.port), 'the scanner is allowed')
+    sim.setOpt('openError', 'NetworkError')
+    assert.equal(await serialMod.connectSerial({ prompt: false }), false)
+    assert.equal(serial.connected, false)
+    assert.equal(serial.problem?.kind, 'open-failed')
+    assert.equal(serial.problem.details, 'NetworkError: Failed to open serial port.')
+    assert.ok(serial.problem.steps.length >= 3)
+    sim.setOpt('openError', '')
+
+    // buffers: 64 KiB; a browser that cannot set them up gets 16 KiB, then its default (255 bytes)
+    for (const [limit, expected] of [[32768, 16384], [1000, 255], [0, 65536]]) {
+      await serialMod.disconnectSerial()
+      sim.setOpt('maxBufferSize', limit)
+      const e = sim.events.length
+      assert.equal(await serialMod.connectSerial({ prompt: false }), true, serial.error)
+      assert.equal(eventsSince(e, 'port-open').at(-1).detail.bufferSize, expected, `limit ${limit}`)
+      assert.equal(serial.bufferSize, expected)
+      await until(ready, 4000, 'ready')
+    }
+    assert.equal(serial.problem, null, 'no problem left after connecting')
+  } finally {
+    sim.setOpt('openError', '')
+    sim.setOpt('maxBufferSize', 0)
+    if (!serial.connected) await serialMod.connectSerial({ prompt: false })
+  }
+
+  // unplugged: the dead port is closed once (its InvalidStateError is ignored); plugging in reconnects
+  const dead = sim.port
+  let closes = 0
+  dead.close = function (...a) {
+    closes++
+    return Object.getPrototypeOf(this).close.apply(this, a)
+  }
+  try {
+    sim.disconnect()
+    await until(() => !serial.connected, 2000, 'unplugged')
+    await until(() => closes === 1, 2000, 'close() of the dead port')
+    await sleep(40)
+    assert.equal(closes, 1, 'closed once')
+  } finally {
+    delete dead.close
+  }
+  sim.reconnect()
+  await until(ready, 4000, 'ready after plugging in again')
 })
 
 // =================================================================================================
