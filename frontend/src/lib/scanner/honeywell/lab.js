@@ -4,7 +4,25 @@
 import { reactive } from 'vue'
 import { onScan } from '../bus.js'
 import { serial } from '../serial.js'
-import { applySettings, bel, capturePhoto, command, hw, hwLog, readSettings, revinf, setCaps, trigger } from './device.js'
+import {
+  applySettings,
+  bel,
+  capturePhoto,
+  command,
+  hw,
+  hwLog,
+  photoSizeText,
+  readSettings,
+  readTriggerMode,
+  restoreTarget,
+  restoreTemporary,
+  retryRestores,
+  revinf,
+  takeOverRestores,
+  setCaps,
+  trigger,
+} from './device.js'
+import { TRIGGER_MODES } from './catalog.js'
 import { visible } from './protocol.js'
 import { hwSettings } from './settings.js'
 
@@ -22,7 +40,47 @@ export const PROBES = [
   },
   { id: 'photo', title: 'Photo', kind: 'auto', help: 'Takes a small photo right away and records format, size and timing.' },
   { id: 'trigger', title: 'Trigger from QuickIMS', kind: 'ask', help: 'Starts a scan from QuickIMS (SYN T CR) and asks whether the scanner lit up.' },
+  {
+    id: 'triggerQuery', title: 'Trigger mode query (">")', kind: 'auto', experimental: true, manual: true,
+    help: 'Experimental, runs only on its own: sends the ">" query of the User Guide (p. 240, no example) alone, shows the reply, then checks that other commands still work. If it reports the trigger mode, the Scanning tab shows it.',
+  },
 ]
+
+// ---- the console's "ask first" list ----------------------------------------------------------------
+// Commands that change the interface or reset settings (the serial port can disappear), or make the scanner wait
+// for answers QuickIMS does not send. Every "Program the Interface" code of the User Guide's menu command table
+// (p. 244: PAP_AT, PAPLTD, PAP232, PAPSPH, PAPSPT, PAP124, PAP125, PAP131, PAPRBY, PAPGLB, PAPBIO, PAPMAG,
+// PAPWNX, PAPBTL, PAPWMA, TRMUSB…) except the trigger modes (PAPHHF, PAPHHS, PAPTPR, PAPSPN, PAPSPE).
+export const CONSOLE_DANGER = [
+  { re: /^DEF(ALT|OVR)/i, why: 'resets the scanner settings (defaults, User Guide p. 238). The scanner returns to keyboard mode and the serial port disappears.' },
+  { re: /^PAPDFT/i, why: 'resets settings to the custom or factory defaults (documented for cordless scanners, p. 67, 244). The scanner can return to keyboard mode and the serial port disappear.' },
+  { re: /^PAP(?!HHF|HHS|TPR|SPN|SPE)[A-Z0-9_&]{3}/i, why: 'changes the scanner interface (for example PAP124 = USB keyboard, PAP232 = RS232, User Guide p. 244). The serial port disappears and QuickIMS loses the connection.' },
+  { re: /^TRM(?!USB130(\D|$))/i, why: 'changes the scanner interface. The serial port can disappear and QuickIMS loses the connection.' },
+  { re: /^USBSPD1/i, why: 'turns on High Speed USB, which the User Guide says works only with cable CBL-500-120-S00-HS (p. 12). With another cable the connection may stop working.' },
+  { re: /^HSTACK1/i, why: 'turns on Host ACK: the scanner then waits for an answer from the computer after every scan, which QuickIMS does not send (documented for cordless scanners only).' },
+  { re: /^USBACK1/i, why: 'turns on ACK/NAK mode: the scanner then waits for an answer after every transmission, which QuickIMS does not send.' },
+]
+
+/**
+ * The first dangerous item of a console command ('DEFALT', 'BEPLVL2;PAP124', 'PAPHHF,124' = PAPHHF and PAP124),
+ * as { item, why }, or null. Queries ('PAP?', 'PAP>') are harmless.
+ */
+export function consoleDanger(body) {
+  for (const part of String(body ?? '').split(';')) {
+    let tag = ''
+    const items = part.split(',')
+    for (let i = 0; i < items.length; i++) {
+      const raw = items[i].trim()
+      if (!raw) continue
+      const full = i === 0 ? raw : tag + raw
+      if (i === 0) tag = raw.slice(0, 3)
+      if (/[?^*>]$/.test(full)) continue
+      const d = CONSOLE_DANGER.find((x) => x.re.test(full))
+      if (d) return { item: full.toUpperCase(), why: d.why }
+    }
+  }
+  return null
+}
 
 // Each probe can also be run directly: PROBES[i].run(ask) (same as runProbe(id, ask)).
 for (const p of PROBES) p.run = (ask) => runProbe(p.id, ask)
@@ -82,48 +140,76 @@ export async function beginSoundTest(values) {
   return test
 }
 
+// What the scanner keeps doing while the error-sound test is not undone (texts for the toasts and the notices).
+export const ERROR_TEST_RESTORE = {
+  what: 'the error-sound test',
+  problem: 'The scanner may still reject every scan with the error sound: it did not confirm the end of the error-sound test.',
+  done: 'The error-sound test has ended - the scanner accepts scans again',
+}
+
 /**
  * Experimental error-sound test: DFM_EN2 ("Data Format Required, Keep Prefix/Suffix", User Guide
  * p. 145-146) makes a scan that matches no data format sound the error tone and not be sent.
  * That a scan with NO data format defined counts as a non-match is an inference - the Lab asks.
  * "Data Format Non-Match Error Tone Off" (DFMDEC1, p. 146-147) silences exactly that tone, so it
  * is turned on (DFMDEC0) for the test as well.
- * -> { result, previous, restore(): Promise } (restores DFM_EN<previous>! (and DFMDEC); automatically after 20 s)
+ * -> reactive { result, previous, state, restore(): Promise } - state: 'active' | 'restoring' | 'restored' |
+ *    'failed' (the scanner did not confirm the restore: it stays in hw.restores and is retried; restore() again
+ *    retries at once). Restored automatically after 20 s.
  */
 export async function beginErrorToneTest({ autoRestoreMs = 20000 } = {}) {
   const got = await readSettings(['DFM_EN', 'DFMDEC'])
-  const previous = got.DFM_EN
-  if (previous === undefined) throw new Error('Could not read the data formatter setting (DFM_EN) - the error sound test was not started.')
+  if (got.DFM_EN === undefined) throw new Error('Could not read the data formatter setting (DFM_EN) - the error sound test was not started.')
+  // an earlier test that could not be undone: put back what the scanner had before that one
+  const previous = restoreTarget('DFM_EN', got.DFM_EN)
+  const decBefore = restoreTarget('DFMDEC', got.DFMDEC)
   const change = { DFM_EN: '2' }
   const back = { DFM_EN: previous }
-  if (got.DFMDEC !== undefined && got.DFMDEC !== '0') {
+  if (decBefore !== undefined && decBefore !== '0') {
     change.DFMDEC = '0'
-    back.DFMDEC = got.DFMDEC
+    back.DFMDEC = decBefore
   }
   const result = await applySettings(change, { temporary: true })
   if (result.perKey.DFM_EN === 'timeout') {
     // unknown whether it changed: put the old values back to be safe
-    await applySettings(back, { temporary: true })
+    await restoreTemporary(back, { tests: change, ...ERROR_TEST_RESTORE })
     throw new Error('The scanner did not answer - the error sound test was not started.')
   }
   if (result.perKey.DFM_EN !== 'ack') {
-    if (result.perKey.DFMDEC === 'ack') await applySettings({ DFMDEC: back.DFMDEC }, { temporary: true })
+    if (result.perKey.DFMDEC === 'ack') await restoreTemporary({ DFMDEC: back.DFMDEC }, { tests: { DFMDEC: '0' }, ...ERROR_TEST_RESTORE })
     throw new Error(`The scanner did not accept the test setting (DFM_EN2: ${result.perKey.DFM_EN}).`)
   }
-  let restored = null
+  takeOverRestores(Object.keys(back)) // an earlier test that was not undone: this one puts those values back
+  let restoring = null
   let timer = null
-  const test = {
+  const test = reactive({
     result,
     previous,
+    state: 'active',
     restore() {
-      if (!restored) {
-        clearTimeout(timer)
+      if (restoring) return restoring
+      clearTimeout(timer)
+      const pending = () => Object.keys(back).some((k) => hw.restores[k])
+      if (test.state === 'restored' || (test.state === 'failed' && !pending())) {
+        // done (also when a later try in the background got the confirmation)
+        test.state = 'restored'
         activeTests.delete(test)
-        restored = applySettings(back, { temporary: true })
+        return Promise.resolve({ status: 'ack', perKey: {} })
       }
-      return restored
+      // the first time: put the old values back; after a failure: send what still waits in hw.restores
+      const run = test.state === 'failed' ? retryRestores() : restoreTemporary(back, { tests: change, ...ERROR_TEST_RESTORE })
+      test.state = 'restoring'
+      restoring = run
+        .then((r) => {
+          const ok = r.status === 'ack' && !pending()
+          test.state = ok ? 'restored' : 'failed'
+          if (ok) activeTests.delete(test)
+          return ok ? { status: 'ack', perKey: r.perKey || {} } : { ...r, status: r.status === 'ack' ? 'timeout' : r.status }
+        })
+        .finally(() => (restoring = null))
+      return restoring
     },
-  }
+  })
   timer = setTimeout(() => {
     hwLog('info', `Error sound test: data formatter restored automatically after ${Math.round(autoRestoreMs / 1000)} s`)
     test.restore()
@@ -141,6 +227,7 @@ if (typeof window !== 'undefined' && window.addEventListener) {
   // Best effort: closing the tab must not leave the scanner in a test state.
   window.addEventListener('pagehide', () => {
     if (activeTests.size) restoreAllTests()
+    else if (Object.keys(hw.restores).length) retryRestores().catch(() => {})
   })
 }
 
@@ -278,33 +365,54 @@ const RUNNERS = {
     const test = await beginErrorToneTest()
     let transmitted = null
     const off = onScan(({ value }) => (transmitted = value), { allowRepeat: true })
+    let result
     try {
       const a = await ask(
         'Scan the test code shown on the screen with the scanner. Did you hear the error sound?',
         [...YES_NO, { value: 'skip', label: 'Skip' }],
         { testCode: true },
       )
-      if (a === 'skip' || a === null || a === undefined) return skipped()
-      setCaps({ errorToneTest: yesNo(a), errorToneDataSent: transmitted !== null })
-      return ok(`${a === 'yes' ? 'The error sound can be tested this way.' : 'No error sound.'}${transmitted !== null ? ' The scan was still sent to QuickIMS.' : ''}`)
+      if (a === 'skip' || a === null || a === undefined) result = skipped()
+      else {
+        setCaps({ errorToneTest: yesNo(a), errorToneDataSent: transmitted !== null })
+        result = ok(`${a === 'yes' ? 'The error sound can be tested this way.' : 'No error sound.'}${transmitted !== null ? ' The scan was still sent to QuickIMS.' : ''}`)
+      }
     } finally {
       off()
-      await test.restore()
+      const r = await test.restore()
+      if (r.status !== 'ack' && hw.status !== 'disconnected') {
+        result = failed(`${result?.summary ? `${result.summary} ` : ''}The scanner did not confirm the end of the test (${r.status}): it may still reject every scan with the error sound. QuickIMS tries again; unplugging the scanner also ends it.`)
+      }
     }
+    return result
   },
 
   async photo() {
     try {
       const p = await capturePhoto({ waitForTrigger: false, size: 'half', quality: 50 })
-      if (p.cancelled) return skipped('Cancelled')
-      setCaps({ photo: { format: p.format, width: p.width, height: p.height, bytes: p.bytes, ms: p.ms, rawHead: p.rawHead, rawTail: p.rawTail } })
+      if (p.cancelled) return skipped('Canceled')
+      setCaps({ photo: { format: p.format, width: p.width, height: p.height, components: p.components, bytes: p.bytes, ms: p.ms, rawHead: p.rawHead, rawTail: p.rawTail } })
       if (labState.photoUrl && typeof URL !== 'undefined' && URL.revokeObjectURL) URL.revokeObjectURL(labState.photoUrl)
       labState.photoUrl = p.url
-      return ok(`${p.format.toUpperCase()} ${p.width} × ${p.height}, ${Math.round(p.bytes / 1024)} KB in ${p.ms} ms`)
+      const color = p.components === 1 ? ' (grayscale)' : p.components === 3 ? ' (color)' : ''
+      return ok(`${p.format.toUpperCase()} ${p.width} × ${p.height}${color}, ${photoSizeText(p.bytes)} in ${p.ms} ms`)
     } catch (e) {
       setCaps({ photo: { error: e.message, code: e.code || '', rawHead: e.rawHead || '', rawTail: e.rawTail || '' } })
       return failed(e.message)
     }
+  },
+
+  async triggerQuery() {
+    const r = await readTriggerMode()
+    if (r.status === 'disconnected') return failed('The scanner is not connected.')
+    const label = TRIGGER_MODES.find((m) => m.id === r.mode)?.label
+    setCaps({ triggerQuery: { status: r.status, mode: r.mode, reply: r.reply.slice(0, 120), after: r.after } })
+    if (r.after !== 'ack') {
+      return failed(`Reply: ${r.reply || 'none'} (${r.status}). Afterwards the scanner answered another command with ${r.after}: unplug it and plug it in again.`)
+    }
+    if (r.mode) return ok(`The scanner reports ${r.mode} (${label}). Reply: ${r.reply}. Other commands work afterwards; the Scanning tab can read the trigger mode.`)
+    if (r.status === 'enq') return ok(`Not supported (ENQ): this scanner does not know the ">" query. Reply: ${r.reply}`)
+    return ok(`No trigger mode in the reply (${r.status}): ${r.reply || 'nothing'}. Other commands work afterwards.`)
   },
 
   async trigger(ask) {
@@ -351,10 +459,10 @@ export async function runProbe(id, ask = async () => null) {
   }
 }
 
-/** Run every automatic probe in order. -> [result] */
+/** Run every automatic probe in order (not the ones that run on their own only). -> [result] */
 export async function runAutoProbes() {
   const out = []
-  for (const p of PROBES.filter((x) => x.kind === 'auto')) out.push(await runProbe(p.id))
+  for (const p of PROBES.filter((x) => x.kind === 'auto' && !x.manual)) out.push(await runProbe(p.id))
   return out
 }
 

@@ -12,18 +12,20 @@ export function setTonePlayer(fn) {
 export const GOOD_KEYS = ['BEPBEP', 'BEPFQ1', 'BEPBIP', 'BEPRPT']
 export const ERROR_KEYS = ['BEPFQ2', 'BEPERR']
 
+// values: what picking the preset sets; match (optional): the values that identify it (default: values).
 export const GOOD_PRESETS = [
   { id: 'standard', label: 'Standard beep (Honeywell default)', values: { BEPBEP: '1', BEPFQ1: '2700', BEPBIP: '0', BEPRPT: '1' } },
   {
     id: 'double', label: 'Double beep — closest to the setup-code sound', values: { BEPBEP: '1', BEPFQ1: '2700', BEPBIP: '0', BEPRPT: '2' },
-    help: 'The User Guide describes the setup-code sound only as "2 beeps" (no pitch or length), so this is the closest documented setting. Compare by ear.',
+    help: 'The User Guide describes the setup-code sound only for the cordless 1962 ("2 beeps" for a successful menu change, p. 42), without pitch or length; for the corded 1960g it gives no description. Double beep is the closest documented setting - compare by ear.',
   },
   { id: 'chirp', label: 'Short high chirp', values: { BEPBEP: '1', BEPFQ1: '4200', BEPBIP: '1', BEPRPT: '1' } },
   { id: 'low', label: 'Low beep', values: { BEPBEP: '1', BEPFQ1: '1600', BEPBIP: '0', BEPRPT: '1' } },
   { id: 'triple', label: 'Three short beeps', values: { BEPBEP: '1', BEPFQ1: '2700', BEPBIP: '1', BEPRPT: '3' } },
   {
-    id: 'silent', label: 'Light only (no beep)', values: { BEPBEP: '0' },
-    help: 'Turns only the good-read beep off; error and menu beeps stay audible.',
+    // the light is a setting of its own (BEPLED, p. 80): picking this tile turns it on, as its name promises
+    id: 'silent', label: 'Light only (no beep)', values: { BEPBEP: '0', BEPLED: '1' }, match: { BEPBEP: '0' },
+    help: 'Turns the good-read beep off and the good-read light on; error and menu beeps stay audible (p. 78).',
   },
 ]
 
@@ -45,9 +47,9 @@ export function presetById(presets, id) {
 export function matchPreset(values, presets) {
   const v = values || {}
   for (const p of presets) {
-    if (Object.entries(p.values).every(([k, want]) => v[k] !== undefined && v[k] !== null && String(v[k]) === want)) return p.id
+    if (Object.entries(p.match || p.values).every(([k, want]) => v[k] !== undefined && v[k] !== null && String(v[k]) === want)) return p.id
   }
-  const keys = new Set(presets.flatMap((p) => Object.keys(p.values)))
+  const keys = new Set(presets.flatMap((p) => Object.keys(p.match || p.values)))
   // With the good-read beep off only BEPBEP matters (the 'silent' preset matched above).
   for (const k of keys) if (v[k] === undefined || v[k] === null) return null
   return 'custom'

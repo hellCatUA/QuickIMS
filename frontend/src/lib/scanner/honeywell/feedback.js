@@ -22,15 +22,20 @@ export function feedbackPattern(kind) {
 
 /**
  * The ui.js sound router: decides per event whether the computer still plays its tones. The
- * scanner can only beep with "Beep on BEL" on; when it is known to be off (e.g. after a factory
- * reset), the computer plays the confirmation instead of nobody.
+ * scanner can only beep with "Beep on BEL" on: while it is off (e.g. after a factory reset) the
+ * computer plays the confirmation instead of nobody, and while it is not known yet (not read from
+ * the scanner) both play. A read by something else (the camera, a keyboard-mode scanner) is
+ * confirmed on the computer as in "Computer speaker only": the COM scanner read nothing.
+ * source: where the scan came from ('serial', 'camera', 'wedge', 'manual'; '' = not known).
  */
-export function routeFeedback(kind) {
+export function routeFeedback(kind, source = '') {
   const fb = hwSettings.feedback
-  if (fb.mode !== 'computer' && hw.status === 'ready' && hw.values.BELBEP !== '0') {
+  if (kind === 'read' && source && source !== 'serial') return { computer: true }
+  const belState = hw.values.BELBEP
+  if (fb.mode !== 'computer' && hw.status === 'ready' && belState !== '0') {
     const n = feedbackPattern(kind)
     if (n > 0) bel(n, fb.gapMs).catch(() => {})
-    return { computer: fb.mode === 'both' }
+    return { computer: fb.mode === 'both' || belState !== '1' }
   }
   return { computer: true }
 }

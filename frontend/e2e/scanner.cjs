@@ -49,7 +49,7 @@ const GOOD_PRESETS = {
   chirp: { BEPBEP: '1', BEPFQ1: '4200', BEPBIP: '1', BEPRPT: '1' },
   low: { BEPBEP: '1', BEPFQ1: '1600', BEPBIP: '0', BEPRPT: '1' },
   triple: { BEPBEP: '1', BEPFQ1: '2700', BEPBIP: '1', BEPRPT: '3' },
-  silent: { BEPBEP: '0' },
+  silent: { BEPBEP: '0', BEPLED: '1' },
 }
 const ERROR_PRESETS = {
   razz: { BEPFQ2: '250', BEPERR: '1' },
@@ -57,6 +57,7 @@ const ERROR_PRESETS = {
   medium: { BEPFQ2: '3250', BEPERR: '1' },
   high: { BEPFQ2: '4200', BEPERR: '1' },
 }
+// sounds.js: "Light only" also turns the good-read light on (its name promises it); it is matched by BEPBEP alone
 const SCANNING_DEFAULTS = { DLYGRD: '0', DLYRRD: '750', DLY2RR: '0', TRGPTO: '5000', TRGSTO: '30000', TRGSSW: '1', SCNLED: '1', SCNAIM: '2', DECWIN: '0', DECLDI: '0', TRGPCK: '1' }
 const CODES_DEFAULTS = { QRCENA: '1', IDMENA: '1', PDFENA: '1', AZTENA: '1', MAXENA: '0', MPDENA: '0', COMENA: '0', DOTENA: '0', QRCWEB: '1', DPMENA: '0', POSTAL: '0', RMVFNC: '0' }
 const TRIGGER_MODES = ['PAPHHF', 'PAPHHS', 'PAPTPR', 'PAPSPN', 'PAPSPE']
@@ -150,6 +151,13 @@ async function openPage(browser, { viewport = { width: 1280, height: 860 }, sim 
   const page = await context.newPage()
   page.setDefaultTimeout(15000)
   watchErrors(page)
+  // Unsaved scanner changes make a reload ask first ("Leave site?"): count those prompts and leave.
+  page.beforeUnloads = 0
+  page.on('dialog', (d) => {
+    if (d.type() !== 'beforeunload') return d.dismiss().catch(() => {})
+    page.beforeUnloads++
+    return d.accept().catch(() => {})
+  })
   return { context, page }
 }
 const cookiesOnly = (state) => ({ cookies: state.cookies, origins: [] })
@@ -907,6 +915,8 @@ async function soundsSection(page) {
     await expectActive(page, { DFM_EN: '2', BEPFQ2: '3250', BEPERR: '1' })
     await expectSaved(page, { DFM_EN: '1', BEPFQ2: '250' })
     assert.match(await page.innerText(tid('test-panel')), /Experimental/)
+    // the guide names a volume for the good-read beep only: no claim about the error sound's volume
+    assert.match(await text(page, 'test-sound'), /good-read volume \w+ \(its effect on the error sound is not documented\)/)
     assert.ok(await count(page, tid('test-keep')), 'the error test asks right away')
     t = Date.now()
     await S.scan(page, 'QIMS-SOUND-TEST', { symbology: 'qr' })
@@ -940,6 +950,38 @@ async function soundsSection(page) {
     await page.waitForSelector(tid('sounds-savebar'), { state: 'detached' })
     await settle(page)
     await expectSaved(page, { BEPFQ2: '250' })
+  })
+
+  await step('sounds: an error test the scanner does not end is reported and retried; "back to normal" only after that', async () => {
+    await page.click(tid('error-test'))
+    await page.waitForSelector(`${tid('test-panel')}[data-kind="error"]`)
+    await settle(page)
+    await expectActive(page, { DFM_EN: '2' })
+    await S.run(page, () => window.__qimsSim.setOpt('respond', false)) // the scanner stops answering
+    // the automatic end after 20 s is not confirmed: the panel says so instead of "back to normal"
+    await waitText(page, 'test-status', /Not ended/, 30000)
+    assert.doesNotMatch(await text(page, 'test-panel'), /back to normal/)
+    await expectToast(page, /may still reject every scan/)
+    assert.equal(await S.get(page, 'DFM_EN'), '2')
+    await shot(page, '14-error-test-not-ended')
+    await S.run(page, () => window.__qimsSim.setOpt('respond', true))
+    await page.click(tid('test-retry-restore'))
+    await waitText(page, 'test-status', /back to normal/, 10000)
+    await expectActive(page, { DFM_EN: '1' })
+    // closed while the scanner does not answer: a notice on the tab until a retry gets through
+    await page.click(tid('test-restart'))
+    await waitText(page, 'test-status', /\d+ s/)
+    await settle(page)
+    await expectActive(page, { DFM_EN: '2' })
+    await S.run(page, () => window.__qimsSim.setOpt('respond', false))
+    await page.click(tid('test-close'))
+    await page.waitForSelector(tid('test-panel'), { state: 'detached' })
+    await waitText(page, 'scanner-restore-notice', /may still reject every scan/, 10000)
+    await shot(page, '15-sounds-restore-notice')
+    await S.run(page, () => window.__qimsSim.setOpt('respond', true))
+    await page.waitForSelector(tid('scanner-restore-notice'), { state: 'detached', timeout: 15000 })
+    await expectActive(page, { DFM_EN: '1' })
+    await settle(page)
   })
 
   await step('sounds: temporary values on the scanner (use saved / save them)', async () => {
@@ -1334,13 +1376,14 @@ async function photoNow(page) {
   await page.waitForSelector(tid('photo-test-image'), { timeout: 45000 })
   await settle(page)
   const sent = await S.since(page, t)
-  const i = sent.findIndex((c) => /IMGSNP1P0T1L1B;IMGSHP6F80J/.test(c))
+  const i = sent.findIndex((c) => /IMGSNP1P0T1L1B;IMGSHP6F80J2P!$/.test(c)) // 2P and '!' by default
   assert.ok(i > 0 && /TRGSSW0!/.test(sent[i - 1]) && /TRGSSW1!/.test(sent[i + 1] || ''), `the in-stand sensor is off just for the photo: ${sent.join(' | ')}`)
   assert.equal(await S.get(page, 'TRGSSW'), '1')
   const img = await lastShipped(page, t)
   assert.equal(img.format, 'jpeg')
   const info = await text(page, 'photo-test-info')
-  assert.match(info, /JPEG/)
+  assert.match(info, /JPEG \(grayscale\)/, 'the color depth comes from the picture (the simulator sends a grayscale JPEG)')
+  assert.match(info, /\d+ (bytes|KB)/)
   assert.match(info, new RegExp(`${img.width} × ${img.height} pixels`))
   assert.equal(await page.$eval(tid('photo-test-image'), (el) => el.naturalWidth), img.width, 'the picture decodes')
 }
@@ -1366,27 +1409,32 @@ async function photoSection(page) {
     await fresh(page, '/me/scanner?tab=photo')
     await page.waitForSelector(tid('photo-test'))
     const cmd = () => text(page, 'photo-command')
-    assert.match(await cmd(), /IMGSNP1P1T1L1B;IMGSHP6F80J$/)
+    assert.match(await cmd(), /IMGSNP1P1T1L1B;IMGSHP6F80J2P$/)
+    assert.equal(await count(page, tid('photo-timeout-now')), 0)
     await page.uncheck(tid('photo-wait-trigger'))
-    assert.match(await cmd(), /IMGSNP1P0T1L1B;IMGSHP6F80J$/)
+    assert.match(await cmd(), /IMGSNP1P0T1L1B;IMGSHP6F80J2P$/)
+    // a photo taken at once: its time-out is a setting too
+    assert.equal(await page.inputValue(tid('photo-timeout-now')), '10000')
+    await page.selectOption(tid('photo-timeout-now'), '20000')
+    assert.equal((await hwSettingsLS(page)).photo.immediateTimeoutMs, 20000)
     await page.uncheck(tid('photo-lights'))
     await page.uncheck(tid('photo-beep'))
     assert.match(await cmd(), /IMGSNP1P0T0L0B;/)
     await page.fill(tid('photo-quality'), '55')
     await page.press(tid('photo-quality'), 'Tab')
-    assert.match(await cmd(), /IMGSHP6F55J$/)
+    assert.match(await cmd(), /IMGSHP6F55J2P$/)
     for (const [size, mod] of [['half', '2S'], ['third', '3S']]) {
       await page.selectOption(tid('photo-size'), size)
-      assert.match(await cmd(), new RegExp(`IMGSHP6F55J${mod}$`))
+      assert.match(await cmd(), new RegExp(`IMGSHP6F55J${mod}2P$`))
     }
     await page.selectOption(tid('photo-size'), 'full')
     for (const [deg, mod] of [['90', '1ir'], ['180', '2ir'], ['270', '3ir']]) {
       await page.selectOption(tid('photo-rotate'), deg)
-      assert.match(await cmd(), new RegExp(`IMGSHP6F55J${mod}$`))
+      assert.match(await cmd(), new RegExp(`IMGSHP6F55J${mod}2P$`))
     }
     await page.check(tid('photo-contrast'))
     await page.check(tid('photo-sharpen'))
-    assert.match(await cmd(), /IMGSHP6F55J3ir1H14E$/)
+    assert.match(await cmd(), /IMGSHP6F55J3ir1H14E2P$/)
     await page.uncheck(tid('photo-instand'))
     await page.fill(tid('photo-quality'), '500') // clamped
     await page.press(tid('photo-quality'), 'Tab')
@@ -1397,11 +1445,11 @@ async function photoSection(page) {
     })
     await page.click(tid('photo-defaults'))
     await answerDialog(page, false)
-    assert.match(await cmd(), /IMGSHP6F100J3ir1H14E$/)
+    assert.match(await cmd(), /IMGSHP6F100J3ir1H14E2P$/)
     await page.click(tid('photo-defaults'))
     await answerDialog(page, true)
-    assert.match(await cmd(), /IMGSNP1P1T1L1B;IMGSHP6F80J$/)
-    assert.equal((await hwSettingsLS(page)).photo.instandOff, true)
+    assert.match(await cmd(), /IMGSNP1P1T1L1B;IMGSHP6F80J2P$/)
+    assert.deepEqual(pick((await hwSettingsLS(page)).photo, ['instandOff', 'immediateTimeoutMs', 'storage', 'protocol']), { instandOff: true, immediateTimeoutMs: 10000, storage: '!', protocol: '2' })
   })
 
   await step('photo: test photo right away (the in-stand sensor is off just for it)', async () => {
@@ -1416,19 +1464,41 @@ async function photoSection(page) {
     await photoAfterTrigger(page)
   })
 
-  await step('photo: cancel while waiting for the trigger', async () => {
+  await step('photo: cancel while waiting for the trigger - the sensor is turned back on once the scanner answers', async () => {
+    // The simulated scanner handles nothing else while a photo waits for its trigger (busyWhileArmed 'queue'):
+    // the in-stand sensor cannot be turned back on until the trigger is pulled.
     const t = Date.now()
     await page.click(tid('photo-test'))
     await waitArmed(page, t)
     await page.click(tid('photo-cancel'))
-    await page.waitForFunction(() => /Cancelled/.test(document.body.innerText))
-    await page.waitForFunction(() => window.__qimsSim.settings.get('TRGSSW') === '1', null, { timeout: 5000 })
+    await page.waitForFunction(() => /Canceled\. The scanner may still be waiting for its trigger/.test(document.body.innerText))
+    if ((SIM_OPTS.busyWhileArmed || 'queue') !== 'answer') {
+      await expectToast(page, /in-stand sensor may still be off/)
+      await waitText(page, 'scanner-restore-notice', /in-stand sensor may still be off/)
+      assert.equal(await S.get(page, 'TRGSSW'), '0', 'still off: the scanner is busy')
+      await shot(page, '35-photo-restore-waiting')
+    }
     assert.equal(await page.isDisabled(tid('photo-test')), false)
-    // the scanner may still be waiting: the late picture is ignored
+    // the user pulls the trigger: the late picture is ignored, then the sensor is turned back on
     await S.run(page, () => window.__qimsSim.pullTrigger())
-    await sleep(800)
+    await page.waitForFunction(() => window.__qimsSim.settings.get('TRGSSW') === '1', null, { timeout: 8000 })
+    await page.waitForSelector(tid('scanner-restore-notice'), { state: 'detached', timeout: 8000 })
     assert.match(page.url(), /\/me\/scanner\?tab=photo/)
     assert.equal(await count(page, tid('photo-test-image')), 0)
+  })
+
+  await step('photo: a stray CR while waiting keeps the "may still be waiting" note (only a picture counts)', async () => {
+    const t = Date.now()
+    await page.click(tid('photo-test'))
+    await waitArmed(page, t)
+    await S.scan(page, '') // a lone CR (as a CR LF trailer after a reply could be) reaches the waiting photo
+    await sleep(150)
+    assert.equal(await S.run(page, () => window.__qimsSim.state().photoPending), true)
+    await page.click(tid('photo-cancel'))
+    await page.waitForFunction(() => /Canceled\. The scanner may still be waiting for its trigger/.test(document.body.innerText))
+    await S.run(page, () => window.__qimsSim.pullTrigger())
+    await page.waitForFunction(() => window.__qimsSim.settings.get('TRGSSW') === '1', null, { timeout: 8000 })
+    await page.waitForSelector(tid('scanner-restore-notice'), { state: 'detached', timeout: 8000 })
   })
 }
 
@@ -1468,9 +1538,9 @@ async function attachSection(page, item) {
     await page.click(tid('scanner-photo-cancel'))
     await page.waitForSelector(tid('scanner-photo-dialog'), { state: 'detached' })
     await expectToast(page, /may still be waiting/)
-    await page.waitForFunction(() => window.__qimsSim.settings.get('TRGSSW') === '1', null, { timeout: 5000 })
-    await S.run(page, () => window.__qimsSim.pullTrigger()) // the late picture is ignored
-    await sleep(800)
+    await S.run(page, () => window.__qimsSim.pullTrigger()) // the late picture is ignored; then the sensor goes back on
+    await page.waitForFunction(() => window.__qimsSim.settings.get('TRGSSW') === '1', null, { timeout: 8000 })
+    await sleep(300)
     assert.ok(page.url().endsWith(`/items/${item.id}`))
     assert.equal((await attachmentsOf(page, item.id)).length, 0)
   })
@@ -1550,7 +1620,8 @@ async function labAuto(page) {
   assert.match(await text(page, 'lab-summary-identity'), new RegExp(`${id.productName} · S/N ${id.serial}`))
   assert.match(await text(page, 'lab-summary-customPitch'), /accepted/)
   assert.match(await text(page, 'lab-summary-hostAck'), /Not supported/)
-  assert.match(await text(page, 'lab-summary-photo'), /JPEG \d+ × \d+/)
+  assert.match(await text(page, 'lab-summary-photo'), /JPEG \d+ × \d+ \(grayscale\), \d+ (bytes|KB) in/)
+  assert.doesNotMatch(await text(page, 'lab-summary-photo'), /\b0 KB\b/)
   await page.waitForSelector(tid('lab-photo-image'))
   await expectActive(page, { BEPFQ1: '2700', BEPFQ2: '250' }, 'pitches restored -')
 }
@@ -1761,14 +1832,26 @@ async function labSection(page) {
   })
 
   await step('lab: photo command options', async () => {
-    await page.selectOption(tid('lab-photo-storage'), '!')
-    await page.selectOption(tid('lab-photo-protocol'), '2')
-    const t = Date.now()
+    // QuickIMS's defaults: '!' and 2P (the research's advice); '.' and no P modifier stay as troubleshooting options
+    assert.equal(await page.inputValue(tid('lab-photo-storage')), '!')
+    assert.equal(await page.inputValue(tid('lab-photo-protocol')), '2')
+    assert.match(await page.innerText(tid('lab-photo-storage')), /QuickIMS default/)
+    let t = Date.now()
     await page.click(tid('lab-probe-photo'))
     await waitLab(page, 'photo', 'Done', 30000)
     await settle(page)
-    const sent = await S.since(page, t)
+    let sent = await S.since(page, t)
     assert.ok(sent.some((c) => /IMGSHP6F50J2S2P!$/.test(c)), sent.join(' | '))
+    await page.selectOption(tid('lab-photo-storage'), '.')
+    await page.selectOption(tid('lab-photo-protocol'), '')
+    t = Date.now()
+    await page.click(tid('lab-probe-photo'))
+    await waitLab(page, 'photo', 'Done', 30000)
+    await settle(page)
+    sent = await S.since(page, t)
+    assert.ok(sent.some((c) => /IMGSHP6F50J2S\.$/.test(c)), sent.join(' | '))
+    await page.selectOption(tid('lab-photo-storage'), '!')
+    await page.selectOption(tid('lab-photo-protocol'), '2')
     // without the SYN M CR prefix
     await page.uncheck(tid('lab-photo-prefix'))
     assert.equal((await hwSettingsLS(page)).photo.prefix, false)
@@ -1779,8 +1862,7 @@ async function labSection(page) {
     const cmds = await S.run(page, (t) => window.__qimsSim.commands.filter((c) => c.at >= t && /^IMGSNP/.test(c.text)).map((c) => c.prefix), t2)
     assert.deepEqual(cmds, [false], 'photo command sent without the prefix')
     await page.check(tid('lab-photo-prefix'))
-    await page.selectOption(tid('lab-photo-storage'), '.')
-    await page.selectOption(tid('lab-photo-protocol'), '')
+    assert.deepEqual(pick((await hwSettingsLS(page)).photo, ['storage', 'protocol', 'prefix']), { storage: '!', protocol: '2', prefix: true })
   })
 }
 
@@ -2646,6 +2728,166 @@ async function variantSection(browser, state, item) {
 }
 
 // ================================================================================================
+// Texts, presets, the console, leaving with unsaved changes (the scanner-fixes items of the protocol lane)
+// ================================================================================================
+const labelOf = (page, key) => page.innerText(`.field[data-setting="${key}"] > label`).then((s) => s.replace(/\s+/g, ' ').trim())
+
+async function fixesSection(browser, state) {
+  // not connected: the controls say their value was not read yet, with a space before it
+  let { context, page } = await openPage(browser, { sim: { granted: false }, storageState: cookiesOnly(state) })
+  current = page
+  await step('fixes: "(not read yet)" after a label, with a space (select, pill, number and checkbox settings)', async () => {
+    await page.goto(BASE + '/me/scanner?tab=sounds')
+    await page.waitForSelector('.field[data-setting="BEPLVL"]')
+    assert.equal(await labelOf(page, 'BEPLVL'), 'Good-read beep volume (not read yet)')
+    assert.equal(await labelOf(page, 'BEPFQ2'), 'Error pitch (not read yet)')
+    assert.equal(await labelOf(page, 'BEPERR'), 'Error beeps (not read yet)')
+    await page.click(tid('tab-scanning'))
+    await page.waitForSelector('.field[data-setting="SCNAIM"]')
+    assert.equal(await labelOf(page, 'SCNAIM'), 'Aimer (not read yet)')
+    assert.equal(await labelOf(page, 'DLYGRD'), 'Good read delay (ms) (not read yet)')
+    assert.match((await page.innerText('.field[data-setting="SCNLED"] label')).replace(/\s+/g, ' '), /Illumination lights \(not read yet\)/)
+  })
+  await context.close()
+  ;({ context, page } = await openPage(browser, { sim: { granted: true }, storageState: cookiesOnly(state) }))
+  current = page
+
+  await step('fixes: Scanning tab - trigger mode texts follow the guide (p. 240, 242, 89, 91)', async () => {
+    await fresh(page, '/me/scanner?tab=scanning')
+    const help = await text(page, 'trigger-mode-help')
+    assert.doesNotMatch(help, /no query is documented/)
+    assert.match(help, /either manual trigger mode \(User Guide p\. 242\)/)
+    assert.match(help, /"What is the PAP sub command", without an example - p\. 240/)
+    assert.doesNotMatch(await text(page, 'trigger-mode-PAPHHF'), /Needed/)
+    assert.match(await text(page, 'trigger-mode-instand'), /stream while it is in the stand and use the manual trigger out of it \(p\. 91\)/)
+    assert.equal(await count(page, tid('trigger-mode-read')), 0, 'not read: the Lab has not found that the ">" query works')
+  })
+
+  await step('fixes: Codes tab - prefix/suffix not read back, the suffix setting by its label', async () => {
+    await openTab(page, 'codes')
+    assert.match(await text(page, 'codes-data-format-help'), /QuickIMS does not read the prefix or suffix back \(the User Guide shows no example for it\)/)
+    await page.click(tid('data-clear-suffix'))
+    const dlg = await page.innerText('.modal[role=alertdialog]')
+    assert.match(dlg, /"End a scan without CR after \(ms\)" on the Connection tab/)
+    assert.doesNotMatch(dlg, /Idle flush/)
+    await answerDialog(page, false)
+  })
+
+  await step('fixes: Sounds - "Light only" with the light off says so; picking it turns the light on; setup-code sound source', async () => {
+    await S.run(page, () => {
+      for (const t of [window.__qimsSim.settings, window.__qimsSim.saved]) {
+        t.set('BEPBEP', '0')
+        t.set('BEPLED', '0')
+      }
+    })
+    await openTab(page, 'sounds')
+    await page.click(tid('scanner-refresh')) // read both tables again
+    await settle(page)
+    await waitText(page, 'good-summary', /^No beep · no light$/)
+    assert.equal(await pressed(page, 'good-preset-silent'), true, 'matched by the beep alone (no Custom box)')
+    assert.match(await text(page, 'good-preset-silent'), /No beep · no light/)
+    assert.equal(await count(page, tid('good-custom')), 0)
+    await page.click(tid('good-preset-silent')) // "Light only" promises the light
+    await waitText(page, 'good-summary', /^No beep · light only$/)
+    await page.click(tid('sounds-save'))
+    await page.waitForSelector(tid('sounds-savebar'), { state: 'detached' })
+    await settle(page)
+    await expectSaved(page, { BEPBEP: '0', BEPLED: '1' })
+    await page.click(tid('good-preset-double'))
+    assert.match(await page.innerText(tid('good-section')), /"2 beeps" for a successful menu change, p\. 42\), without pitch or length; for the corded 1960g it gives no description/)
+    await page.click(tid('good-preset-standard'))
+    await page.click(tid('sounds-save'))
+    await page.waitForSelector(tid('sounds-savebar'), { state: 'detached' })
+    await settle(page)
+    await expectSaved(page, { BEPBEP: '1', BEPLED: '1', BEPRPT: '1' })
+  })
+
+  await step('fixes: This device → Feedback is about the computer; the scanner card says what changes its beeps', async () => {
+    await page.selectOption(tid('confirm-mode'), 'scanner')
+    await page.waitForFunction(() => window.__qimsSim.saved.get('BELBEP') === '1')
+    assert.match(await page.innerText(`${tid('confirm-card')} .help`), /This device → Feedback → Computer sounds does not change these beeps/)
+    await page.click('nav.sidebar a[href="/me"]')
+    await page.waitForSelector(tid('device-feedback-sound'))
+    assert.equal((await page.innerText('label[for="device-feedback-sound"]')).trim(), 'Computer sounds')
+    assert.match(await text(page, 'device-feedback-scanner-help'), /For this computer's speaker only\. Beeps that QuickIMS plays on a USB Serial scanner are set in Scanner settings → Sounds → QuickIMS confirmation on the scanner/)
+    await page.click(`${tid('device-feedback-scanner-help')} a`)
+    await page.waitForURL(/\/me\/scanner\?tab=sounds/)
+    await page.waitForSelector(tid('confirm-mode'))
+    await page.selectOption(tid('confirm-mode'), 'computer')
+  })
+
+  await step('fixes: console - every interface or reset code asks first; a change shows on the other tabs', async () => {
+    await openTab(page, 'lab')
+    for (const body of ['PAP_AT', 'PAPSPH', 'PAPDFT&', 'PAPHHF,124', 'USBSPD1']) {
+      await page.fill(tid('console-input'), body)
+      const t = Date.now()
+      await page.click(tid('console-send'))
+      await answerDialog(page, false, /Send this command/)
+      await sleep(150)
+      assert.deepEqual(await S.since(page, t), [], `${body} not sent`)
+    }
+    // console writes update what the tabs show: Beep on BEL off -> the confirmations go to the computer
+    await openTab(page, 'sounds')
+    await page.selectOption(tid('confirm-mode'), 'scanner')
+    await page.waitForFunction(() => window.__qimsSim.saved.get('BELBEP') === '1')
+    await openTab(page, 'lab')
+    await consoleSend(page, 'BELBEP0', '.')
+    await waitText(page, 'console-status', /ACK/)
+    await consoleSend(page, 'BEPLVL0', '.')
+    await openTab(page, 'sounds')
+    await waitText(page, 'confirm-bel-state', /Off/)
+    const n = await tones(page)
+    const t = Date.now()
+    await page.click(tid('confirm-test-ok'))
+    await sleep(400)
+    assert.ok((await tones(page)) > n, 'Beep on BEL off: the computer plays the confirmation')
+    assert.equal((await S.events(page, 'bel', t)).length, 0)
+    assert.equal(await pressed(page, 'sound-volume-0'), true, 'the volume set in the console is shown')
+    await page.click(tid('sound-volume-3'))
+    await page.waitForSelector(tid('sounds-savebar'))
+    await page.click(tid('sounds-save'))
+    await page.waitForSelector(tid('sounds-savebar'), { state: 'detached' })
+    await page.click(tid('confirm-bel-on'))
+    await page.waitForFunction(() => window.__qimsSim.saved.get('BELBEP') === '1')
+    await page.selectOption(tid('confirm-mode'), 'computer')
+    await settle(page)
+  })
+
+  await step('fixes: Lab - the ">" trigger mode query runs on its own and reports what came back', async () => {
+    await openTab(page, 'lab')
+    assert.match(await page.innerText(tid('lab-row-triggerQuery')), /Experimental/)
+    const t = Date.now()
+    await page.click(tid('lab-probe-triggerQuery'))
+    await waitLab(page, 'triggerQuery', 'Done')
+    assert.deepEqual(await S.since(page, t), ['PAP>!', 'BEPLVL?!'], 'the query alone, then a check that commands still work')
+    assert.match(await text(page, 'lab-summary-triggerQuery'), /Not supported \(ENQ\)/)
+  })
+
+  await step('fixes: leaving the page with unsaved changes says so; a reload asks first', async () => {
+    await openTab(page, 'sounds')
+    await page.click(tid('good-preset-double'))
+    await page.waitForSelector(tid('sounds-savebar'))
+    await page.click('nav.sidebar a[href="/items"]')
+    await page.waitForURL(/\/items/)
+    await expectToast(page, /1 unsaved scanner change \(Sounds\): kept until you save or discard it/)
+    await page.click('.toast button:has-text("Back to scanner settings")')
+    await page.waitForURL(/\/me\/scanner\?tab=sounds/)
+    await page.waitForSelector(tid('sounds-savebar'))
+    assert.equal(await pressed(page, 'good-preset-double'), true, 'the draft is still there')
+    const before = page.beforeUnloads
+    await page.reload()
+    await waitReady(page)
+    assert.equal(page.beforeUnloads, before + 1, 'the browser asked before the reload')
+    await settle(page)
+    // without changes: no question
+    await page.reload()
+    await waitReady(page)
+    assert.equal(page.beforeUnloads, before + 1)
+  })
+  await context.close()
+}
+
+// ================================================================================================
 ;(async () => {
   const browser = await chromium.launch()
   const started = Date.now()
@@ -2678,6 +2920,7 @@ async function variantSection(browser, state, item) {
     if (want('insecure')) await insecureSection()
     if (want('mobile')) await mobileSection(browser, state)
     if (want('unsupported')) await unsupportedSection(browser, state)
+    if (want('fixes')) await fixesSection(browser, state)
     if (process.env.VARIANT !== '0' && want('variant')) await variantSection(browser, state, item)
   } catch (e) {
     results.push({ name: 'run', ok: false, error: e })

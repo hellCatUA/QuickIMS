@@ -13,6 +13,7 @@ const STATUS_BYTES = new Set([0x06, 0x05, 0x15]) // ACK ENQ NAK
 const PUNCT = new Set([0x2c, 0x3b, 0x2e, 0x21]) // , ; . !
 const TERMINATORS = new Set([0x2e, 0x21]) // . !
 const ALLOWED_CONTROL = new Set([0x09, 0x1c, 0x1d, 0x1e, 0x1f, 0x04]) // TAB FS GS RS US EOT
+const MAX_STALL_EXTENSION_MS = 120000 // a picture still arriving may run this much past its time-out
 const isLineEnd = (c) => c === CR || c === LF
 const isBlank = (c) => c === CR || c === LF || c === 0x20 || c === 0x09 || c === 0
 
@@ -143,25 +144,32 @@ function createBuffer() {
 }
 
 /**
- * createRouter({ onScan(text, bytes), onLog({ dir, text, bytes }), now, setTimer, clearTimer,
- *                idleFlushMs, decode })
- * idleFlushMs may be a number or a function returning one (live setting).
- * -> { feed(chunk), expect(opts) -> Promise<result>, cancel(), reset(), busy, mode, pending }
+ * createRouter({ onScan(text, bytes), onLog({ dir, text, bytes }), onPictureDropped(bytes), now, setTimer,
+ *                clearTimer, idleFlushMs, decode })
+ * idleFlushMs may be a number or a function returning one (live setting). onPictureDropped: a picture that
+ * arrived outside a photo request (late, after a cancel or a time-out) was dropped.
+ * -> { feed(chunk), expect(opts) -> Promise<result>, cancel(), reset(), whenQuiet(maxMs), busy, mode, pending }
  *
- * expect({ kind: 'menu'|'text'|'image', firstTag, timeoutMs, idleMs, settleMs, onProgress })
+ * expect({ kind: 'menu'|'text'|'image', firstTag, timeoutMs, idleMs, settleMs, stallMs, onProgress })
  * -> { status: 'ok'|'timeout'|'cancelled'|'disconnected', bytes, scansBefore, trailer, ms, endedBy }
  *  menu:  done at the first [status][.!] whose reply contains firstTag (or no tag at all), or
  *         when a status byte was seen and the line went quiet (no final '.'). Earlier lines
  *         are scans (scansBefore); later bytes go back to normal mode. settleMs > 0 waits that
  *         long after the end so `trailer` shows what follows the terminator (CR/LF?).
- *  text:  info text + echo. Done at the echo of firstTag when the text came first (later bytes
- *         are scans again); otherwise when a status byte (and firstTag) was seen and idleMs
- *         passed quietly. A whole-table query (no firstTag) ends at its last status byte.
- *  image: everything until a complete picture (or TIFF, or a refusal) and idleMs of quiet.
+ *  text:  info text + echo. Done at the echo of firstTag when the text came first, or at the first
+ *         status byte + '.'/'!' after the text when the echo came first (later bytes are scans
+ *         again); otherwise when a status byte (and firstTag) was seen and idleMs passed quietly.
+ *         A whole-table query (no firstTag) ends at its last status byte.
+ *  image: everything until a complete picture (or TIFF, or a refusal) and idleMs of quiet. With
+ *         stallMs, a picture that is still arriving is not cut off at timeoutMs: the time-out moves
+ *         on while data keeps coming (it fires after stallMs without data, at most 2 minutes late).
+ *         onProgress(bytes, { picture }) reports the bytes so far and whether a picture has begun.
+ *         On a time-out the rest of a begun picture is dropped as it arrives (never scans).
  */
 export function createRouter({
   onScan = () => {},
   onLog = () => {},
+  onPictureDropped = () => {},
   now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now()),
   setTimer = (fn, ms) => setTimeout(fn, ms),
   clearTimer = (h) => clearTimeout(h),
@@ -176,6 +184,7 @@ export function createRouter({
   let junk = null // stray picture being dropped: { buf, format, start, end }
   let exp = null
   let lateTerminator = false // a reply ended at its last status byte: a '.'/'!' may still follow
+  const quietWaiters = [] // whenQuiet(): resolved when a dropped picture has ended
 
   const flushMs = () => Math.max(10, Number(typeof idleFlushMs === 'function' ? idleFlushMs() : idleFlushMs) || 100)
   function arm(name, ms, fn) {
@@ -249,7 +258,7 @@ export function createRouter({
   }
 
   // ---- stray pictures ---------------------------------------------------------------------
-  // A picture outside a photo request (late, or after a cancelled capture) is dropped. When its
+  // A picture outside a photo request (late, or after a canceled capture) is dropped. When its
   // format is known, normal operation resumes right after its last byte; otherwise (or when it
   // is cut off) after junkIdleMs without data.
   function enterJunk(reason, bytes = null) {
@@ -290,15 +299,28 @@ export function createRouter({
     mode = 'normal'
     disarm('junk')
     log('info', `Dropped a ${j.format.toUpperCase()} picture (${dropped.length} bytes) that arrived outside a photo request`)
+    junkEnded(dropped)
     if (rest.length) feed(rest)
   }
   function endJunk() {
     if (mode !== 'junk') return
     const n = junk?.buf.length || 0
+    const view = n ? junk.buf.view().slice() : null
     junk = null
     mode = 'normal'
     disarm('junk')
     if (n) log('info', `Dropped ${n} bytes of picture data that arrived outside a photo request`)
+    junkEnded(view)
+  }
+  function junkEnded(dropped) {
+    for (const w of quietWaiters.splice(0)) w()
+    if (dropped?.length) {
+      try {
+        onPictureDropped(dropped)
+      } catch (err) {
+        log('error', `Picture handler failed: ${err?.message || err}`)
+      }
+    }
   }
 
   // ---- normal mode ------------------------------------------------------------------
@@ -483,8 +505,10 @@ export function createRouter({
   // REVINF / PLGINF (User Guide p. 235-236 = PDF 253-254) answer with text plus the echoed
   // command; the guide does not say which comes first. Text first: the reply is complete as soon
   // as the echo has its status byte(s) and final '.'/'!' (or anything else after the status), so
-  // later bytes are scans again. Echo first: the text follows it, and the reply ends after idleMs
-  // of quiet (onIdle).
+  // later bytes are scans again. Echo first ('REVINF' + text + status + '.', the order of the
+  // Hyperion 1300g): the reply ends at the first status byte after the text that is followed by
+  // '.'/'!' or a line end. A status byte right after the echo means the text still follows: then
+  // the reply ends after idleMs of quiet (onIdle).
 
   // Non-blank bytes before index `end`, an echoed SYN M CR not counted.
   function hasText(v, end) {
@@ -501,7 +525,7 @@ export function createRouter({
     const tag = exp.firstTag.toUpperCase()
     const s = latin1(v).toUpperCase()
     for (let at = s.indexOf(tag); at >= 0; at = s.indexOf(tag, at + 1)) {
-      if (!hasText(v, at)) return -1 // the echo came first: wait for the text after it
+      if (!hasText(v, at)) return echoFirstEnd(v, at + tag.length) // the echo came first: the text follows it
       let i = at + tag.length
       for (;;) {
         while (i < v.length && v[i] >= 0x20 && v[i] <= 0x7e && !PUNCT.has(v[i])) i++
@@ -512,6 +536,21 @@ export function createRouter({
         if (v[i] !== 0x2c && v[i] !== 0x3b) return TERMINATORS.has(v[i]) ? i + 1 : i
         i++ // ',' or ';': more items follow
       }
+    }
+    return -1
+  }
+
+  // End of an info reply whose echo came first (index after it), or -1 (not complete yet, or idle fallback).
+  function echoFirstEnd(v, from) {
+    let i = from
+    while (i < v.length && isBlank(v[i])) i++
+    if (i >= v.length || STATUS_BYTES.has(v[i])) return -1 // no text yet, or 'REVINF' ACK first: wait for quiet time
+    for (; i < v.length; i++) {
+      if (!STATUS_BYTES.has(v[i])) continue
+      if (i + 1 >= v.length) return -1 // a '.' or '!' may still follow
+      if (TERMINATORS.has(v[i + 1])) return i + 2
+      if (isLineEnd(v[i + 1])) return i + 1
+      // ',' / ';' (more items) or more text: not the end yet
     }
     return -1
   }
@@ -559,7 +598,7 @@ export function createRouter({
     }
   }
 
-  function expect({ kind = 'menu', storage = '.', firstTag = '', timeoutMs = 1500, idleMs, settleMs = 0, items = 0, onProgress } = {}) {
+  function expect({ kind = 'menu', storage = '.', firstTag = '', timeoutMs = 1500, idleMs, settleMs = 0, items = 0, stallMs = 0, onProgress } = {}) {
     if (exp) return Promise.reject(new Error('Another scanner command is still waiting for its reply'))
     if (!['menu', 'text', 'image'].includes(kind)) return Promise.reject(new Error(`Unknown reply kind: ${kind}`))
     // Nothing of a stray picture has arrived yet: stop waiting for it. One that is still
@@ -582,9 +621,22 @@ export function createRouter({
         scansBefore: [],
         searchFrom: 0,
         settling: null,
+        // image: the time-out moves on while a picture keeps arriving (stallMs without data ends it)
+        stallMs: kind === 'image' ? Math.max(0, Number(stallMs) || 0) : 0,
+        timeoutAt: now() + timeoutMs,
+        latestAt: now() + timeoutMs + MAX_STALL_EXTENSION_MS,
+        picture: false,
       }
       arm('timeout', timeoutMs, onTimeout)
     })
+  }
+
+  // A picture is arriving: keep the time-out at least stallMs after the newest data.
+  function extendForPicture() {
+    const due = Math.min(exp.latestAt, now() + exp.stallMs)
+    if (due <= exp.timeoutAt + 100) return
+    exp.timeoutAt = due
+    arm('timeout', Math.max(1, due - now()), onTimeout)
   }
 
   function onTimeout() {
@@ -594,8 +646,12 @@ export function createRouter({
     const bytes = buf.take(buf.length)
     settle({ status: 'timeout', bytes, endedBy: 'timeout' })
     // Scans that arrived while a menu command waited are still scans; partial replies are dropped.
-    // Text and picture bytes stay out of the scan stream (they are in the result).
+    // Text and picture bytes stay out of the scan stream (they are in the result); the rest of a
+    // picture that has begun is dropped as it arrives, like after a cancel.
     if (kind === 'menu' && bytes.length) processDetached(bytes)
+    else if (kind === 'image' && bytes.length && (imageMagicIndex(bytes) >= 0 || findSeq(bytes, [SYN, 0xfe]) >= 0)) {
+      enterJunk('The picture was still arriving at the time-out - dropping the rest of it', bytes)
+    }
   }
 
   function feed(chunk) {
@@ -611,11 +667,21 @@ export function createRouter({
       if (!exp || junk?.format) return junkFeed(chunk)
       endJunk()
     }
+    const before = buf.length
     buf.push(chunk)
     if (!exp) return processNormal()
+    if (exp.kind === 'image') {
+      // a picture has begun: its magic (JPEG, BMP, TIFF) or a SYN 0xFE header, or more than a stray line
+      if (!exp.picture) {
+        const v = buf.view()
+        const from = Math.max(0, before - 4)
+        exp.picture = v.length > 256 || imageMagicIndex(v.subarray(from)) >= 0 || findSeq(v.subarray(from), [SYN, 0xfe]) >= 0
+      }
+      if (exp.picture && exp.stallMs) extendForPicture()
+    }
     if (exp.onProgress) {
       try {
-        exp.onProgress(buf.length)
+        exp.onProgress(buf.length, { picture: !!exp.picture })
       } catch {
         /* ignore */
       }
@@ -635,8 +701,8 @@ export function createRouter({
     settle({ status: 'cancelled', bytes, endedBy: 'cancel' })
     if (kind === 'image') {
       // Part of the picture already here: drop the rest of it as it streams in. A picture that
-      // comes later (e.g. after the trigger) is recognised by its magic bytes in normal mode.
-      if (bytes.length && imageMagicIndex(bytes) >= 0) enterJunk('', bytes)
+      // comes later (e.g. after the trigger) is recognized by its magic bytes in normal mode.
+      if (bytes.length && (imageMagicIndex(bytes) >= 0 || findSeq(bytes, [SYN, 0xfe]) >= 0)) enterJunk('', bytes)
     } else if (kind === 'menu' && bytes.length) processDetached(bytes)
     return true
   }
@@ -650,6 +716,27 @@ export function createRouter({
     mode = 'normal'
     junk = null
     lateTerminator = false
+    for (const w of quietWaiters.splice(0)) w()
+  }
+
+  /** Resolves once no dropped picture is streaming in any more (at the latest after maxMs). */
+  function whenQuiet(maxMs = 15000) {
+    if (mode !== 'junk') return Promise.resolve(true)
+    return new Promise((resolve) => {
+      let done = false
+      let timer = null
+      const finish = (quiet) => {
+        if (done) return
+        done = true
+        if (timer !== null) clearTimer(timer)
+        resolve(quiet)
+      }
+      quietWaiters.push(() => finish(true))
+      timer = setTimer(() => {
+        timer = null
+        finish(mode !== 'junk')
+      }, maxMs)
+    })
   }
 
   return {
@@ -657,6 +744,7 @@ export function createRouter({
     expect,
     cancel,
     reset,
+    whenQuiet,
     get busy() {
       return !!exp
     },

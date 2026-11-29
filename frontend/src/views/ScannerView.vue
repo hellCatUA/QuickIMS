@@ -40,6 +40,7 @@ import {
   problemsOf,
   restoreScanner,
   useDraft,
+  useLeaveGuard,
   useScanCapture,
   visibleText,
   whenIdle,
@@ -48,6 +49,7 @@ import {
 const route = useRoute()
 const router = useRouter()
 useScanCapture()
+useLeaveGuard() // unsaved changes: a toast when leaving the page, the browser asks before a reload
 
 const serialOk = computed(() => serial.supported && serialAllowedHere())
 const unavailable = computed(() => serialUnavailable())

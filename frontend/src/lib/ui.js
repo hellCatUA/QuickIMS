@@ -119,15 +119,16 @@ export function playTone(freq, ms, when = 0, type = 'square', gain = 0.06) {
   return tone(freq, ms, when, type, gain)
 }
 
-// Optional router for scan feedback (e.g. beeps on a serial scanner): fn(kind) -> { computer }.
+// Optional router for scan feedback (e.g. beeps on a serial scanner): fn(kind, source) -> { computer }.
+// It runs before the Sounds level below: that level (This device -> Feedback) is for the computer speaker only.
 let soundRouter = null
 export function setSoundRouter(fn) {
   soundRouter = typeof fn === 'function' ? fn : null
 }
-function computerSound(kind) {
+function computerSound(kind, source = '') {
   if (!soundRouter) return true
   try {
-    return soundRouter(kind)?.computer !== false
+    return soundRouter(kind, source)?.computer !== false
   } catch {
     return true
   }
@@ -147,8 +148,9 @@ function vibrate(pattern) {
   }
 }
 export const feedback = {
-  read() {
-    if (computerSound('read') && feedbackSettings().sound === 'all') tone(2600, 70, 0, 'square', 0.05)
+  /** A code was read. source: 'camera', 'wedge', 'serial'… ('' = not known), for the sound router. */
+  read(source = '') {
+    if (computerSound('read', source) && feedbackSettings().sound === 'all') tone(2600, 70, 0, 'square', 0.05)
     vibrate(40)
   },
   ok() {

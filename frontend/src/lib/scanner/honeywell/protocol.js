@@ -193,30 +193,33 @@ function readI32LE(b, i) {
 
 const SOF_MARKERS = new Set([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf])
 
-// Walk the JPEG segment structure from SOI. -> { end (after EOI) | -1, width, height, ok }
+// Walk the JPEG segment structure from SOI.
+// -> { end (after EOI) | -1, width, height, components (Nf of the frame header: 1 = grayscale, 3 = color; 0 = not seen), ok }
 function walkJpeg(b, start) {
   let i = start + 2
   let width = 0
   let height = 0
+  let components = 0
   while (i < b.length) {
-    if (b[i] !== 0xff) return { end: -1, width, height, ok: false }
+    if (b[i] !== 0xff) return { end: -1, width, height, components, ok: false }
     let marker = b[i + 1]
     while (marker === 0xff && i + 2 < b.length) {
       i++ // fill bytes
       marker = b[i + 1]
     }
     if (marker === undefined) break
-    if (marker === 0xd9) return { end: i + 2, width, height, ok: true }
+    if (marker === 0xd9) return { end: i + 2, width, height, components, ok: true }
     if ((marker >= 0xd0 && marker <= 0xd7) || marker === 0x01) {
       i += 2
       continue
     }
     if (i + 3 >= b.length) break
     const len = readU16BE(b, i + 2)
-    if (len < 2) return { end: -1, width, height, ok: false }
+    if (len < 2) return { end: -1, width, height, components, ok: false }
     if (SOF_MARKERS.has(marker) && i + 8 < b.length) {
       height = readU16BE(b, i + 5)
       width = readU16BE(b, i + 7)
+      if (i + 9 < b.length) components = b[i + 9]
     }
     i += 2 + len
     if (marker === 0xda) {
@@ -228,7 +231,7 @@ function walkJpeg(b, start) {
       if (i + 1 >= b.length) break
     }
   }
-  return { end: -1, width, height, ok: true } // incomplete so far
+  return { end: -1, width, height, components, ok: true } // incomplete so far
 }
 
 function findSeq(b, seq, from = 0) {
@@ -255,14 +258,15 @@ export function looksLikeBmp(b, i) {
 
 /**
  * Find a picture inside a byte stream (whatever framing surrounds it).
- * -> { done, format: 'jpeg'|'bmp'|'tiff'|null, image: Uint8Array|null, start, end, width, height }
+ * -> { done, format: 'jpeg'|'bmp'|'tiff'|null, image: Uint8Array|null, start, end, width, height, components }
  * JPEG: SOI (FF D8 FF) to its EOI, following the segment structure (falls back to the last
  * FF D9); done when EOI was seen. BMP: 'BM' + little-endian size field; done when that many
  * bytes are there. TIFF: 'II*\0' / 'MM\0*'; never done here (the caller decides on idle).
+ * components: color components of a JPEG frame (1 = grayscale, 3 = color), null when not known.
  */
 export function extractImage(bytes) {
   const b = bytes
-  const none = { done: false, format: null, image: null, start: -1, end: -1, width: 0, height: 0 }
+  const none = { done: false, format: null, image: null, start: -1, end: -1, width: 0, height: 0, components: null }
   const jpg = findSeq(b, [0xff, 0xd8, 0xff])
   let bmp = -1
   for (let i = b.indexOf(0x42); i >= 0 && i + 1 < b.length; i = b.indexOf(0x42, i + 1)) {
@@ -294,8 +298,9 @@ export function extractImage(bytes) {
         }
       }
     }
-    if (end < 0) return { done: false, format, image: b.subarray(start), start, end: b.length, width: w.width, height: w.height }
-    return { done: true, format, image: b.subarray(start, end), start, end, width: w.width, height: w.height }
+    const components = w.components || null
+    if (end < 0) return { done: false, format, image: b.subarray(start), start, end: b.length, width: w.width, height: w.height, components }
+    return { done: true, format, image: b.subarray(start, end), start, end, width: w.width, height: w.height, components }
   }
   if (format === 'bmp') {
     const size = readU32LE(b, start + 2)
@@ -313,9 +318,9 @@ export function extractImage(bytes) {
     }
     const done = b.length - start >= size
     const end = done ? start + size : b.length
-    return { done, format, image: b.subarray(start, end), start, end, width, height }
+    return { done, format, image: b.subarray(start, end), start, end, width, height, components: null }
   }
-  return { done: false, format, image: b.subarray(start), start, end: b.length, width: 0, height: 0 }
+  return { done: false, format, image: b.subarray(start), start, end: b.length, width: 0, height: 0, components: null }
 }
 
 /**
