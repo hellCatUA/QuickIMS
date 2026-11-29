@@ -693,6 +693,15 @@ async function suite(variant) {
       assert.deepEqual([q.format, q.width], ['jpeg', 32], JSON.stringify(extra))
       assert.ok(sim.txLog.slice(x0).some((x) => x.text === bytes), `sent ${JSON.stringify(bytes)}`)
     }
+    // a picture that is still arriving at the time-out is not cut off (it ends after 4 s without data), and no
+    // part of it becomes a scan
+    sim.setOpt('chunkSize', 64)
+    sim.setOpt('chunkGapMs', 40)
+    const slow = await H.capturePhoto({ waitForTrigger: false, immediateTimeoutMs: 150 })
+    assert.equal(slow.format, 'jpeg', 'the whole picture, after its time-out')
+    assert.ok(slow.ms > 150, `took ${slow.ms} ms`)
+    sim.setOpt('chunkSize', o.chunkSize)
+    sim.setOpt('chunkGapMs', o.chunkGapMs)
     // a protocol the scanner refuses (Hmodem, not simulated): refused at once, sensor restored
     const t1 = Date.now()
     await assert.rejects(H.capturePhoto({ waitForTrigger: false, protocol: '3' }), (e) => e.code === 'refused')
