@@ -482,6 +482,9 @@ your real one.
 - **Scans are split or joined:** the scanner sends no suffix - *Prepare scanner for QuickIMS*.
 - **Scans stop or repeat:** *ACK/NAK mode* is on - the warning at the top of the Scanner page →
   *Turn off*.
+- **Every scan gets the error sound and does not arrive:** an error-sound test the scanner did not
+  confirm ending - the notice on the Scanner page or under *This device* → *Try again now*, or unplug
+  the scanner and plug it in again (test values last until power-off).
 - **Odd characters in scans:** change *Text encoding of scans* (Connection tab).
 - `about://device-log` in Chrome or Edge lists serial devices and the exact error when a port does
   not open.
