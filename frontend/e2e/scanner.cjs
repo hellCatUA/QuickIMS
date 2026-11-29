@@ -19,7 +19,8 @@
 // per-system steps on the Scanner page and This device); 'insecure': QuickIMS at a plain http:// address that is
 // not localhost (only when BASE is http://127.0.0.1 or http://localhost: a second Chromium maps inv.test there);
 // 'fixes': texts checked against the guide, the "Light only" preset, This device → Feedback, the Lab console's
-// guard and read-back, the '>' trigger mode query, leaving the page with unsaved changes.
+// guard and read-back, the '>' trigger mode query, leaving the page with unsaved changes, a test value not put
+// back yet (shown on every tab, under This device and in the top bar).
 const { chromium } = require('playwright')
 const assert = require('node:assert/strict')
 const fs = require('fs')
@@ -2885,6 +2886,36 @@ async function fixesSection(browser, state) {
     await page.reload()
     await waitReady(page)
     assert.equal(page.beforeUnloads, before + 1)
+  })
+
+  await step('fixes: a test value not put back yet shows on every tab, under This device and in the top bar', async () => {
+    await openTab(page, 'sounds')
+    await page.click(tid('error-test'))
+    await page.waitForSelector(`${tid('test-panel')}[data-kind="error"]`)
+    await settle(page)
+    await expectActive(page, { DFM_EN: '2' })
+    await S.run(page, () => window.__qimsSim.setOpt('respond', false)) // the scanner stops answering
+    await page.click(tid('test-close'))
+    await page.waitForSelector(tid('test-panel'), { state: 'detached' })
+    await waitText(page, 'scanner-restore-notice', /may still reject every scan/, 10000)
+    assert.equal(await count(page, tid('scanner-header-restore-notice')), 0, 'the Sounds tab shows its own notice')
+    for (const t of ['connection', 'codes', 'lab', 'scanning']) {
+      await page.click(tid(`tab-${t}`))
+      await waitText(page, 'scanner-header-restore-notice', /may still reject every scan/)
+      assert.equal(await count(page, tid('scanner-restore-notice')), 0, `${t}: shown once, at the top`)
+    }
+    await shot(page, '16-restore-notice-header')
+    await page.click('nav.sidebar a[href="/me"]')
+    await waitText(page, 'device-scanner-restore-notice', /may still reject every scan/)
+    assert.match(await page.getAttribute(tid('topbar-scanner'), 'title'), /A test value is not put back yet/)
+    await page.locator(tid('device-scanner-restore-notice')).scrollIntoViewIfNeeded()
+    await shot(page, '17-restore-notice-device')
+    // the scanner answers again: Try again now (or QuickIMS's next try, if that comes first) puts it back
+    await S.run(page, () => window.__qimsSim.setOpt('respond', true))
+    await page.locator(`${tid('device-scanner-restore-notice')} ${tid('scanner-restore-retry')}`).click({ timeout: 3000 }).catch(() => {})
+    await page.waitForSelector(tid('device-scanner-restore-notice'), { state: 'detached', timeout: 15000 })
+    await expectActive(page, { DFM_EN: '1' })
+    assert.doesNotMatch(await page.getAttribute(tid('topbar-scanner'), 'title'), /not put back/)
   })
   await context.close()
 }

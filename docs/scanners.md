@@ -205,9 +205,10 @@ The Connection tab has the same tips (*Troubleshooting*), with copy buttons for 
 - If the scanner runs temporary values that differ from its saved ones (for example after a test
   that could not be undone), the bar says so and offers *Use saved* or *Save them*.
 - A test value the scanner did not confirm putting back (no answer) is not forgotten: QuickIMS keeps
-  it in the browser, says so (a toast, and a notice on the Sounds, Scanning or Photo tab with *Try
-  again now*) and sends it again - a few seconds later, after a late picture and at the next
-  connection, where it first checks that the scanner still has the test value.
+  it in the browser, says so (a toast, and a notice with *Try again now* - on the Sounds, Scanning or
+  Photo tab next to the test, at the top of the other tabs and under *This device*; the top-bar
+  indicator mentions it too) and sends it again - a few seconds later, after a late picture and at
+  the next connection, where it first checks that the scanner still has the test value.
 - Everything that clears prefixes or suffixes, changes the interface or resets the scanner asks
   first. A setting the scanner answers with ENQ ("invalid Tag or SubTag", p. 241) is grayed out.
 - *Reload from scanner* (top of the page) reads everything again.

@@ -71,6 +71,9 @@ const scannerTitle = computed(() => {
     const name = [id?.model, id?.serialNumber && `S/N ${id.serialNumber}`].filter(Boolean).join(' · ')
     if (name) lines.push(name)
     if (hw.values.USBACK === '1') lines.push('ACK/NAK mode is on - scans may stop or repeat')
+    // a test value the scanner did not confirm putting back (hw.restores, of this scanner)
+    const sn = id?.serialNumber || ''
+    if (Object.values(hw.restores).some((e) => !sn || !e.serialNumber || e.serialNumber === sn)) lines.push('A test value is not put back yet - see the scanner settings')
   } else {
     if (serial.supported) lines.push('COM scanner: Not connected')
     lines.push(wedgeState.focused ? 'Keyboard-mode scanner input goes to this window' : 'Click into QuickIMS so a keyboard-mode scanner types here')

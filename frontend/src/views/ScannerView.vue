@@ -14,6 +14,7 @@ import ScannerCodes from '@/components/scanner/ScannerCodes.vue'
 import ScannerPhotoSettings from '@/components/scanner/ScannerPhotoSettings.vue'
 import ScannerLab from '@/components/scanner/ScannerLab.vue'
 import ScannerAdvanced from '@/components/scanner/ScannerAdvanced.vue'
+import ScannerRestoreNotice from '@/components/scanner/ScannerRestoreNotice.vue'
 import { ACTIONS, applySettings, hello, hw, hwSettings, keysIn, revinf, runAction } from '@/lib/scanner/honeywell'
 import {
   DIALOUT_COMMAND,
@@ -72,6 +73,10 @@ const tab = computed({
   set: (id) => router.replace({ query: { ...route.query, tab: id } }),
 })
 const unsaved = (id) => !!drafts[id] && (drafts[id].dirty || drafts[id].testing)
+// Test values QuickIMS still has to put back (hw.restores): the Sounds, Scanning and Photo tabs show those of their
+// own tests next to their controls; the header shows the others, so no tab hides them (like ACK/NAK mode).
+const TAB_RESTORES = { sounds: ['DFM_EN', 'DFMDEC'], scanning: ['TRGSSW'], photo: ['TRGSSW'] }
+const headerRestores = computed(() => Object.keys(hw.restores).filter((k) => !(TAB_RESTORES[tab.value] || []).includes(k)))
 // On a phone the tab strip scrolls sideways: keep the open tab visible in it.
 const tabsEl = ref(null)
 watch(
@@ -335,6 +340,7 @@ onBeforeUnmount(() => {
             <button class="btn small" type="button" data-testid="scanner-usback-off" :disabled="hw.busy" @click="usbAckOff">Turn off</button>
           </div>
         </div>
+        <ScannerRestoreNotice v-if="headerRestores.length" class="mt mb0" :keys="headerRestores" data-testid="scanner-header-restore-notice" />
 
         <div v-if="hw.status === 'no-reply'" class="notice warn mt mb0" data-testid="scanner-no-reply">
           <Icon name="alert-outline" size="sm" />

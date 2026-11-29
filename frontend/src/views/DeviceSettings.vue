@@ -3,6 +3,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import Icon from '@/components/Icon.vue'
 import SerialProblem from '@/components/SerialProblem.vue'
+import ScannerRestoreNotice from '@/components/scanner/ScannerRestoreNotice.vue'
 import { post } from '@/lib/api'
 import { codeIndex, refreshIndex } from '@/lib/offline/codeindex'
 import { onScan, scanLog } from '@/lib/scanner/bus'
@@ -138,6 +139,8 @@ const testSound = ref('ok')
             <RouterLink :to="{ path: '/me/scanner', query: { tab: 'connection' } }">Scanner settings → Connection</RouterLink>.
           </div>
         </div>
+        <!-- a test value the scanner did not confirm putting back (error-sound test, photo): as on the Scanner page -->
+        <ScannerRestoreNotice v-if="serial.connected" class="small mt" data-testid="device-scanner-restore-notice" />
         <SerialProblem class="mt mb0" tips-link />
         <div v-if="serial.error && !serial.problem && !serial.connected" class="error small mt">{{ serial.error }}</div>
         <label class="check mt"><input v-model="scanSettings.serialAutoConnect" type="checkbox" /> Reconnect automatically</label>
