@@ -464,6 +464,9 @@ async function rowAction(row, testid, expectText) {
       }
       signedIn = true
       await page.waitForSelector('text=Addresses')
+      // opened at http://<ip>:<port>, the wizard proposes no QuickIMS address (it wants the https:// name): give BASE
+      const address = page.locator('[data-testid=setup-public-url]')
+      if (!(await address.inputValue())) await address.fill(BASE)
       await page.fill('input[placeholder="https://cloud.example.com"]', 'https://cloud.example.com')
       await page.click('button:has-text("Save and continue")')
       await page.waitForSelector('text=Sign-in with Nextcloud')
