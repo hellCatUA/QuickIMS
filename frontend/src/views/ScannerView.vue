@@ -483,7 +483,10 @@ onBeforeUnmount(() => {
             </div>
             <div class="field">
               <label class="check"><input v-model="hwSettings.autoHello" type="checkbox" data-testid="conn-autohello" /> Ask the scanner for its settings on connect</label>
-              <span class="help">Reads the model, serial number, sound settings and ACK/NAK mode. Off: only checks that the scanner answers.</span>
+              <span class="help">
+                Reads the model, serial number, sound settings and ACK/NAK mode. Off: only checks that the scanner answers - and still reads
+                Beep on BEL while confirmations play on the scanner, and checks test values that still have to be put back.
+              </span>
             </div>
             <div class="field">
               <label class="check"><input v-model="hwSettings.triggerButton" type="checkbox" data-testid="conn-trigger-button" /> Show a trigger button in scan fields</label>

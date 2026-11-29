@@ -196,8 +196,8 @@ The Connection tab has the same tips (*Troubleshooting*), with copy buttons for 
 - Changes on the *Sounds*, *Scanning* and *Codes* tabs are drafts, unless noted otherwise below. A
   dot on the tab marks unsaved changes, and a bar at the bottom lists them ("Volume: High → Low").
 - **Test on the scanner** sends a draft **temporarily** (`!`, the volatile table: lost at power-off,
-  p. 240). Closing the test, *Discard*, *Disconnect* or leaving the page puts the previous values
-  back.
+  p. 240). Closing the test, *Discard*, *Disconnect*, *Choose another port…*, *Forget this port* or
+  leaving the page puts the previous values back.
 - Drafts stay when you leave the page (a toast says so, with *Back to scanner settings*). They live
   in the open page only: a reload or closing the tab asks first.
 - **Save to scanner** stores it **permanently** (`.`, the non-volatile table: kept through a power
@@ -417,17 +417,17 @@ your real one.
 | Can the computer play the error sound? | No command; *Data Format Required* rejects non-matching data with the error tone (p. 145-146) | Experimental error test; Lab *Error sound test* |
 | Can the trigger mode be read back? | No example; only a `>` query, "What is the PAP sub command" (p. 240) | Shows the mode QuickIMS set last; Lab *Trigger mode query* tries `>` |
 | How is a picture sent? | Commands and options (p. 215-226); the byte layout of the reply is not described | Asks for JPEG and finds it in any framing; Lab *Photo* |
-| Which transfer protocol in USB Serial mode? | 2P "default for USB", 3P (Hmodem) "default for RS232" (p. 225) | Always sends 2P |
+| Which transfer protocol in USB Serial mode? | 2P "default for USB", 3P (Hmodem) "default for RS232" (p. 225) | Sends 2P by default (the Lab's *Photo command* can change it) |
 | Does the scanner answer other commands while a photo waits for its trigger? | Not described: 1T "waits for a trigger press" (p. 217) | A restore without an answer is kept and sent again |
 | Host ACK on a corded 1960g? | Documented for cordless systems only (p. 73-75) | Lab *Host acknowledgment*; never turned on |
 | Text encoding of scans over USB Serial? | Not described | Automatic (UTF-8, else Windows-1252), selectable |
-| ACK/NAK mode over USB? | Only the On/Off codes (p. 12) | Shown on the Connection tab, with *Turn off* |
+| ACK/NAK mode over USB? | Only the On/Off codes (p. 12) | Read on connect (and on the Connection tab); when it is on, every tab of the Scanner page, *This device* and the top bar warn, with *Turn off* |
 
 ### Limitations
 
-- **Photos are grayscale only.** The guide documents only 8-bit grayscale or 1-bit black-and-white
-  pictures (p. 220-221). Image size: 1280 × 1080 pixels (p. 278); take a test photo to see what
-  your scanner really sends.
+- **Photos: grayscale is what the guide documents.** It names only 8-bit grayscale or 1-bit
+  black-and-white pictures (p. 220-221); QuickIMS shows grayscale or color as the JPEG itself says.
+  Image size: 1280 × 1080 pixels (p. 278); take a test photo to see what your scanner really sends.
 - **Host ACK is documented only for cordless systems** (chapter *Cordless System Operation*,
   p. 73-75). In Host ACK mode the scanner gives no feedback and stops scanning until the computer
   answers each scan, and sounds an error tone after a 10-second time-out (p. 74). QuickIMS never
@@ -534,4 +534,5 @@ lists the scans that arrive while it is open, on the Connection tab.
 - Web Serial: https://serial.spec.whatwg.org/; support: MDN browser-compat-data `api/Serial.json`
 - Chrome policy `SerialAllowUsbDevicesForUrls`: Chromium policy definition
   `SerialAllowUsbDevicesForUrls.yaml` (supported on Chrome 94+)
-- USB vendor ids: http://www.linux-usb.org/usb.ids (`0c2e` Metrologic Instruments)
+- USB vendor ids: http://www.linux-usb.org/usb.ids (`0c2e` Metrologic Instruments, `0536` Hand Held
+  Products (Welch Allyn, Inc.))
