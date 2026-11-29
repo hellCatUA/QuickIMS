@@ -101,7 +101,7 @@ export async function beginSoundTest(values) {
 // What the scanner keeps doing while the error-sound test is not undone (texts for the toasts and the notices).
 export const ERROR_TEST_RESTORE = {
   what: 'the error-sound test',
-  problem: 'it may still reject every scan with the error sound (the error-sound test is not undone)',
+  problem: 'The scanner may still reject every scan with the error sound: it did not confirm the end of the error-sound test.',
   done: 'The error-sound test has ended - the scanner accepts scans again',
 }
 

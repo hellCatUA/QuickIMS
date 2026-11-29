@@ -7,7 +7,8 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import Icon from '@/components/Icon.vue'
 import { HW_DEFAULTS, cancelCapture, capturePhoto, hw, hwSettings, photoBody, photoSizeText } from '@/lib/scanner/honeywell'
 import { confirmDialog, downloadBlob } from '@/lib/ui'
-import { STILL_WAITING, photoColorText, photoErrorMessage, photoFileName } from './ScannerPhotoDialog.vue'
+import ScannerRestoreNotice from './ScannerRestoreNotice.vue'
+import { STILL_WAITING, photoColorText, photoErrorMessage, photoFileName, photoTimeoutMs } from './ScannerPhotoDialog.vue'
 
 const TIMEOUTS = [
   { value: 15000, label: '15 seconds' },
@@ -15,6 +16,14 @@ const TIMEOUTS = [
   { value: 60000, label: '1 minute' },
   { value: 120000, label: '2 minutes' },
   { value: 300000, label: '5 minutes' },
+]
+// a photo taken at once: how long QuickIMS waits for the picture to begin
+const IMMEDIATE_TIMEOUTS = [
+  { value: 5000, label: '5 seconds' },
+  { value: 10000, label: '10 seconds' },
+  { value: 20000, label: '20 seconds' },
+  { value: 30000, label: '30 seconds' },
+  { value: 60000, label: '1 minute' },
 ]
 
 const ready = computed(() => hw.status === 'ready')
@@ -25,10 +34,9 @@ let tick = null
 let alive = true
 
 const secondsLeft = computed(() => Math.max(0, Math.ceil((test.deadline - now.value) / 1000)))
-const timeoutOptions = computed(() => {
-  const cur = Number(hwSettings.photo.timeoutMs)
-  return TIMEOUTS.some((t) => t.value === cur) ? TIMEOUTS : [...TIMEOUTS, { value: cur, label: `${Math.round(cur / 1000)} seconds` }]
-})
+const withCurrent = (list, cur) => (list.some((t) => t.value === cur) ? list : [...list, { value: cur, label: `${Math.round(cur / 1000)} seconds` }])
+const timeoutOptions = computed(() => withCurrent(TIMEOUTS, Number(hwSettings.photo.timeoutMs)))
+const immediateOptions = computed(() => withCurrent(IMMEDIATE_TIMEOUTS, Number(hwSettings.photo.immediateTimeoutMs)))
 const sensorNote = computed(() => {
   if (!hwSettings.photo.instandOff) return 'If the scanner sits in its stand, photos only work with the in-stand sensor off (User Guide p. 215).'
   // (during a photo QuickIMS itself has turned it off for a moment)
@@ -53,7 +61,7 @@ async function takeTest() {
   if (!ready.value || test.running) return
   dropPhoto()
   const wait = !!hwSettings.photo.waitForTrigger
-  const timeoutMs = wait ? Number(hwSettings.photo.timeoutMs) || 60000 : 10000
+  const timeoutMs = photoTimeoutMs(hwSettings.photo)
   now.value = Date.now()
   Object.assign(test, { running: true, waiting: wait, error: '', errorCode: '', note: '', deadline: now.value + timeoutMs })
   try {
@@ -63,7 +71,8 @@ async function takeTest() {
       return
     }
     if (p.cancelled) {
-      test.note = wait && !(hw.photo.received > 0) ? `Canceled. ${STILL_WAITING}` : 'Canceled.'
+      // no picture had begun (stray bytes such as an echo or a CR LF do not count): the scanner may still wait
+      test.note = wait && !hw.photo.arriving ? `Canceled. ${STILL_WAITING}` : 'Canceled.'
       return
     }
     test.photo = p
@@ -125,6 +134,13 @@ onBeforeUnmount(() => {
             <option v-for="t in timeoutOptions" :key="t.value" :value="t.value">{{ t.label }}</option>
           </select>
         </div>
+        <div v-else class="field">
+          <label for="photo-timeout-now">Wait for the picture at most</label>
+          <select id="photo-timeout-now" v-model.number="hwSettings.photo.immediateTimeoutMs" data-testid="photo-timeout-now">
+            <option v-for="t in immediateOptions" :key="t.value" :value="t.value">{{ t.label }}</option>
+          </select>
+          <span class="help">A picture that is still arriving is never cut off at this time.</span>
+        </div>
         <div class="field">
           <label class="check"><input v-model="hwSettings.photo.lights" type="checkbox" data-testid="photo-lights" /> Scanner lights on</label>
           <span class="help">On is preferred when the scanner is hand-held; off (room light only) for color documents such as ID cards, especially in a stand (User Guide p. 217).</span>
@@ -173,6 +189,7 @@ onBeforeUnmount(() => {
 
     <div class="card">
       <div class="card-head"><h2>Test photo</h2></div>
+      <ScannerRestoreNotice :keys="['TRGSSW']" />
       <div v-if="!ready" class="notice warn small" data-testid="photo-not-ready">
         <Icon name="alert" size="sm" />
         <span v-if="hw.status === 'no-reply'">The scanner sends scans but does not answer commands, so it cannot take photos. See the Connection tab.</span>
@@ -191,7 +208,7 @@ onBeforeUnmount(() => {
 
       <div v-if="test.running" class="notice info mt" aria-live="polite" data-testid="photo-progress">
         <Icon name="camera-iris" size="sm" />
-        <span v-if="hw.photo.capturing && hw.photo.received > 256">Receiving the picture… {{ Math.max(1, Math.round(hw.photo.received / 1024)) }} KB so far</span>
+        <span v-if="hw.photo.capturing && hw.photo.arriving">Receiving the picture… {{ photoSizeText(hw.photo.received) }} so far</span>
         <span v-else-if="test.waiting"><strong>Aim the scanner at something and pull the trigger.</strong> Waiting {{ secondsLeft }} s…</span>
         <span v-else>Taking the photo…</span>
       </div>

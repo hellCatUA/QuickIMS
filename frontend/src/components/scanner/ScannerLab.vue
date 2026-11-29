@@ -176,8 +176,8 @@ function downloadReport() {
   downloadBlob(new Blob([buildReport() + '\n'], { type: 'text/plain' }), `quickims-${scannerSlug()}-report-${stamp()}.txt`)
 }
 
-// ---- photo command options (spec: storage '.'|'!'|'', SYN M CR prefix, transfer protocol) ----------
-const photoCommandText = computed(() => `${hwSettings.photo.prefix !== false ? '⟨SYN⟩M⟨CR⟩' : ''}${photoBody()}${hwSettings.photo.storage ?? '.'}`)
+// ---- photo command options (spec: storage '!'|'.'|'', SYN M CR prefix, transfer protocol) ----------
+const photoCommandText = computed(() => `${hwSettings.photo.prefix !== false ? '⟨SYN⟩M⟨CR⟩' : ''}${photoBody()}${hwSettings.photo.storage ?? '!'}`)
 
 // ---- console --------------------------------------------------------------------------------------
 const con = reactive({ body: '', storage: '!', prefix: true, hex: false, sending: false, last: null, history: [], hpos: -1 })
@@ -331,22 +331,26 @@ onBeforeUnmount(() => {
 
     <div class="card">
       <h2>Photo command (troubleshooting)</h2>
-      <p class="small muted">The User Guide does not say exactly how photo commands are framed. Change these only if the Photo test above fails, then run it again.</p>
+      <p class="small muted">
+        The User Guide does not say exactly how photo commands are framed, or which transfer protocol a scanner in USB Serial
+        mode uses by default (p. 225: 2P for USB, 3P Hmodem for RS232 - QuickIMS cannot read Hmodem). Change these only if
+        the Photo test above fails, then run it again.
+      </p>
       <div class="form-grid three">
         <div class="field">
           <label for="lab-photo-storage">Storage character</label>
           <select id="lab-photo-storage" v-model="hwSettings.photo.storage" data-testid="lab-photo-storage">
-            <option value=".">. (QuickIMS default)</option>
-            <option value="!">! (temporary)</option>
+            <option value="!">! - temporary table (QuickIMS default)</option>
+            <option value=".">. - saved table</option>
             <option value="">None</option>
           </select>
         </div>
         <div class="field">
           <label for="lab-photo-protocol">Transfer protocol</label>
           <select id="lab-photo-protocol" v-model="hwSettings.photo.protocol" data-testid="lab-photo-protocol">
-            <option value="">Scanner default</option>
-            <option value="2">2P - none (USB default)</option>
-            <option value="0">0P - raw data</option>
+            <option value="2">2P - none, the USB default (QuickIMS default)</option>
+            <option value="0">0P - none (raw data)</option>
+            <option value="">No P modifier (the scanner's own setting)</option>
           </select>
         </div>
         <div class="field" style="justify-content: flex-end">

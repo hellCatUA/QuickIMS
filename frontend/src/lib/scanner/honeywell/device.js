@@ -526,7 +526,7 @@ async function restoreCore(changes, info = {}) {
   hwLog('error', `The scanner did not confirm that ${info.what || 'the test values'} ${Object.keys(failed).length > 1 ? 'were' : 'was'} put back (${r.status}); QuickIMS tries again`)
   // unplugged: the power is gone, and with it every temporary value (checked at the next connection)
   if (fresh && r.status !== 'disconnected' && info.problem) {
-    toast(`The scanner did not answer: ${info.problem}. QuickIMS tries again; unplugging the scanner also ends it.`, 'err', { duration: 9000 })
+    toast(`${info.problem} QuickIMS tries again; unplugging the scanner also ends it.`, 'err', { duration: 9000 })
   }
   retryRound = 0
   scheduleRetry()
@@ -535,8 +535,8 @@ async function restoreCore(changes, info = {}) {
 
 /**
  * Put temporary values back ('!') after a test: { KEY: value }. tests: { KEY: the value the test set }. what,
- * problem, done: texts for the log and the UI ('the error-sound test', 'the scanner may still reject scans …',
- * 'The error-sound test has ended'). What the scanner does not confirm waits in hw.restores. -> applySettings result
+ * problem, done: texts for the log and the UI ('the error-sound test', 'The scanner may still reject …',
+ * 'The error-sound test has ended …'). What the scanner does not confirm waits in hw.restores. -> applySettings result
  */
 export function restoreTemporary(changes, info = {}) {
   return enqueue('Putting test values back', () => restoreCore(changes, info))
@@ -738,7 +738,11 @@ function photoError(message, code, extra = {}) {
 }
 
 // The in-stand sensor is turned off for a photo (User Guide p. 215) and back on afterwards.
-const IN_STAND = { what: 'the in-stand sensor', problem: 'its in-stand sensor may still be off (it may still be waiting for the trigger of the photo)', done: 'The in-stand sensor is on again' }
+const IN_STAND = {
+  what: 'the in-stand sensor',
+  problem: 'The in-stand sensor may still be off: the scanner did not confirm turning it back on (it may still be waiting for the trigger of a photo).',
+  done: 'The in-stand sensor is on again',
+}
 
 /**
  * Take a picture with the scanner and receive it.

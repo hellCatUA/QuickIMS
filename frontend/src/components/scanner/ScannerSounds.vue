@@ -4,10 +4,11 @@
 // Every change is a draft (scannerPage.js) until "Save to scanner". "Test on the scanner" puts the
 // draft on the scanner temporarily ('!'); closing the test, Discard or leaving the page puts the
 // scanner's previous values back.
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import Icon from '@/components/Icon.vue'
 import SettingControl from './SettingControl.vue'
 import ScannerConfirm from './ScannerConfirm.vue'
+import ScannerRestoreNotice from './ScannerRestoreNotice.vue'
 import ScannerSaveBar from './ScannerSaveBar.vue'
 import ScannerTestPanel from './ScannerTestPanel.vue'
 import {
@@ -108,7 +109,7 @@ function preview(values, kind) {
 
 // ---- tests on the scanner -------------------------------------------------------------------------
 const panel = ref(null) // { kind, round, endsAt }
-let errorTone = null
+const errorTone = shallowRef(null) // the running error-sound test (lab.js; reactive state)
 
 function reportTry(r) {
   if (['timeout', 'disconnected', 'error', 'cancelled'].includes(r.status)) {
@@ -132,7 +133,7 @@ async function startTest(kind) {
     }
     if (kind === 'error') {
       try {
-        errorTone = await beginErrorToneTest({ autoRestoreMs: ERROR_TEST_MS })
+        errorTone.value = await beginErrorToneTest({ autoRestoreMs: ERROR_TEST_MS })
       } catch (e) {
         await d.restore()
         toastError(e)
@@ -159,8 +160,8 @@ async function pickInPanel(id) {
     reportTry(await d.tryKeys(kind === 'error' ? ERROR_TEST_KEYS : GOOD_TEST_KEYS))
     if (kind === 'error' && panel.value && panel.value.endsAt <= Date.now()) {
       // the error-sound mode has ended: start it again for the new sound
-      await errorTone?.restore()
-      errorTone = await beginErrorToneTest({ autoRestoreMs: ERROR_TEST_MS })
+      await errorTone.value?.restore()
+      errorTone.value = await beginErrorToneTest({ autoRestoreMs: ERROR_TEST_MS })
       panel.value.endsAt = Date.now() + ERROR_TEST_MS
     }
     if (panel.value) panel.value.round++
@@ -174,8 +175,8 @@ async function pickInPanel(id) {
 async function restartError() {
   working.value = true
   try {
-    await errorTone?.restore()
-    errorTone = await beginErrorToneTest({ autoRestoreMs: ERROR_TEST_MS })
+    await errorTone.value?.restore()
+    errorTone.value = await beginErrorToneTest({ autoRestoreMs: ERROR_TEST_MS })
     if (panel.value) Object.assign(panel.value, { endsAt: Date.now() + ERROR_TEST_MS, round: panel.value.round + 1 })
   } catch (e) {
     toastError(e)
@@ -184,10 +185,22 @@ async function restartError() {
   }
 }
 
-// Close the test: the error-sound mode always ends; tried values go back unless saved.
+// The scanner did not confirm the end of the error-sound test: try again now.
+async function retryErrorRestore() {
+  working.value = true
+  try {
+    const r = await errorTone.value?.restore()
+    if (r && r.status !== 'ack') toast(`The scanner did not answer (${r.status}). Unplug it and plug it in again to end the test.`, 'warn')
+  } finally {
+    working.value = false
+  }
+}
+
+// Close the test: the error-sound mode always ends; tried values go back unless saved. A restore the scanner does
+// not confirm is reported (toast) and stays on this tab (ScannerRestoreNotice) until it is done.
 async function closePanel() {
-  const tone = errorTone
-  errorTone = null
+  const tone = errorTone.value
+  errorTone.value = null
   panel.value = null
   const results = await Promise.all([tone ? tone.restore() : null, d.restore()])
   const back = results[1]
@@ -221,7 +234,7 @@ watch(
   },
 )
 onBeforeUnmount(() => {
-  if (panel.value || errorTone) closePanel()
+  if (panel.value || errorTone.value) closePanel()
 })
 
 // ---- save / discard / defaults ----------------------------------------------------------------------
@@ -284,7 +297,8 @@ async function restoreDefaults() {
 const panelSummary = computed(() => {
   if (!panel.value) return ''
   const vol = `volume ${valueLabel('BEPLVL', eff.value.BEPLVL)}`
-  if (panel.value.kind === 'error') return `${errorSoundText(eff.value)} · ${vol}`
+  // The guide names the volume for the good-read beep only (p. 79); it is part of the test in case it applies
+  if (panel.value.kind === 'error') return `${errorSoundText(eff.value)} · good-read volume ${valueLabel('BEPLVL', eff.value.BEPLVL)} (its effect on the error sound is not documented)`
   const name = goodNow.value && goodNow.value !== 'custom' ? `${title(presetById(GOOD_PRESETS, goodNow.value))} · ` : ''
   return `${name}${goodSoundText(eff.value)} · ${vol}`
 })
@@ -293,6 +307,7 @@ const panelSummary = computed(() => {
 <template>
   <div>
     <div v-if="notReady" class="notice info"><Icon name="information-outline" size="sm" /><span>{{ notReady }}</span></div>
+    <ScannerRestoreNotice :keys="['DFM_EN', 'DFMDEC']" />
 
     <div class="row wrap top mb">
       <p class="small muted mb0" style="flex: 1 1 18rem">
@@ -455,10 +470,12 @@ const panelSummary = computed(() => {
       :summary="panelSummary"
       :busy="working || d.busy"
       :ends-at="panel.endsAt"
+      :restore-state="panel.kind === 'error' ? errorTone?.state || '' : ''"
       :round="panel.round"
       @keep="keep"
       @pick="pickInPanel"
       @restart="restartError"
+      @retry-restore="retryErrorRestore"
       @close="closePanel"
     />
   </div>

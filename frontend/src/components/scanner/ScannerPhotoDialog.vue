@@ -6,13 +6,18 @@
 export const STILL_WAITING =
   'The scanner may still be waiting for its trigger. If your next trigger pull does not read a code, pull it again - QuickIMS ignores that picture.'
 
+/** How long a photo may take (ms): the wait for the trigger, or a photo taken at once (photo settings). */
+export function photoTimeoutMs(photo) {
+  return photo?.waitForTrigger ? Number(photo.timeoutMs) || 60000 : Number(photo?.immediateTimeoutMs) || 10000
+}
+
 /** User-facing text for a capturePhoto() error (err.code: timeout | incomplete | refused | disconnected). */
 export function photoErrorMessage(err, { waitForTrigger = false, timeoutMs = 60000 } = {}) {
   switch (err?.code) {
     case 'timeout':
       return waitForTrigger
         ? `No picture received within ${Math.round(timeoutMs / 1000)} seconds. Aim the scanner at the label and pull its trigger after you start the photo.`
-        : 'No picture received within 10 seconds. If this keeps happening, run the Photo test in Scanner settings → Lab.'
+        : `No picture received within ${Math.round(timeoutMs / 1000)} seconds. If this keeps happening, run the Photo test in Scanner settings → Lab.`
     case 'incomplete':
       return 'The picture arrived incomplete. Keep the scanner cable connected and try again.'
     case 'refused':
@@ -71,9 +76,9 @@ let offScan = null
 
 const ready = computed(() => hw.status === 'ready')
 const secondsLeft = computed(() => Math.max(0, Math.ceil((deadline.value - now.value) / 1000)))
-// The picture is arriving: more than a stray line end (the core uses the same 256-byte mark for
-// hw.photo.waiting). hw.photo.received is reset only when a capture really starts.
-const receiving = computed(() => hw.photo.capturing && hw.photo.received > 256)
+// The picture is arriving (hw.photo.arriving: its first bytes were seen, not just a stray line end or an echo).
+// hw.photo.received is reset only when a capture really starts.
+const receiving = computed(() => hw.photo.capturing && hw.photo.arriving)
 const receivedKb = computed(() => Math.max(1, Math.round((hw.photo.received || 0) / 1024)))
 const fileName = computed(() => (photo.value ? photoFileName(photo.value.format, takenAt.value) : ''))
 const details = computed(() => {
@@ -103,7 +108,7 @@ async function take() {
   }
   phase.value = 'capturing'
   waiting.value = !!hwSettings.photo.waitForTrigger
-  const timeoutMs = waiting.value ? Number(hwSettings.photo.timeoutMs) || 60000 : 10000
+  const timeoutMs = photoTimeoutMs(hwSettings.photo)
   now.value = Date.now()
   deadline.value = now.value + timeoutMs
   try {
@@ -131,8 +136,9 @@ async function take() {
 function cancel() {
   if (phase.value === 'uploading') return // the result is on its way; the dialog closes by itself
   if (phase.value === 'capturing') {
+    const arriving = hw.photo.arriving
     cancelCapture()
-    if (waiting.value && !receiving.value) toast(`Photo canceled. ${STILL_WAITING}`, '', { duration: 7000 })
+    if (waiting.value && !arriving) toast(`Photo canceled. ${STILL_WAITING}`, '', { duration: 7000 })
   }
   emit('close')
 }
