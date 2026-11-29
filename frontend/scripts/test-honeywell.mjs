@@ -761,6 +761,44 @@ test('router: a late picture in front of a menu reply never leaks into scans', a
   assert.deepEqual(t.scans, ['SCAN-1'])
 })
 
+test('router: a late picture while a menu command waits is no reply, though status bytes and "!" are inside it', async () => {
+  // a JPEG with a comment segment that holds NAK '!', ACK '.', ENQ '!' (a 100 KB picture holds such pairs anyway)
+  const pic = concatBytes(JPEG.subarray(0, 2), Uint8Array.of(0xff, 0xfe, 0x00, 0x0a, 0x15, 0x21, 0x06, 0x2e, 0x05, 0x21, 0x15, 0x06), JPEG.subarray(2))
+  assert.equal(extractImage(pic).done, true)
+  const echo = B('IMGSNP1P1T1L1B\x06;IMGSHP6F80J2P\x06!') // the canceled photo's echo comes with its picture
+  for (const size of [0, 1, 64]) {
+    // the scanner ships the picture first, then answers the waiting command (it queued it)
+    const t = makeRouter()
+    const p = t.r.expect({ kind: 'menu', storage: '!', firstTag: 'TRGSSW', timeoutMs: 1500, items: 1 })
+    t.feed(concatBytes(B('SCAN-1\r'), echo, pic, B('TRGSSW1\x06!')), size)
+    const res = await state(p)
+    assert.equal(res.status, 'ok', `chunk ${size}`)
+    // the real reply (byte by byte it ends at its status byte: one item expected, the '!' is swallowed)
+    assert.match(str(res.bytes), /^TRGSSW1\x06!?$/, `chunk ${size}: the real reply`)
+    assert.equal(parseReply(res.bytes, { firstTag: 'TRGSSW' }).status, 'ack')
+    assert.deepEqual(t.scans, ['SCAN-1'])
+  }
+  // the scanner lost the command: no reply - a time-out, not a refusal; the picture is dropped, also the part that
+  // is still arriving after the time-out, and it is reported (a restore can be sent again)
+  const dropped = []
+  const t = makeRouter({ onPictureDropped: (b) => dropped.push(b.length) })
+  const p = t.r.expect({ kind: 'menu', storage: '!', firstTag: 'TRGSSW', timeoutMs: 1500, items: 1 })
+  const all = concatBytes(echo, pic)
+  t.feed(all.subarray(0, 200), 16)
+  t.clock.advance(400)
+  assert.equal(await state(p), 'pending', 'no bare status byte ends it')
+  t.clock.advance(1100)
+  const res = await state(p)
+  assert.equal(res.status, 'timeout')
+  t.feed(all.subarray(200), 16)
+  t.clock.advance(1000)
+  assert.deepEqual(t.scans, [], 'no part of the picture became a scan')
+  assert.equal(dropped.length, 1, 'the dropped picture is reported')
+  assert.equal(t.r.mode, 'normal')
+  t.feed('AFTER-1\r')
+  assert.deepEqual(t.scans, ['AFTER-1'])
+})
+
 test('router: expect(text) - REVINF text before the echo ends at the echo, otherwise after idle', async () => {
   const info = 'Product Name: Xenon Ultra 1960g\r\nSerial Number: 24123B4567\r\n'
   // text first: complete at the echo (also without the final '.'); echo first (the Hyperion 1300g's order): at the

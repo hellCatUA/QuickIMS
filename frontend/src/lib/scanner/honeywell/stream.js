@@ -357,6 +357,11 @@ export function createRouter({
     handleLine(buf.take(buf.length))
     lineEnded()
   }
+  // Where a picture starts: its magic (JPEG, BMP, TIFF) or a SYN 0xFE header, -1 when there is none.
+  function pictureStart(bytes) {
+    const hits = [imageMagicIndex(bytes), findSeq(bytes, [SYN, 0xfe])].filter((i) => i >= 0)
+    return hits.length ? Math.min(...hits) : -1
+  }
   function partialLine() {
     return mode === 'normal' && !exp && buf.length > 0
   }
@@ -426,13 +431,15 @@ export function createRouter({
     return { start, body: start }
   }
 
+  // The reply echoes the command (User Guide p. 241), so it holds firstTag before its first status byte. A bare
+  // status byte with a '.'/'!' is no reply: such pairs turn up inside a late picture that arrives meanwhile.
   function belongs(v, body, end) {
     if (!exp.firstTag) return true
     const st = findStatus(v, body)
     const head = latin1(v.subarray(body, st < 0 || st > end ? end : st))
       .replace(/[\s\0]/g, '')
       .toUpperCase()
-    return !head || head.includes(exp.firstTag.toUpperCase())
+    return head.includes(exp.firstTag.toUpperCase())
   }
 
   function finishMenu(start, end, endedBy) {
@@ -665,8 +672,18 @@ export function createRouter({
     // Scans that arrived while a menu command waited are still scans; partial replies are dropped.
     // Text and picture bytes stay out of the scan stream (they are in the result); the rest of a
     // picture that has begun is dropped as it arrives, like after a cancel.
-    if (kind === 'menu' && bytes.length) processDetached(bytes)
-    else if (kind === 'image' && bytes.length && (imageMagicIndex(bytes) >= 0 || findSeq(bytes, [SYN, 0xfe]) >= 0)) {
+    if (kind === 'menu' && bytes.length) {
+      // A late picture came while the command waited (a canceled photo, then a trigger pull): the lines before it
+      // are scans as usual; the picture is dropped, also the rest of it that is still arriving.
+      const m = pictureStart(bytes)
+      if (m < 0) processDetached(bytes)
+      else {
+        let line = 0
+        for (let i = 0; i < m; i++) if (isLineEnd(bytes[i])) line = i + 1
+        if (line) processDetached(bytes.subarray(0, line))
+        enterJunk('A picture arrived while a command waited for its reply - dropping it', bytes.subarray(m))
+      }
+    } else if (kind === 'image' && bytes.length && pictureStart(bytes) >= 0) {
       enterJunk('The picture was still arriving at the time-out - dropping the rest of it', bytes)
     }
   }

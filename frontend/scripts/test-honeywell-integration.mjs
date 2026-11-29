@@ -1000,6 +1000,23 @@ async function suite(variant) {
       await until(() => !hw.restores.TRGSSW && sim.settings.get('TRGSSW') === '1' && !hw.busy, 4000, `${mode}: restored`)
       await sleep(40)
     }
+    // the trigger is pulled while the restore still waits for its answer: the late picture is no answer to TRGSSW1!
+    // (its bytes hold status bytes followed by '.' or '!'). A scanner that handles the restore after the picture
+    // ('queue') confirms it then; one that lost it ('drop') gets it again.
+    for (const mode of ['queue', 'drop']) {
+      sim.setOpt('busyWhileArmed', mode)
+      e0 = sim.events.length
+      const x0 = sim.txLog.length
+      const w = H.capturePhoto({ waitForTrigger: true, timeoutMs: 5000 })
+      await armed(e0)
+      H.cancelCapture()
+      await until(() => sim.txLog.slice(x0).some((x) => x.text.includes('TRGSSW1!')), 3000, `${mode}: the restore is sent`)
+      sim.pullTrigger()
+      assert.equal((await w).cancelled, true, mode)
+      await until(() => !hw.restores.TRGSSW && sim.settings.get('TRGSSW') === '1' && hw.values.TRGSSW === '1' && !hw.busy, 6000,
+        () => `${mode}: restored after a trigger pull during the restore (scanner ${sim.settings.get('TRGSSW')}, QuickIMS ${hw.values.TRGSSW}, pending ${JSON.stringify(hw.restores)})`)
+      await sleep(40)
+    }
     sim.setOpt('busyWhileArmed', 'queue')
     // nobody pulls the trigger: "No picture received" after the time-out; the restore waits for the scanner
     e0 = sim.events.length
