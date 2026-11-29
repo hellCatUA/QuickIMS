@@ -14,10 +14,12 @@
 // the spec (SYN M CR echoed, CR LF after every reply, 1-byte chunks, length-framed pictures);
 // VARIANT=0 skips it. SECTIONS=sounds,photo runs only some sections (setup and connect always run); the
 // sections: sounds scanning codes photo attachments lab advanced elsewhere limited ports open-error insecure
-// mobile unsupported variant. 'ports': another allowed serial device listed before the scanner (Choose another
-// port…, Show all ports, Forget this port, replug); 'open-error': a port the system does not open (the
+// mobile unsupported fixes variant. 'ports': another allowed serial device listed before the scanner (Choose
+// another port…, Show all ports, Forget this port, replug); 'open-error': a port the system does not open (the
 // per-system steps on the Scanner page and This device); 'insecure': QuickIMS at a plain http:// address that is
-// not localhost (only when BASE is http://127.0.0.1 or http://localhost: a second Chromium maps inv.test there).
+// not localhost (only when BASE is http://127.0.0.1 or http://localhost: a second Chromium maps inv.test there);
+// 'fixes': texts checked against the guide, the "Light only" preset, This device → Feedback, the Lab console's
+// guard and read-back, the '>' trigger mode query, leaving the page with unsaved changes.
 const { chromium } = require('playwright')
 const assert = require('node:assert/strict')
 const fs = require('fs')
@@ -2728,7 +2730,7 @@ async function variantSection(browser, state, item) {
 }
 
 // ================================================================================================
-// Texts, presets, the console, leaving with unsaved changes (the scanner-fixes items of the protocol lane)
+// Texts checked against the guide, presets, the console, leaving the page with unsaved changes
 // ================================================================================================
 const labelOf = (page, key) => page.innerText(`.field[data-setting="${key}"] > label`).then((s) => s.replace(/\s+/g, ' ').trim())
 

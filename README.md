@@ -104,8 +104,9 @@ cd frontend && npm ci && npm run dev
 node scripts/test-tracking.mjs
 ```
 
-Honeywell USB Serial tests (no browser, no network): the protocol and device layer, the simulated
-scanner in `e2e/honeywell-sim.js`, and the core against that simulator through a mock Web Serial port:
+Honeywell USB Serial tests (no browser, no network): the protocol and device layer (and US spelling
+in the app and the docs), the simulated scanner in `e2e/honeywell-sim.js`, and the core against that
+simulator through a mock Web Serial port (also the port choice and the open errors):
 
 ```bash
 node scripts/test-honeywell.mjs
@@ -214,8 +215,9 @@ BASE=http://127.0.0.1:8000 QUICKIMS_USER=admin PASS=correct-horse-1 node e2e/pro
   `e2e/honeywell-sim.js`: `SECTIONS=sounds,photo` runs only some sections (the list is in the file's
   header; `ports` covers another serial device allowed before the scanner, `open-error` a port the
   system does not open, `insecure` a plain `http://` address, for which a second Chromium maps
-  `inv.test` to a `BASE` on 127.0.0.1), `VARIANT=0` skips the second run with the other reply framing,
-  `SIM_OPTS='{"chunkSize":1}'` passes simulator options.
+  `inv.test` to a `BASE` on 127.0.0.1, `fixes` texts and controls checked against the User Guide),
+  `VARIANT=0` skips the second run with the other reply framing, `SIM_OPTS='{"chunkSize":1}'` passes
+  simulator options.
 
 Sign-in and First Setup paths that must not be a dead end (an administrator that already exists,
 Sign out with "Sign in automatically", the local account during automatic sign-in), on another

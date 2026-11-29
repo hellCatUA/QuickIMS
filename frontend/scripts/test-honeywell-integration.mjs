@@ -288,7 +288,7 @@ await step('serial.js: Permissions Policy, prompt needs a click, cancelled promp
 })
 
 // =================================================================================================
-// Which port (lane S1): the port picked last opens, not the first one the browser allowed; "Choose
+// Which port: the port picked last opens, not the first one the browser allowed; "Choose
 // another port…" (Honeywell devices only), "Show all ports", "Forget this port"; a replug opens the
 // 'connect' event's port. Buffers, errors in plain words, the dead port after an unplug.
 // =================================================================================================
