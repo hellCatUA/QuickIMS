@@ -4,7 +4,23 @@
 import { reactive } from 'vue'
 import { onScan } from '../bus.js'
 import { serial } from '../serial.js'
-import { applySettings, bel, capturePhoto, command, hw, hwLog, photoSizeText, readSettings, revinf, setCaps, trigger } from './device.js'
+import {
+  applySettings,
+  bel,
+  capturePhoto,
+  command,
+  hw,
+  hwLog,
+  photoSizeText,
+  readSettings,
+  restoreTarget,
+  restoreTemporary,
+  retryRestores,
+  revinf,
+  takeOverRestores,
+  setCaps,
+  trigger,
+} from './device.js'
 import { visible } from './protocol.js'
 import { hwSettings } from './settings.js'
 
@@ -82,48 +98,76 @@ export async function beginSoundTest(values) {
   return test
 }
 
+// What the scanner keeps doing while the error-sound test is not undone (texts for the toasts and the notices).
+export const ERROR_TEST_RESTORE = {
+  what: 'the error-sound test',
+  problem: 'it may still reject every scan with the error sound (the error-sound test is not undone)',
+  done: 'The error-sound test has ended - the scanner accepts scans again',
+}
+
 /**
  * Experimental error-sound test: DFM_EN2 ("Data Format Required, Keep Prefix/Suffix", User Guide
  * p. 145-146) makes a scan that matches no data format sound the error tone and not be sent.
  * That a scan with NO data format defined counts as a non-match is an inference - the Lab asks.
  * "Data Format Non-Match Error Tone Off" (DFMDEC1, p. 146-147) silences exactly that tone, so it
  * is turned on (DFMDEC0) for the test as well.
- * -> { result, previous, restore(): Promise } (restores DFM_EN<previous>! (and DFMDEC); automatically after 20 s)
+ * -> reactive { result, previous, state, restore(): Promise } - state: 'active' | 'restoring' | 'restored' |
+ *    'failed' (the scanner did not confirm the restore: it stays in hw.restores and is retried; restore() again
+ *    retries at once). Restored automatically after 20 s.
  */
 export async function beginErrorToneTest({ autoRestoreMs = 20000 } = {}) {
   const got = await readSettings(['DFM_EN', 'DFMDEC'])
-  const previous = got.DFM_EN
-  if (previous === undefined) throw new Error('Could not read the data formatter setting (DFM_EN) - the error sound test was not started.')
+  if (got.DFM_EN === undefined) throw new Error('Could not read the data formatter setting (DFM_EN) - the error sound test was not started.')
+  // an earlier test that could not be undone: put back what the scanner had before that one
+  const previous = restoreTarget('DFM_EN', got.DFM_EN)
+  const decBefore = restoreTarget('DFMDEC', got.DFMDEC)
   const change = { DFM_EN: '2' }
   const back = { DFM_EN: previous }
-  if (got.DFMDEC !== undefined && got.DFMDEC !== '0') {
+  if (decBefore !== undefined && decBefore !== '0') {
     change.DFMDEC = '0'
-    back.DFMDEC = got.DFMDEC
+    back.DFMDEC = decBefore
   }
   const result = await applySettings(change, { temporary: true })
   if (result.perKey.DFM_EN === 'timeout') {
     // unknown whether it changed: put the old values back to be safe
-    await applySettings(back, { temporary: true })
+    await restoreTemporary(back, { tests: change, ...ERROR_TEST_RESTORE })
     throw new Error('The scanner did not answer - the error sound test was not started.')
   }
   if (result.perKey.DFM_EN !== 'ack') {
-    if (result.perKey.DFMDEC === 'ack') await applySettings({ DFMDEC: back.DFMDEC }, { temporary: true })
+    if (result.perKey.DFMDEC === 'ack') await restoreTemporary({ DFMDEC: back.DFMDEC }, { tests: { DFMDEC: '0' }, ...ERROR_TEST_RESTORE })
     throw new Error(`The scanner did not accept the test setting (DFM_EN2: ${result.perKey.DFM_EN}).`)
   }
-  let restored = null
+  takeOverRestores(Object.keys(back)) // an earlier test that was not undone: this one puts those values back
+  let restoring = null
   let timer = null
-  const test = {
+  const test = reactive({
     result,
     previous,
+    state: 'active',
     restore() {
-      if (!restored) {
-        clearTimeout(timer)
+      if (restoring) return restoring
+      clearTimeout(timer)
+      const pending = () => Object.keys(back).some((k) => hw.restores[k])
+      if (test.state === 'restored' || (test.state === 'failed' && !pending())) {
+        // done (also when a later try in the background got the confirmation)
+        test.state = 'restored'
         activeTests.delete(test)
-        restored = applySettings(back, { temporary: true })
+        return Promise.resolve({ status: 'ack', perKey: {} })
       }
-      return restored
+      // the first time: put the old values back; after a failure: send what still waits in hw.restores
+      const run = test.state === 'failed' ? retryRestores() : restoreTemporary(back, { tests: change, ...ERROR_TEST_RESTORE })
+      test.state = 'restoring'
+      restoring = run
+        .then((r) => {
+          const ok = r.status === 'ack' && !pending()
+          test.state = ok ? 'restored' : 'failed'
+          if (ok) activeTests.delete(test)
+          return ok ? { status: 'ack', perKey: r.perKey || {} } : { ...r, status: r.status === 'ack' ? 'timeout' : r.status }
+        })
+        .finally(() => (restoring = null))
+      return restoring
     },
-  }
+  })
   timer = setTimeout(() => {
     hwLog('info', `Error sound test: data formatter restored automatically after ${Math.round(autoRestoreMs / 1000)} s`)
     test.restore()
@@ -141,6 +185,7 @@ if (typeof window !== 'undefined' && window.addEventListener) {
   // Best effort: closing the tab must not leave the scanner in a test state.
   window.addEventListener('pagehide', () => {
     if (activeTests.size) restoreAllTests()
+    else if (Object.keys(hw.restores).length) retryRestores().catch(() => {})
   })
 }
 
@@ -278,19 +323,26 @@ const RUNNERS = {
     const test = await beginErrorToneTest()
     let transmitted = null
     const off = onScan(({ value }) => (transmitted = value), { allowRepeat: true })
+    let result
     try {
       const a = await ask(
         'Scan the test code shown on the screen with the scanner. Did you hear the error sound?',
         [...YES_NO, { value: 'skip', label: 'Skip' }],
         { testCode: true },
       )
-      if (a === 'skip' || a === null || a === undefined) return skipped()
-      setCaps({ errorToneTest: yesNo(a), errorToneDataSent: transmitted !== null })
-      return ok(`${a === 'yes' ? 'The error sound can be tested this way.' : 'No error sound.'}${transmitted !== null ? ' The scan was still sent to QuickIMS.' : ''}`)
+      if (a === 'skip' || a === null || a === undefined) result = skipped()
+      else {
+        setCaps({ errorToneTest: yesNo(a), errorToneDataSent: transmitted !== null })
+        result = ok(`${a === 'yes' ? 'The error sound can be tested this way.' : 'No error sound.'}${transmitted !== null ? ' The scan was still sent to QuickIMS.' : ''}`)
+      }
     } finally {
       off()
-      await test.restore()
+      const r = await test.restore()
+      if (r.status !== 'ack' && hw.status !== 'disconnected') {
+        result = failed(`${result?.summary ? `${result.summary} ` : ''}The scanner did not confirm the end of the test (${r.status}): it may still reject every scan with the error sound. QuickIMS tries again; unplugging the scanner also ends it.`)
+      }
     }
+    return result
   },
 
   async photo() {

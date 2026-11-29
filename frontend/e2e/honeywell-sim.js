@@ -30,8 +30,14 @@
 //   respond         false = ignore everything the host sends (a scanner that is not in a command-capable mode)
 //   commandIdleMs   a command without '.'/'!' is processed after this much silence (or at CR/LF/SYN)
 //   triggerScanDelayMs, captureMs, photoTriggerTimeoutMs (0 = wait for pullTrigger() forever), inStand
+//   busyWhileArmed  what happens to input while an IMGSNP...1T photo waits for its trigger - not documented (the
+//                   guide only says 1T "waits for a trigger press, then takes the image", PDF 235): 'queue' (default:
+//                   the input is handled in order, so commands wait until the trigger pull - the research reads 1T
+//                   as blocking) | 'answer' (handled at once) | 'drop' (lost)
 //   identity        { productName, serial, firmware, boot, revision, text } -> REVINF output; plugins: [] -> PLGINF
 //   infoLineEnd, infoPrefixPosition ('before-text' | 'before-echo'), encoding ('utf-8' | 'latin1' | 'windows-1252')
+//   infoOrder       'text-first' (REVINF/PLGINF text, then the echo) | 'echo-first' (the echo, the text, then the
+//                   status: the order of the Hyperion 1300g); the guide does not say which (PDF 253-254)
 //   defaultSymbology ('code128'), defaults {KEY: value} (factory defaults), initial {KEY: value} (start values),
 //   customDefaults {KEY: value}, storage + persistKey (Storage-like object to keep the device state across reloads),
 //   timers { setTimeout, clearTimeout, now }, usbVendorId, usbProductId
@@ -58,8 +64,9 @@
 //   - disconnect() = USB unplug (power is lost: the '!' table is reloaded from the saved one at reconnect()),
 //     reconnect() = plugged in again as USB Serial. PAP124/PAP131/TRMUSB<other>/a factory DEFALT reply first, then
 //     emit 'interface' and disconnect without losing power.
-//   - A command with IMGSNP...1T is answered only after pullTrigger(); other commands are answered meanwhile, and an
-//     IMGSHP sent separately waits for that picture. A new IMGSNP or photoTriggerTimeoutMs cancels it (NAK, no image).
+//   - A command with IMGSNP...1T is answered only after pullTrigger(). What is sent meanwhile waits, is answered or is
+//     lost (busyWhileArmed); an IMGSHP sent separately waits for that picture. photoTriggerTimeoutMs cancels it (NAK,
+//     no image), and so does a new IMGSNP with busyWhileArmed 'answer'.
 //   - waitFor() only looks at events from the moment it is called unless { since } is given.
 ;(function () {
   'use strict'
@@ -222,6 +229,7 @@
     replyLatencyMs: null, customPitch: true, hostAck: false, belBeep: true, belWithGoodReadOff: true, suffix: '\r',
     imageFraming: 'raw', menuSoundOnCommand: false, bareCommands: true, respond: true, commandIdleMs: 50,
     triggerScanDelayMs: 50, captureMs: 20, photoTriggerTimeoutMs: 0, inStand: false, interfaceSwitchDelayMs: 20,
+    busyWhileArmed: 'queue', infoOrder: 'text-first',
     usbVendorId: 0x0c2e, usbProductId: 0x0b61,
     identity: { productName: 'Xenon Ultra 1960g', serial: '24123B4567', firmware: 'BF000123BAA' },
     plugins: [], infoLineEnd: '\r\n', infoPrefixPosition: 'before-text', encoding: 'utf-8', defaultSymbology: 'code128',
@@ -670,11 +678,16 @@
       for (const b of bytes) inbuf.push(b)
       parseInput(false)
     }
-    function junk(bytes) { if (bytes.length) ev('junk', { hex: [...bytes].map(hex2).join(' ') }) }
+    function junk(bytes, reason) { if (bytes.length) ev('junk', { hex: [...bytes].map(hex2).join(' '), reason: reason || 'unknown input' }) }
     function isDigit(b) { return b >= 0x30 && b <= 0x39 }
     function parseInput(idle) {
       cancel(inputTimer)
       inputTimer = null
+      if (pendingCapture && opts.busyWhileArmed !== 'answer') {
+        // busy with a photo that waits for its trigger: the input waits for it (queue) or is lost (drop)
+        if (opts.busyWhileArmed === 'drop') junk(inbuf.splice(0), 'busy with a photo that waits for the trigger')
+        return
+      }
       while (inbuf.length) {
         const b = inbuf[0]
         if (b === SYN) {
@@ -867,10 +880,14 @@
           if (data !== '0') return one('nak')
           for (const x of ENTRIES) if (x.flags.includes('sym')) write(cmd, x.key, '0')
           return one('ack')
-        case 'info':
+        case 'info': {
           if (data) return one('nak')
-          cmd.texts.push(infoText(e.key))
+          const text = infoText(e.key)
+          cmd.texts.push(text)
+          if (!cmd.infoAt) cmd.infoAt = new Map()
+          cmd.infoAt.set(cmd.segments.length, text) // the index of this item's echo segment (echo-first replies)
           return one('ack')
+        }
         case 'snap': return imgSnap(cmd, it, index, one)
         case 'ship': return imgShip(cmd, it, index, one)
         case 'box': return imgBox(it, one)
@@ -976,14 +993,16 @@
       persist()
     }
     function sendReply(cmd) {
+      const echoFirst = opts.infoOrder === 'echo-first'
       let body = ''
       cmd.segments.forEach((s, i) => {
         if (i) body += s.sep + (opts.itemSeparator || '')
-        body += s.text + STATUS_CHAR[s.status] // status directly before each punctuation mark (PDF 259)
+        const info = echoFirst && cmd.infoAt && cmd.infoAt.has(i) ? cmd.infoAt.get(i) : ''
+        body += s.text + info + STATUS_CHAR[s.status] // status directly before each punctuation mark (PDF 259)
       })
       if (cmd.storage && opts.echoStorage) body += cmd.storage
       const prefix = opts.echoPrefix && cmd.prefix ? MENU_PREFIX : ''
-      const info = cmd.texts.join('')
+      const info = echoFirst ? '' : cmd.texts.join('')
       const head = opts.infoPrefixPosition === 'before-echo' ? info + prefix : prefix + info
       const echo = latin1Bytes(head + body + (opts.trailer || ''))
       const lat = replyLatency()
@@ -1090,6 +1109,7 @@
           runItems(w.cmd, w.index + 1)
         } else runItems(w.cmd, w.index)
       }
+      if (inbuf.length && attached && !destroyed) parseInput(false) // what waited while the photo was armed
     }
     function imgShip(cmd, it, index, one) {
       const mods = parseMods(it.data, SHIP_MODS)

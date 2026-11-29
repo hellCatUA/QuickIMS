@@ -168,7 +168,7 @@ function handle(codes, w, h) {
     return
   }
   candidate = null
-  feedback.read()
+  feedback.read('camera') // the camera's own read sound, also while the COM scanner plays the confirmations
   emit('scan', { value, format: best.format })
   if (props.toBus) emitScan(value, 'camera', { format: best.format })
   for (const [k, t] of lastSeen) if (now - t > 10000) lastSeen.delete(k)
