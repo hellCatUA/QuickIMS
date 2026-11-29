@@ -162,6 +162,18 @@ const trailerName = (s) => ({ '': 'none', '\r\n': 'CRLF', '\r': 'CR' })[s] ?? s
 const label = (v) => (Object.keys(v).length ? JSON.stringify(v).replace(/"/g, '') : 'default')
 // Log lines after `mark` (an entry of hw.log): the log keeps only its last 400 lines, so indexes shift.
 const logSince = (mark) => hw.log.slice(hw.log.indexOf(mark) + 1)
+/** A whole JPEG of ~4 KB with random, byte-stuffed entropy data (CR, LF, status bytes, anything): no end marker inside. */
+function stoppingJpeg(size = 4000) {
+  let x = 7
+  const out = [0xff, 0xd8, 0xff, 0xda, 0x00, 0x08, 1, 1, 0, 0, 0x3f, 0]
+  for (let i = 0; i < size; i++) {
+    const v = ((x = (x * 1103515245 + 12345) >>> 0) >>> 16) & 0xff
+    out.push(v)
+    if (v === 0xff) out.push(0x00)
+  }
+  out.push(0xff, 0xd9)
+  return Uint8Array.from(out)
+}
 
 /** Back to the app's per-variant starting point: port closed, scanner reset with options `o`. */
 async function useVariant(o) {
@@ -1065,6 +1077,45 @@ async function suite(variant) {
       assert.equal((await H.command('BEPLVL?', { storage: '!' })).status, 'ack', 'commands work after the picture')
     })
   }
+
+  // The pause after a picture that stopped before its end (the photo timed out; its rest may still come for 30 s): the
+  // router holds text back there, as the rest may start with text-like bytes. A scan that arrives in several USB packets
+  // while a command starts (a restore retry, a setting) stays one scan, as in normal mode: the held text is a partial
+  // line, which the command waits for. It came as 'ABC' + 'DEF' before.
+  await s(`a scan in USB packets in the pause after a stopped picture is not cut in two by a command`, async (t) => {
+    const l0 = hw.log.at(-1)
+    // the photo command gets 2 KB of a JPEG and then nothing more (the router's image path, as capturePhoto uses it)
+    const pic = stoppingJpeg()
+    sim.setOpt('respond', false) // the simulated scanner keeps quiet: the bytes come from the port itself
+    const x0 = sim.txLog.length
+    const photo = H.command('IMGSNP1P0T1L1B;IMGSHP6F80J2P', { storage: '!', kind: 'image', firstTag: 'IMGSNP', timeoutMs: 300, stallMs: 300 })
+    await until(() => sim.txLog.slice(x0).some((x) => x.text.includes('IMGSHP')), 1000, 'the photo command')
+    sim.port._deliver(pic.subarray(0, 2048))
+    const res = await photo
+    sim.setOpt('respond', true)
+    assert.equal(res.status, 'timeout')
+    assert.ok(logSince(l0).some((l) => /still arriving at the time-out/.test(l.text)), 'the rest of the picture is to be dropped')
+    await sleep(450) // the picture has stopped: nothing of it for junkIdleMs
+    // a scan in three packets 30 ms apart; a command starts after the first
+    sim.setOpt('chunkSize', 3)
+    sim.setOpt('chunkGapMs', 30)
+    const rx0 = serial.rxBytes
+    sim.scan('ABCDEF')
+    sim.setOpt('chunkSize', o.chunkSize)
+    sim.setOpt('chunkGapMs', o.chunkGapMs)
+    await until(() => serial.rxBytes >= rx0 + 3, 1000, 'the first packet of the scan')
+    assert.ok(serial.rxBytes < rx0 + 6, 'the command starts before the rest of the scan')
+    const c0 = sim.commands.length
+    const r = await H.command('BEPLVL?', { storage: '!' })
+    assert.equal(r.status, 'ack', 'the command in the pause gets its reply')
+    assert.deepEqual(sent(c0), ['BEPLVL?!'])
+    await t.take(['ABCDEF'])
+    // the rest of the picture after all: dropped, never scans; scans right away after it
+    sim.port._deliver(pic.subarray(2048))
+    await until(() => logSince(l0).some((l) => /Dropped a JPEG picture/.test(l.text)), 3000, 'the picture to be dropped')
+    sim.scan('AFTER-PAUSE')
+    await t.take(['AFTER-PAUSE'])
+  })
 
   await s(`sound tests: beginSoundTest / beginErrorToneTest, restore, auto restore, pagehide`, async (t) => {
     await H.readSettings(H.keysIn('sound'))

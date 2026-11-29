@@ -40,7 +40,8 @@
 //     history records a print only after the SDK printed it;
 //   - phone: Administration sections in a select, the Connection select shows the chosen connection, no
 //     toast over the calibration steps, the print dialog's error or a form's Save button; at 768, 1024 and
-//     1280 px every Administration tab is on screen (the tab row wraps);
+//     1280 px every Administration tab is on screen (the tab row wraps); on a desktop, a toast covers none of
+//     the open printer form (wide, taller than the window) and none of its buttons;
 //   - the "SRP-S300 setup" box names the sockets on the back (serial card, DK cash drawer port, Wi-Fi card),
 //     the Wi-Fi card's Soft AP and https:// web page, the old IFJ-EL address, black mark rolls, VMSM item 9
 //     and the darkness Setting method; First Setup's connection hint names the Function key and the DK
@@ -374,6 +375,28 @@ async function toastsOver(page, selector) {
       .filter((t) => t.bottom > r.top && t.top < r.bottom && t.right > r.left && t.left < r.right).length
   }, selector)
 }
+/**
+ * Toasts over an open dialog (lib/ui.js keeps them apart): { covered: buttons of the dialog a toast covers (checked at
+ * their middle and near both ends), overlap: toasts over a dialog, toasts: how many are shown }.
+ */
+async function toastsOverDialogs(page) {
+  return page.evaluate(() => {
+    const covered = []
+    let overlap = 0
+    const toasts = [...document.querySelectorAll('.toast')].map((t) => t.getBoundingClientRect())
+    for (const modal of document.querySelectorAll('.modal')) {
+      const m = modal.getBoundingClientRect()
+      overlap += toasts.filter((t) => t.right > m.left && t.left < m.right && t.bottom > m.top && t.top < m.bottom).length
+      for (const b of modal.querySelectorAll('button')) {
+        const r = b.getBoundingClientRect()
+        if (!r.width || !r.height || r.top < m.top || r.bottom > m.bottom) continue // hidden, or scrolled out of the dialog
+        const y = r.top + r.height / 2
+        if ([r.left + 4, r.left + r.width / 2, r.right - 4].some((x) => document.elementFromPoint(x, y)?.closest('.toast'))) covered.push(b.dataset.testid || b.textContent.trim())
+      }
+    }
+    return { covered, overlap, toasts: toasts.length }
+  })
+}
 /** The element at the center of `selector` is that element (nothing covers it). */
 async function uncovered(page, selector) {
   return page.evaluate((sel) => {
@@ -441,6 +464,9 @@ async function rowAction(row, testid, expectText) {
       }
       signedIn = true
       await page.waitForSelector('text=Addresses')
+      // opened at http://<ip>:<port>, the wizard proposes no QuickIMS address (it wants the https:// name): give BASE
+      const address = page.locator('[data-testid=setup-public-url]')
+      if (!(await address.inputValue())) await address.fill(BASE)
       await page.fill('input[placeholder="https://cloud.example.com"]', 'https://cloud.example.com')
       await page.click('button:has-text("Save and continue")')
       await page.waitForSelector('text=Sign-in with Nextcloud')
@@ -587,6 +613,22 @@ async function rowAction(row, testid, expectText) {
     await row.waitFor()
     assert(await row.locator('[data-testid=printer-uncalibrated]').count(), 'new printer: marked "not calibrated" in the list')
     log('created', NAME, 'at', `${PRINTER_HOST}:${PRINTER_PORT}`, '- 40 mm roll, window 160..415, not calibrated, Calibrate offered')
+
+    // ---- a toast while the printer form is open (wide, taller than the window) covers none of it -----------------------
+    await row.locator('[data-testid=printer-edit]').click()
+    await page.waitForSelector('.modal [data-testid=escpos-cut]')
+    await page.fill('#pr-feed', '99') // more than 50 mm: the server refuses it
+    allowed = [/status of 400/]
+    await page.click('[data-testid=printer-save]')
+    await page.locator('.toast.err', { hasText: 'Feed before cut must be between' }).waitFor()
+    const over = await toastsOverDialogs(page)
+    assert(over.toasts > 0 && !over.covered.length && !over.overlap, 'desktop: the Save error toast covers none of the printer form ' + JSON.stringify(over))
+    assert(await uncovered(page, '[data-testid=printer-save]'), 'desktop: the Save button is not covered by the toast')
+    await shot(page, '01b-printer-form-error-toast')
+    allowed = []
+    await page.click('.modal-foot button:has-text("Close")')
+    await page.locator('.toast.err').evaluateAll((els) => els.forEach((el) => el.click())) // dismissed: none left for later steps
+    log('printer form: the Save error toast covers none of the form or its buttons')
 
     // ---- Check: model, firmware, status; nothing printed ------------------------------------------------------------
     let mark = fake.seq

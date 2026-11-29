@@ -1,5 +1,5 @@
 // Toasts, confirm dialogs, theme, scan feedback (sound / vibration), formatting helpers.
-import { reactive, ref } from 'vue'
+import { reactive, watch } from 'vue'
 import { readLocal, readLocalJSON, writeLocal } from './storage'
 
 // ---- toasts ---------------------------------------------------------------------------
@@ -17,43 +17,155 @@ export function dismissToast(id) {
 }
 export const toastError = (e) => toast(e?.message || String(e), 'err')
 
-// Toasts never cover the buttons of a sticky bar at the bottom (scanner Save / Discard, item selection): such
-// bars carry v-lift-toasts, and App.vue lifts the toasts by the height of the tallest one (--toast-lift).
-export const toastLift = ref(0)
-const liftBars = new Map()
-let liftObserver = null
-function updateLift() {
-  toastLift.value = Math.max(0, ...liftBars.values())
-}
-export const vLiftToasts = {
-  mounted(el) {
-    if (!liftObserver && typeof ResizeObserver !== 'undefined') {
-      liftObserver = new ResizeObserver((entries) => {
-        for (const e of entries) if (liftBars.has(e.target)) liftBars.set(e.target, e.target.offsetHeight)
-        updateLift()
-      })
-    }
-    liftBars.set(el, el.offsetHeight)
-    liftObserver?.observe(el)
-    updateLift()
-  },
-  unmounted(el) {
-    liftObserver?.unobserve(el)
-    liftBars.delete(el)
-    updateLift()
-  },
-}
+// ---- where toasts go --------------------------------------------------------------------------
+// Toasts never cover the buttons of a sticky bar at the bottom or of an open dialog. Such elements carry v-lift-toasts,
+// and so does App.vue's toasts box (v-lift-toasts:box):
+// - a sticky bar (scanner Save / Discard, item selection): v-lift-toasts. The toasts are lifted by the height of the
+//   tallest one (--toast-lift).
+// - a dialog (the .modal of Modal.vue, of the confirm dialog and of the phone menu): v-lift-toasts:dialog. While one is
+//   open, the toasts go where they cover none of it: their usual place when that is clear of it, else the bottom or
+//   the top of the screen, or the column beside the dialog (styles.css .toasts[data-spot]). Where none of these is free
+//   (a sheet that fills a phone screen, a tall dialog in a window too narrow for a column beside it), they go to the
+//   top and the dialog makes room below them: it gets shorter at its top, while its bottom stays where it is, and so
+//   does what is in view at its bottom - its buttons (styles.css .modal-backdrop.toast-room).
+const TOAST_GAP = 12 // px between the toasts and a dialog
+const TOAST_SIDE_MIN = 240 // narrowest column beside a dialog that toasts go into
+const liftBars = new Map() // sticky bar -> its height
+const dialogs = new Set() // open dialogs (.modal elements)
+let toastBox = null
+let roomGaps = null // while dialogs make room for the toasts: dialog -> its distance from the bottom of the window
+let sizeObserver = null
+let placeFrame = 0
 
-// While a modal is open (a bottom sheet on narrow screens), toasts move to the top of the screen
-// (styles.css body.modal-open), so they do not cover the sheet's text and buttons. Nested modals count.
-let openModals = 0
-export function modalOpened() {
-  openModals++
-  document.body.classList.add('modal-open')
+// After a size change: in the next frame, as moving the toasts changes the size of what the observer watches.
+function placeLater() {
+  if (placeFrame || typeof requestAnimationFrame !== 'function') return
+  placeFrame = requestAnimationFrame(() => {
+    placeFrame = 0
+    placeToasts()
+  })
 }
-export function modalClosed() {
-  openModals = Math.max(0, openModals - 1)
-  if (!openModals) document.body.classList.remove('modal-open')
+function observeSize(el) {
+  if (!sizeObserver && typeof ResizeObserver !== 'undefined') {
+    sizeObserver = new ResizeObserver((entries) => {
+      for (const e of entries) if (liftBars.has(e.target)) liftBars.set(e.target, e.target.offsetHeight)
+      placeLater()
+    })
+    // another window size: the dialogs' own place first (a dialog that made room is centered again)
+    window.addEventListener('resize', () => {
+      endRoom()
+      placeLater()
+    })
+  }
+  sizeObserver?.observe(el)
+}
+// The toasts' box at a spot ('' = their usual place; 'right' / 'left' with the column width).
+function setSpot(spot, side = 0) {
+  if (spot) toastBox.dataset.spot = spot
+  else delete toastBox.dataset.spot
+  if (side) toastBox.style.setProperty('--toast-side', `${side}px`)
+  else toastBox.style.removeProperty('--toast-side')
+}
+function toastsClearOf(r) {
+  for (const t of toastBox.children) {
+    const b = t.getBoundingClientRect()
+    if (b.right > r.left && b.left < r.right && b.bottom > r.top && b.top < r.bottom) return false
+  }
+  return true
+}
+// Changes the dialogs' layout while what is in view at their bottom stays in place (their scroll position keeps its
+// distance from the end).
+function keepBottom(els, change) {
+  const fromEnd = els.map((d) => d.scrollHeight - d.scrollTop - d.clientHeight)
+  change()
+  els.forEach((d, i) => {
+    d.scrollTop = d.scrollHeight - d.clientHeight - fromEnd[i]
+  })
+}
+// The toasts at the top, the open dialogs below them: shorter at their top, their bottom where it was.
+function makeRoom(open) {
+  setSpot('top')
+  const room = Math.ceil(toastBox.getBoundingClientRect().bottom + TOAST_GAP)
+  roomGaps ||= new Map()
+  for (const d of roomGaps.keys()) if (!open.includes(d)) roomGaps.delete(d)
+  for (const d of open) if (!roomGaps.has(d)) roomGaps.set(d, Math.max(0, Math.round(window.innerHeight - d.getBoundingClientRect().bottom)))
+  keepBottom(open, () => {
+    for (const [d, gap] of roomGaps) {
+      const backdrop = d.parentElement
+      if (!backdrop) continue
+      backdrop.classList.add('toast-room')
+      backdrop.style.setProperty('--toast-room', `${room}px`)
+      backdrop.style.setProperty('--dialog-gap', `${gap}px`)
+    }
+  })
+}
+function endRoom() {
+  if (!roomGaps) return
+  const was = [...roomGaps.keys()]
+  roomGaps = null
+  keepBottom(
+    was.filter((d) => d.isConnected),
+    () => {
+      for (const d of was) {
+        const backdrop = d.parentElement
+        if (!backdrop) continue
+        backdrop.classList.remove('toast-room')
+        backdrop.style.removeProperty('--toast-room')
+        backdrop.style.removeProperty('--dialog-gap')
+      }
+    },
+  )
+}
+function placeToasts() {
+  if (!toastBox || typeof window === 'undefined') return
+  const lift = Math.max(0, ...liftBars.values())
+  if (lift) toastBox.style.setProperty('--toast-lift', `${lift}px`)
+  else toastBox.style.removeProperty('--toast-lift')
+  const open = [...dialogs].filter((d) => d.isConnected)
+  if (!open.length || !toastBox.children.length) {
+    endRoom()
+    setSpot('')
+    return
+  }
+  // Once a dialog made room it keeps doing so while toasts are shown: its own size is not known meanwhile.
+  if (roomGaps) return makeRoom(open)
+  const r = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity } // the dialogs, and 4 px around them
+  for (const d of open) {
+    const b = d.getBoundingClientRect()
+    Object.assign(r, { left: Math.min(r.left, b.left - 4), top: Math.min(r.top, b.top - 4), right: Math.max(r.right, b.right + 4), bottom: Math.max(r.bottom, b.bottom + 4) })
+  }
+  for (const spot of ['', 'bottom', 'top']) {
+    setSpot(spot)
+    if (toastsClearOf(r)) return
+  }
+  const right = document.documentElement.clientWidth - r.right - 2 * TOAST_GAP
+  const left = r.left - 2 * TOAST_GAP
+  if (Math.max(right, left) >= TOAST_SIDE_MIN) {
+    setSpot(right >= left ? 'right' : 'left', Math.floor(Math.min(480, Math.max(right, left))))
+    if (toastsClearOf(r)) return
+  }
+  makeRoom(open)
+}
+// A toast that comes or goes: placed before the browser paints it.
+watch(() => toasts.map((t) => t.id).join(), placeToasts, { flush: 'post' })
+
+export const vLiftToasts = {
+  mounted(el, { arg }) {
+    if (arg === 'box') toastBox = el
+    else if (arg === 'dialog') dialogs.add(el)
+    else liftBars.set(el, el.offsetHeight)
+    observeSize(el)
+    placeToasts()
+  },
+  unmounted(el, { arg }) {
+    sizeObserver?.unobserve(el)
+    if (arg === 'box') toastBox = null
+    else if (arg === 'dialog') {
+      dialogs.delete(el)
+      roomGaps?.delete(el)
+    } else liftBars.delete(el)
+    placeToasts()
+  },
 }
 
 // ---- confirm dialog -------------------------------------------------------------------

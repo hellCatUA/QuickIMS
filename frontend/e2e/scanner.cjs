@@ -184,6 +184,28 @@ async function waitReady(page, timeout = 15000) {
 async function expectToast(page, re, timeout = 8000) {
   await page.waitForFunction(([src, flags]) => [...document.querySelectorAll('.toast')].some((t) => new RegExp(src, flags).test(t.textContent)), [re.source, re.flags], { timeout })
 }
+/**
+ * Toasts over an open dialog (lib/ui.js keeps them apart): { covered: buttons of the dialog a toast covers (checked at
+ * their middle and near both ends), overlap: toasts over a dialog, toasts: how many are shown }.
+ */
+async function toastsOverDialogs(page) {
+  return page.evaluate(() => {
+    const covered = []
+    let overlap = 0
+    const toasts = [...document.querySelectorAll('.toast')].map((t) => t.getBoundingClientRect())
+    for (const modal of document.querySelectorAll('.modal')) {
+      const m = modal.getBoundingClientRect()
+      overlap += toasts.filter((t) => t.right > m.left && t.left < m.right && t.bottom > m.top && t.top < m.bottom).length
+      for (const b of modal.querySelectorAll('button')) {
+        const r = b.getBoundingClientRect()
+        if (!r.width || !r.height || r.top < m.top || r.bottom > m.bottom) continue // hidden, or scrolled out of the dialog
+        const y = r.top + r.height / 2
+        if ([r.left + 4, r.left + r.width / 2, r.right - 4].some((x) => document.elementFromPoint(x, y)?.closest('.toast'))) covered.push(b.dataset.testid || b.textContent.trim())
+      }
+    }
+    return { covered, overlap, toasts: toasts.length }
+  })
+}
 // App confirm dialog (lib/ui.js confirmDialog): Cancel is the first button, the action the last.
 async function answerDialog(page, accept, title = null) {
   const dlg = page.locator('.modal[role=alertdialog]')
@@ -955,7 +977,7 @@ async function soundsSection(page) {
     await expectSaved(page, { BEPFQ2: '250' })
   })
 
-  await step('sounds: an error test the scanner does not end is reported and retried; "back to normal" only after that', async () => {
+  await step('sounds: an error test the scanner does not end is reported and retried; "back to normal" only after that; its toast covers no button', async () => {
     await page.click(tid('error-test'))
     await page.waitForSelector(`${tid('test-panel')}[data-kind="error"]`)
     await settle(page)
@@ -967,6 +989,15 @@ async function soundsSection(page) {
     await expectToast(page, /may still reject every scan/)
     assert.equal(await S.get(page, 'DFM_EN'), '2')
     await shot(page, '14-error-test-not-ended')
+    // its toast (9 s) is beside, above or below the dialog, never over "Keep (save to scanner)" or another button
+    for (const [width, height] of [[1280, 860], [1366, 768], [1920, 1080], [390, 844]]) {
+      await page.setViewportSize({ width, height })
+      await sleep(150)
+      const over = await toastsOverDialogs(page)
+      assert.ok(over.toasts > 0 && !over.covered.length && !over.overlap, `${width} x ${height}: a toast over the dialog ${JSON.stringify(over)}`)
+      if (width === 390) await shot(page, '14b-phone-error-test-not-ended')
+    }
+    await page.setViewportSize({ width: 1280, height: 860 })
     await S.run(page, () => window.__qimsSim.setOpt('respond', true))
     await page.click(tid('test-retry-restore'))
     await waitText(page, 'test-status', /back to normal/, 10000)
@@ -2805,10 +2836,12 @@ async function fixesSection(browser, state) {
     await expectSaved(page, { BEPBEP: '1', BEPLED: '1', BEPRPT: '1' })
   })
 
-  await step('fixes: This device → Feedback is about the computer; the scanner card says what changes its beeps', async () => {
+  await step('fixes: This device → Feedback is about the computer; the scanner card says what changes its beeps and which codes keep the computer read sound', async () => {
     await page.selectOption(tid('confirm-mode'), 'scanner')
     await page.waitForFunction(() => window.__qimsSim.saved.get('BELBEP') === '1')
-    assert.match(await page.innerText(`${tid('confirm-card')} .help`), /This device → Feedback → Computer sounds does not change these beeps/)
+    const modeHelp = (await page.innerText(`${tid('confirm-card')} .help`)).replace(/\s+/g, ' ')
+    assert.match(modeHelp, /This device → Feedback → Computer sounds does not change these beeps/)
+    assert.match(modeHelp, /the computer stays quiet, except for the read sound of a code from anywhere but the COM scanner: the camera, a keyboard-mode scanner, or typed into a scan field \(also in workflows and under This device\)\./)
     await page.click('nav.sidebar a[href="/me"]')
     await page.waitForSelector(tid('device-feedback-sound'))
     assert.equal((await page.innerText('label[for="device-feedback-sound"]')).trim(), 'Computer sounds')

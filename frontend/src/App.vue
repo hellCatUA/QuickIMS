@@ -7,7 +7,7 @@ import { net, post } from './lib/api'
 import { can, clearSession, store } from './lib/store'
 import { markSignedOut } from './lib/signin'
 import { openStandalone } from './lib/embedded'
-import { closeDialog, dialog, dismissToast, theme, applyTheme, toastLift, toasts } from './lib/ui'
+import { closeDialog, dialog, dismissToast, theme, applyTheme, toasts, vLiftToasts } from './lib/ui'
 import { queue } from './lib/offline/queue'
 import { codeIndex, refreshIndex } from './lib/offline/codeindex'
 import { emitScan } from './lib/scanner/bus'
@@ -176,7 +176,7 @@ const scannerLed = computed(() => (serial.connected ? { background: COM_LED[hw.s
       </nav>
 
       <div v-if="menuOpen" class="modal-backdrop" @click.self="menuOpen = false">
-        <div class="modal">
+        <div v-lift-toasts:dialog class="modal">
           <div class="list" @click="menuOpen = false">
             <RouterLink class="list-item" to="/workflows"><Icon name="play" /> Workflows</RouterLink>
             <RouterLink class="list-item" to="/count"><Icon name="counter" /> Free mode (counter)</RouterLink>
@@ -196,7 +196,8 @@ const scannerLed = computed(() => (serial.connected ? { background: COM_LED[hw.s
       </div>
     </template>
 
-    <div class="toasts" aria-live="polite" :style="toastLift ? { '--toast-lift': `${toastLift}px` } : null">
+    <!-- placed by lib/ui.js (v-lift-toasts): never over a sticky bar's buttons or an open dialog -->
+    <div v-lift-toasts:box class="toasts" aria-live="polite">
       <div v-for="t in toasts" :key="t.id" class="toast" :class="t.kind" @click="dismissToast(t.id)">
         <span class="grow">{{ t.message }}</span>
         <button v-if="t.action" class="btn small" type="button" @click.stop="t.action.run(); dismissToast(t.id)">{{ t.action.label }}</button>
@@ -204,7 +205,7 @@ const scannerLed = computed(() => (serial.connected ? { background: COM_LED[hw.s
     </div>
 
     <div v-if="dialog.open" class="modal-backdrop" @mousedown.self="closeDialog(false)">
-      <div class="modal" role="alertdialog">
+      <div v-lift-toasts:dialog class="modal" role="alertdialog">
         <div class="modal-head"><h2>{{ dialog.title }}</h2></div>
         <p v-if="dialog.message" style="white-space: pre-line">{{ dialog.message }}</p>
         <div class="modal-foot">

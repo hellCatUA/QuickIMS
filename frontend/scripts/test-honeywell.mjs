@@ -872,6 +872,70 @@ test('router: a picture that stops past its time-out is dropped also when its re
   assert.equal(t.r.mode, 'junk')
 })
 
+test('router: text held in the pause of a stopped picture is a partial line until its line end - a command waits, the scan stays whole', async () => {
+  const pic = noisyJpeg()
+  const t = makeRouter({ idleFlushMs: 100 })
+  const p = t.r.expect({ kind: 'image', firstTag: 'IMGSNP', timeoutMs: 1000, stallMs: 400 })
+  t.clock.advance(500)
+  t.feed(pic.subarray(0, 4000), 64) // the picture starts and stops: the photo times out, its rest may still come
+  t.clock.advance(1000)
+  assert.equal((await state(p)).status, 'timeout')
+  t.clock.advance(2000)
+  // a scan in USB packets, a command about to be sent after the first (before: 'ABC' + 'DEF', partialLine false)
+  t.feed('ABC')
+  assert.equal(t.r.partialLine, true, 'held text without its line end: a scan still arriving')
+  let ended = null
+  t.r.whenLineEnded(1000).then((v) => (ended = v))
+  t.clock.advance(5)
+  t.feed('DEF')
+  await tick()
+  assert.equal(ended, null, 'still arriving')
+  t.clock.advance(5)
+  t.feed('\r')
+  await tick()
+  assert.equal(ended, true, 'its line end')
+  assert.equal(t.r.partialLine, false)
+  assert.deepEqual(t.scans, [], 'still held: the picture may go on')
+  const q = t.r.expect({ kind: 'menu', firstTag: 'BEPLVL', timeoutMs: 1500 })
+  assert.deepEqual(t.scans, ['ABCDEF'], 'the command releases it as one scan')
+  t.clock.advance(5)
+  t.feed('BEPLVL3\x06!')
+  assert.equal((await state(q)).status, 'ok', 'the reply in the pause')
+  // without a suffix: a partial line until the idle flush time without more of it; a scan after junkIdleMs, as before
+  t.clock.advance(1000)
+  t.feed('NOCR')
+  assert.equal(t.r.partialLine, true)
+  ended = null
+  t.r.whenLineEnded(1000).then((v) => (ended = v))
+  t.clock.advance(99)
+  await tick()
+  assert.equal(ended, null)
+  t.clock.advance(1)
+  await tick()
+  assert.equal(ended, true, 'quiet for the idle flush time')
+  assert.equal(t.r.partialLine, false)
+  assert.deepEqual(t.scans, ['ABCDEF'], 'held until junkIdleMs')
+  t.clock.advance(300)
+  assert.deepEqual(t.scans, ['ABCDEF', 'NOCR'])
+  // text-like bytes that are the start of the rest of the picture: the wait ends with them, nothing becomes a scan
+  t.clock.advance(1000)
+  t.feed('XY')
+  assert.equal(t.r.partialLine, true)
+  ended = null
+  t.r.whenLineEnded(1000).then((v) => (ended = v))
+  t.feed(pic.subarray(4000)) // binary, right after them
+  await tick()
+  assert.equal(ended, true)
+  assert.equal(t.r.partialLine, false)
+  t.clock.advance(1000)
+  assert.deepEqual(t.scans, ['ABCDEF', 'NOCR'], 'nothing of the picture became a scan')
+  assert.equal(t.r.mode, 'normal', 'the picture ended')
+  // a line with its end needs no wait; nothing is open in normal mode
+  t.feed('DONE\r')
+  assert.deepEqual(t.scans, ['ABCDEF', 'NOCR', 'DONE'], 'scans right away again')
+  assert.equal(await t.r.whenLineEnded(50), true)
+})
+
 test('router: a late picture in front of a menu reply never leaks into scans', async () => {
   const t = makeRouter()
   const p = t.r.expect({ firstTag: 'TRGSSW' })
@@ -1777,6 +1841,33 @@ test('feedback: every read sound of a page is given the source of the scan it co
     assert.match(code, /async function onScanned\(\{ value, source = 'manual' \}\)/, name)
     if (/function typed\(/.test(code)) assert.match(code, /function typed\(v, source = 'manual'\) \{\n  if \(v\.trim\(\)\) onScanned\(\{ value: v\.trim\(\), source \}\)/, name)
   }
+})
+
+test('feedback: the help of "Scanner beeps from QuickIMS" names every code that keeps the computer read sound, as the docs do', () => {
+  // In the scanner modes the computer still plays the read sound of a code that did not come from the COM scanner
+  // (routeFeedback). The help under "Play confirmations on" once named only the camera.
+  const vue = readFileSync(new URL('../src/components/scanner/ScannerConfirm.vue', import.meta.url), 'utf8')
+  const help = /\n\s+scanner:\s*'([^']+)'/.exec(vue)?.[1]
+  assert.ok(help, 'the help of the scanner mode')
+  const docs = readFileSync(new URL('../../docs/scanners.md', import.meta.url), 'utf8')
+  const section = docs.slice(docs.indexOf('### QuickIMS confirmations on the scanner'), docs.indexOf('### Scanning')).replace(/\s+/g, ' ')
+  assert.ok(section.length > 500, 'the docs section')
+  const named = { camera: 'the camera', keyboard: 'a keyboard-mode scanner', manual: 'typed into a scan field' } // scan bus sources
+  const mode = hwSettings.feedback.mode
+  hwSettings.feedback.mode = 'scanner'
+  try {
+    for (const [source, words] of Object.entries(named)) {
+      assert.deepEqual(hwMod.routeFeedback('read', source), { computer: true }, `${source}: the computer plays the read sound`)
+      assert.ok(help.includes(words), `the help names ${words}`)
+      assert.ok(section.includes(words), `the docs name ${words}`)
+    }
+    assert.deepEqual(hwMod.routeFeedback('read', 'serial'), { computer: false }, 'the COM scanner beeps itself')
+  } finally {
+    hwSettings.feedback.mode = mode
+  }
+  assert.match(help, /except for the read sound of a code from anywhere but the COM scanner: .* \(also in workflows and under This device\)\./)
+  assert.match(section, /also in workflows and under \*This device\*/)
+  assert.doesNotMatch(help, /read sound of the camera\./, 'not the camera alone')
 })
 
 test('lab: beginSoundTest applies temporarily and restores once', async () => {

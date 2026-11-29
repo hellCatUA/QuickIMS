@@ -270,11 +270,11 @@ workflows and Free mode). At the bottom of the Sounds tab, *Play confirmations o
 - Without a ready COM scanner, or while the scanner's *Beep on BEL* is off as far as QuickIMS last
   read it (for example after a factory reset), QuickIMS plays its confirmations on the computer
   speaker; while it has not read *Beep on BEL* yet, it plays them on both. With *Ask the scanner for
-  its settings on connect* off, a scanner mode still reads *Beep on BEL* at connect. The camera's
-  own read sound stays on the computer.
+  its settings on connect* off, a scanner mode still reads *Beep on BEL* at connect.
 - *Every scan* concerns codes the COM scanner read. A code from somewhere else - the camera, a
-  keyboard-mode scanner, or typed into a scan field - gets the computer's read sound, in every mode,
-  also in workflows and under *This device*.
+  keyboard-mode scanner, or typed into a scan field - gets the computer's read sound, in every mode
+  (also with *Scanner beeps from QuickIMS*, whose help on the tab says so), also in workflows and
+  under *This device*.
 - *Computer sounds* under *This device* → *Feedback* (All / Errors only / Off) concerns the computer
   speaker only, not these scanner beeps - set those here (0 beeps = none). Both pages say so. Its
   *Test* button plays the computer sound at that level, also while the scanner plays the
@@ -337,7 +337,7 @@ workflows and Free mode). At the bottom of the Sounds tab, *Play confirmations o
   still arriving is not cut off at these times: it ends after 4 seconds without data. If the rest of
   such a picture comes after all (within 30 seconds), QuickIMS drops it too, so it never turns into
   scans; codes read and replies to commands in the meantime still arrive (a code once the scanner has
-  been quiet for 0.4 seconds).
+  been quiet for 0.4 seconds, in one piece also when QuickIMS sends a command while it is arriving).
 - *Command sent to the scanner* shows the command, by default `IMGSNP1P1T1L1B;IMGSHP6F80J2P` (sent
   with `!`). It always names the transfer protocol: 2P = none, "the default for USB" (p. 225). The
   guide gives 3P (Hmodem, which QuickIMS cannot read) as the RS232 default and does not say which
