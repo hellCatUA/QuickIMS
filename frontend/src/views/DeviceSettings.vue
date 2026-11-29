@@ -2,11 +2,12 @@
 // Settings that belong to this device/browser: scanners, camera, sounds, default printer.
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import Icon from '@/components/Icon.vue'
+import SerialProblem from '@/components/SerialProblem.vue'
 import { post } from '@/lib/api'
 import { codeIndex, refreshIndex } from '@/lib/offline/codeindex'
 import { onScan, scanLog } from '@/lib/scanner/bus'
 import { hw } from '@/lib/scanner/honeywell'
-import { connectSerial, disconnectSerial, serial, serialAllowedHere } from '@/lib/scanner/serial'
+import { choosePort, connectSerial, disconnectSerial, forgetSerial, serial, serialAllowedHere, serialUnavailable, wrongPortHint } from '@/lib/scanner/serial'
 import { ALL_FORMATS, resetScanSettings, scanSettings } from '@/lib/scanner/settings'
 import { device, saveDevice, store } from '@/lib/store'
 import { writeLocalJSON } from '@/lib/storage'
@@ -17,6 +18,12 @@ const fb = reactive(feedbackSettings())
 watch(fb, (v) => writeLocalJSON('qims.feedback', v), { deep: true })
 const pw = reactive({ current: '', next: '' })
 const serialOk = computed(() => serial.supported && serialAllowedHere())
+const unavailable = computed(() => serialUnavailable())
+async function forgetPort() {
+  const r = await forgetSerial()
+  if (r.forgotten) toast('QuickIMS forgot this port. Press Connect to pick the scanner again.', 'ok')
+  else if (r.port) toast('The port is closed, but this browser cannot forget it: remove it in the site settings (the icon left of the address).', 'warn')
+}
 // State of the Honeywell layer on top of the serial port (lib/scanner/honeywell).
 const COM_STATUS = { disconnected: 'Not connected', checking: 'Checking…', ready: 'Ready', 'no-reply': 'Connected — no replies to commands', error: 'Error' }
 const comStatus = computed(() => (serial.connected ? COM_STATUS[hw.status] || hw.status : 'Not connected'))
@@ -101,21 +108,41 @@ const testSound = ref('ok')
           In this mode QuickIMS can also change the scanner's sounds and settings and take photos with it.</p>
         <div class="row wrap">
           <span class="chip" :class="comChip" data-testid="device-scanner-status"><Icon name="serial-port" size="sm" /> {{ comStatus }}</span>
-          <button v-if="!serial.connected" class="btn small" type="button" :disabled="serial.connecting" @click="connectSerial()">Connect…</button>
-          <button v-else class="btn small" type="button" @click="disconnectSerial()">Disconnect</button>
+          <button v-if="!serial.connected" class="btn small" type="button" data-testid="device-scanner-connect" :disabled="serial.connecting" @click="connectSerial()">Connect…</button>
+          <button v-else class="btn small" type="button" data-testid="device-scanner-disconnect" @click="disconnectSerial()">Disconnect</button>
           <RouterLink class="btn small primary" to="/me/scanner" data-testid="device-scanner-settings"><Icon name="tune" size="sm" /> Scanner settings</RouterLink>
+        </div>
+        <div class="row wrap port-actions">
+          <!-- no await before choosePort(): the browser opens its port list only during the click -->
+          <button class="btn ghost small" type="button" data-testid="device-scanner-choose-port" :disabled="serial.connecting" @click="choosePort()">
+            <Icon name="swap-horizontal" size="sm" /> Choose another port…
+          </button>
+          <button v-if="serial.connected" class="btn ghost small" type="button" data-testid="device-scanner-forget-port" :disabled="serial.connecting" @click="forgetPort">
+            <Icon name="close-circle" size="sm" /> Forget this port
+          </button>
         </div>
         <div v-if="serial.connected" class="small" style="margin-top: 0.5rem; overflow-wrap: anywhere" data-testid="device-scanner-identity">
           Connected · {{ serial.info }}<template v-if="comIdentity"> · {{ comIdentity }}</template>
         </div>
-        <div v-if="serial.connected && hw.status === 'no-reply'" class="notice warn small mt">
+        <div v-if="serial.connected && hw.status === 'no-reply'" class="notice warn small mt" data-testid="device-scanner-no-reply">
           <Icon name="alert" size="sm" />
-          <span>Scans arrive, but the scanner does not answer commands (another interface mode, or not a Honeywell scanner). Scanner settings explains the setup steps.</span>
+          <div>
+            Scans arrive, but the scanner does not answer commands. {{ wrongPortHint() }} Otherwise it is in another interface mode, or not a
+            Honeywell scanner: Scanner settings explains the setup steps.
+          </div>
         </div>
+        <div v-if="serial.connected && hw.values.USBACK === '1'" class="notice warn small mt" data-testid="device-scanner-usback">
+          <Icon name="alert-outline" size="sm" />
+          <div>
+            ACK/NAK mode is on: if scans stop or repeat, turn it off in
+            <RouterLink :to="{ path: '/me/scanner', query: { tab: 'connection' } }">Scanner settings → Connection</RouterLink>.
+          </div>
+        </div>
+        <SerialProblem class="mt mb0" tips-link />
+        <div v-if="serial.error && !serial.problem && !serial.connected" class="error small mt">{{ serial.error }}</div>
         <label class="check mt"><input v-model="scanSettings.serialAutoConnect" type="checkbox" /> Reconnect automatically</label>
-        <div v-if="serial.error" class="error small mt">{{ serial.error }}</div>
       </template>
-      <p v-else class="small muted">Not available here ({{ serial.supported ? 'blocked inside the Nextcloud frame - open QuickIMS in its own tab' : 'this browser has no Web Serial - use Chrome or Edge on a computer' }}). Keyboard mode works everywhere.</p>
+      <p v-else class="small muted" data-testid="device-scanner-unavailable">{{ unavailable?.text }} Keyboard mode works everywhere.</p>
     </div>
 
     <div class="card">
@@ -180,3 +207,8 @@ const testSound = ref('ok')
     </div>
   </div>
 </template>
+
+<style scoped>
+.port-actions { margin-top: 0.35rem; gap: 0.25rem; }
+.port-actions .btn { padding-left: 0.3rem; padding-right: 0.4rem; }
+</style>

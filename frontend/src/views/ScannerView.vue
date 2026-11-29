@@ -7,6 +7,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Icon from '@/components/Icon.vue'
+import SerialProblem from '@/components/SerialProblem.vue'
 import ScannerSounds from '@/components/scanner/ScannerSounds.vue'
 import ScannerScanning from '@/components/scanner/ScannerScanning.vue'
 import ScannerCodes from '@/components/scanner/ScannerCodes.vue'
@@ -14,11 +15,21 @@ import ScannerPhotoSettings from '@/components/scanner/ScannerPhotoSettings.vue'
 import ScannerLab from '@/components/scanner/ScannerLab.vue'
 import ScannerAdvanced from '@/components/scanner/ScannerAdvanced.vue'
 import { ACTIONS, applySettings, hello, hw, hwSettings, keysIn, revinf, runAction } from '@/lib/scanner/honeywell'
-import { connectSerial, disconnectSerial, serial, serialAllowedHere } from '@/lib/scanner/serial'
+import {
+  DIALOUT_COMMAND,
+  choosePort,
+  connectSerial,
+  disconnectSerial,
+  forgetSerial,
+  serial,
+  serialAllowedHere,
+  serialUnavailable,
+  wrongPortHint,
+} from '@/lib/scanner/serial'
 import { scanSettings } from '@/lib/scanner/settings'
 import { store } from '@/lib/store'
 import { openStandalone } from '@/lib/embedded'
-import { confirmDialog, fmtDate, toast, toastError } from '@/lib/ui'
+import { confirmDialog, copyText, fmtDate, toast, toastError } from '@/lib/ui'
 import {
   CENTERING_BOUNDS,
   STATUS_TEXT,
@@ -39,6 +50,7 @@ const router = useRouter()
 useScanCapture()
 
 const serialOk = computed(() => serial.supported && serialAllowedHere())
+const unavailable = computed(() => serialUnavailable())
 const ready = computed(() => hw.status === 'ready')
 
 // ---- tabs ------------------------------------------------------------------------------------------
@@ -94,12 +106,23 @@ const lastScan = computed(() => pageScans[0] || null)
 
 async function connect() {
   const ok = await connectSerial({ prompt: true })
-  if (!ok && serial.error && serial.error !== 'No port selected.') toast(serial.error, 'err')
+  // a problem with its steps is shown under the header
+  if (!ok && serial.error && !serial.problem) toast(serial.error, 'err')
 }
+// Put back sounds that are only being tried while the scanner can still be reached.
+const putBack = () => Promise.race([restoreScanner().catch(() => {}), new Promise((r) => setTimeout(r, 3000))])
 async function disconnect() {
-  // Put back sounds that are only being tried while the scanner can still be reached.
-  await Promise.race([restoreScanner().catch(() => {}), new Promise((r) => setTimeout(r, 3000))])
+  await putBack()
   await disconnectSerial()
+}
+// No await before choosePort(): the browser opens its port list only during the click.
+function choose(all = false) {
+  choosePort({ all, beforeSwitch: putBack })
+}
+async function forget() {
+  const r = await forgetSerial({ beforeClose: putBack })
+  if (r.forgotten) toast('QuickIMS forgot this port. Press Connect to pick the scanner again.', 'ok')
+  else if (r.port) toast('The port is closed, but this browser cannot forget it: remove it in the site settings (the icon left of the address).', 'warn')
 }
 
 // Everything the settings tabs show, plus the window of single code centering.
@@ -163,7 +186,8 @@ async function prepareScanner() {
 // The stored mark (per scanner) only: a factory reset forgets it.
 const preparedOn = computed(() => preparedAt())
 
-// USB serial options of the scanner (User Guide p. 12): only read, to explain odd behaviour.
+// USB serial options of the scanner (User Guide p. 12): only read, to explain odd behavior. App.vue reads
+// them on every connection; this tab reads them again if they are not known yet (e.g. "ask on connect" off).
 const usbAck = computed(() => hw.values.USBACK ?? null)
 const usbCts = computed(() => hw.values.USBCTS ?? null)
 watch(
@@ -197,6 +221,24 @@ function setNumber(obj, key, min, max) {
 const setIdleFlush = setNumber(hwSettings, 'idleFlushMs', 20, 2000)
 const setTimeoutMs = setNumber(hwSettings, 'commandTimeoutMs', 300, 10000)
 
+// Troubleshooting tips, opened from the "Troubleshooting" link of a connection problem (?tips=1).
+const tipsOpen = ref(false)
+const tipsEl = ref(null)
+watch(
+  () => route.query.tips,
+  async (v) => {
+    if (!v) return
+    tipsOpen.value = true
+    // after the router's own scroll to the top of the page
+    await new Promise((r) => setTimeout(r, 120))
+    tipsEl.value?.scrollIntoView?.({ block: 'start' })
+  },
+  { immediate: true },
+)
+const UDEV_RULE_COMMAND = `echo 'SUBSYSTEM=="tty", ATTRS{idVendor}=="0c2e", ENV{ID_MM_DEVICE_IGNORE}="1"' | sudo tee /etc/udev/rules.d/99-honeywell-scanner.rules`
+const UDEV_RELOAD_COMMAND = 'sudo udevadm control --reload-rules'
+const SNAP_COMMAND = 'sudo snap connect chromium:raw-usb'
+
 const steps = computed(() => [
   { id: 'browser', done: serialOk.value, title: 'Chrome or Edge on a computer, QuickIMS in its own tab over HTTPS', help: 'Web Serial is not available in Safari, on iPhone/iPad or inside the Nextcloud frame.' },
   {
@@ -204,7 +246,10 @@ const steps = computed(() => [
     help: 'Install it before you scan the "USB Serial" code - with an old driver or none the scanner may stop scanning (User Guide p. 12). Mac and Linux use their built-in driver.',
   },
   { id: 'mode', done: serial.connected, title: 'Scan the "USB Serial" code in the User Guide (p. 12)', help: 'The scanner then shows up as a COM port. No baud rate or other settings are needed.' },
-  { id: 'port', done: serial.connected, title: 'Press Connect and pick the scanner\'s port once', help: 'QuickIMS reconnects to it automatically afterwards.' },
+  {
+    id: 'port', done: serial.connected, title: 'Press Connect and pick the scanner\'s port once',
+    help: 'The browser lists Honeywell devices (Show all ports, below, lists every serial port). QuickIMS reconnects to that port automatically afterwards.',
+  },
   { id: 'answer', done: ready.value, title: 'Check that the scanner answers commands', help: 'Needed for the settings on this page. Scans work without it.' },
   { id: 'prepare', done: !!preparedOn.value, title: 'Prepare the scanner for QuickIMS', help: 'A CR after every scan, so QuickIMS knows where each scan ends.' },
 ])
@@ -226,10 +271,7 @@ onBeforeUnmount(() => {
 
     <div v-if="!serialOk" class="card" data-testid="scanner-unsupported">
       <div class="card-head"><Icon name="serial-port" /><h2>Scanner over USB serial (COM port)</h2></div>
-      <p>
-        Not available here ({{ serial.supported ? 'blocked inside the Nextcloud frame - open QuickIMS in its own tab' : 'this browser has no Web Serial - use Chrome or Edge on a computer' }}).
-        Keyboard mode works everywhere.
-      </p>
+      <p data-testid="scanner-unavailable-reason">{{ unavailable?.text }} Keyboard mode works everywhere.</p>
       <p class="small muted">
         The scanner settings on this page need the Web Serial API: Chrome or Edge on Windows, macOS, Linux or ChromeOS, with QuickIMS opened over
         HTTPS in its own tab. Safari, iPhone and iPad do not have it.
@@ -247,7 +289,6 @@ onBeforeUnmount(() => {
           <span class="chip" :class="status.cls" data-testid="scanner-status">
             <Icon :name="status.icon" size="sm" :class="{ spin: status.icon === 'sync' }" /> {{ status.text }}
           </span>
-          <span v-if="serial.connected" class="small muted" data-testid="scanner-port">{{ serial.info }}</span>
           <span class="spacer" />
           <template v-if="!serial.connected">
             <button class="btn primary small" type="button" data-testid="scanner-connect" :disabled="serial.connecting" @click="connect">
@@ -261,11 +302,20 @@ onBeforeUnmount(() => {
             <button class="btn small" type="button" data-testid="scanner-disconnect" @click="disconnect"><Icon name="close" size="sm" /> Disconnect</button>
           </template>
         </div>
+        <div class="row wrap small port-row">
+          <span v-if="serial.connected" class="muted" data-testid="scanner-port"><Icon name="usb-port" size="sm" /> {{ serial.info }}</span>
+          <span v-else class="muted">Honeywell Xenon Ultra 1960g (or another Honeywell scanner) set to "USB Serial". Press Connect and pick its port.</span>
+          <span class="row port-actions">
+            <button class="btn ghost small" type="button" data-testid="scanner-choose-port" :disabled="serial.connecting" @click="choose()">
+              <Icon name="swap-horizontal" size="sm" /> Choose another port…
+            </button>
+            <button v-if="serial.connected" class="btn ghost small" type="button" data-testid="scanner-forget-port" :disabled="serial.connecting" @click="forget">
+              <Icon name="close-circle" size="sm" /> Forget this port
+            </button>
+          </span>
+        </div>
         <div v-if="serial.connected" class="scanner-identity" data-testid="scanner-identity">
           <Icon name="identifier" size="sm" /> <span>{{ identityText }}</span>
-        </div>
-        <div v-else class="small muted" style="margin-top: 0.5rem">
-          Honeywell Xenon Ultra 1960g (or another Honeywell scanner) set to "USB Serial". Press Connect and pick its port.
         </div>
         <div v-if="hw.busy || lastScan" class="row wrap small muted head-extra">
           <span v-if="hw.busy" data-testid="scanner-busy"><Icon name="sync" size="sm" class="spin" /> {{ hw.busyLabel || 'Working…' }}</span>
@@ -273,13 +323,26 @@ onBeforeUnmount(() => {
             Last scan: <span class="mono" style="color: var(--text); overflow-wrap: anywhere">{{ visibleText(lastScan.value) }}</span>
           </span>
         </div>
-        <div v-if="serial.error && !serial.connected" class="small" style="color: var(--danger); margin-top: 0.4rem" data-testid="scanner-error">{{ serial.error }}</div>
+        <SerialProblem v-if="serial.problem" class="mt mb0" tips-link :before-switch="putBack" />
+        <div v-else-if="serial.error && !serial.connected" class="small" style="color: var(--danger); margin-top: 0.4rem" data-testid="scanner-error">{{ serial.error }}</div>
+        <div v-if="usbAck === '1'" class="notice warn mt mb0" data-testid="scanner-usback-warning">
+          <Icon name="alert-outline" size="sm" />
+          <div class="small">
+            ACK/NAK mode is on (User Guide p. 12; its behavior is not described there). QuickIMS does not answer scans with ACK/NAK - if scans
+            stop or repeat, turn it off.
+            <button class="btn small" type="button" data-testid="scanner-usback-off" :disabled="hw.busy" @click="usbAckOff">Turn off</button>
+          </div>
+        </div>
 
         <div v-if="hw.status === 'no-reply'" class="notice warn mt mb0" data-testid="scanner-no-reply">
           <Icon name="alert-outline" size="sm" />
           <div class="small">
             <strong>The scanner is connected, but it does not answer commands.</strong> Scans still arrive; the settings on this page need answers.
             <ol style="margin: 0.4rem 0 0.4rem 1.1rem; padding: 0">
+              <li data-testid="scanner-wrong-port">
+                {{ wrongPortHint() }}
+                <button class="btn small" type="button" data-testid="scanner-no-reply-choose" :disabled="serial.connecting" @click="choose()">Choose another port…</button>
+              </li>
               <li>Scan the "USB Serial" code in the User Guide (p. 12) - the scanner may be in another serial mode.</li>
               <li>Windows: make sure the Honeywell USB serial driver is installed.</li>
               <li>Scanners of other brands do not understand Honeywell commands - they can still be used for scanning.</li>
@@ -337,13 +400,43 @@ onBeforeUnmount(() => {
               </div>
             </li>
           </ol>
-          <details class="small">
+          <details ref="tipsEl" class="small" :open="tipsOpen" data-testid="scanner-tips" @toggle="tipsOpen = $event.target.open">
             <summary class="strong">Troubleshooting</summary>
             <ul class="tips">
-              <li>"Could not open the port": another program or browser tab uses it. Close it, then Connect again.</li>
-              <li>The scanner is not in the port list: it is still in keyboard mode, or (Windows) the driver is missing.</li>
-              <li>Linux: your user needs access to the serial device (usually the <span class="mono">dialout</span> group).</li>
-              <li>Chrome or Edge: <span class="mono">about://device-log</span> shows serial devices and errors.</li>
+              <li>
+                <strong>"Could not open the serial port":</strong> the notice under the header lists the likely causes for this computer.
+                Another QuickIMS tab or window, or another program (EZConfig, a serial terminal, another browser), may have the port open:
+                close it, then press Connect.
+              </li>
+              <li>
+                <strong>Linux - no access to the port</strong> (the usual cause on a new installation; serial ports such as
+                <span class="mono">/dev/ttyACM0</span> belong to the group <span class="mono">dialout</span>). Add your user to it:
+                <span class="cmd"><code>{{ DIALOUT_COMMAND }}</code><button class="btn ghost icon-only small" type="button" title="Copy the command" aria-label="Copy the command" @click="copyText(DIALOUT_COMMAND)"><Icon name="content-copy" size="sm" /></button></span>
+                then log out and back in (or restart the computer): the new group only applies to a new login.
+              </li>
+              <li>
+                <strong>Linux - the port is busy for a few seconds after plugging in:</strong> ModemManager may be checking it. This udev rule
+                makes it leave Honeywell devices alone (advice from research, not tested with the 1960g):
+                <span class="cmd"><code>{{ UDEV_RULE_COMMAND }}</code><button class="btn ghost icon-only small" type="button" title="Copy the command" aria-label="Copy the command" @click="copyText(UDEV_RULE_COMMAND)"><Icon name="content-copy" size="sm" /></button></span>
+                then
+                <span class="cmd"><code>{{ UDEV_RELOAD_COMMAND }}</code><button class="btn ghost icon-only small" type="button" title="Copy the command" aria-label="Copy the command" @click="copyText(UDEV_RELOAD_COMMAND)"><Icon name="content-copy" size="sm" /></button></span>
+                and plug the scanner in again.
+              </li>
+              <li>
+                <strong>Linux - Chromium installed as a snap</strong> (Ubuntu) needs
+                <span class="cmd"><code>{{ SNAP_COMMAND }}</code><button class="btn ghost icon-only small" type="button" title="Copy the command" aria-label="Copy the command" @click="copyText(SNAP_COMMAND)"><Icon name="content-copy" size="sm" /></button></span>
+                and a restart of Chromium. Google Chrome from its .deb package does not.
+              </li>
+              <li>
+                <strong>Wrong device</strong> (connected, but no replies): QuickIMS opens the port picked last, else a Honeywell one.
+                <em>Choose another port…</em> (top of the page) picks again - <em>Show all ports</em> also lists devices of other brands -
+                and <em>Forget this port</em> takes back the browser's permission for it.
+              </li>
+              <li>
+                The scanner is not in the port list: the list shows Honeywell devices only - <em>Show all ports…</em> (Connection, below) lists
+                every serial port. In no list at all, the scanner is still in keyboard mode, or (Windows) the driver is missing.
+              </li>
+              <li><span class="mono">about://device-log</span> in Chrome or Edge shows serial devices and the exact error when a port does not open.</li>
               <li>
                 Managed computers: an administrator can allow the scanner for this site with the Chrome policy
                 <span class="mono">SerialAllowUsbDevicesForUrls</span>, e.g. <span class="mono" style="overflow-wrap: anywhere">{{ policyExample }}</span>
@@ -357,7 +450,12 @@ onBeforeUnmount(() => {
           <div class="card-head"><Icon name="serial-port" /><h2>Connection</h2></div>
           <dl class="props">
             <dt>Port</dt>
-            <dd>{{ serial.connected ? serial.info : 'Not connected' }}</dd>
+            <dd class="row wrap" style="gap: 0.25rem 0.5rem">
+              <span>{{ serial.connected ? serial.info : 'Not connected' }}</span>
+              <button class="btn small" type="button" data-testid="conn-show-all-ports" :disabled="serial.connecting" @click="choose(true)">
+                <Icon name="format-list-bulleted" size="sm" /> Show all ports…
+              </button>
+            </dd>
             <dt>Received / sent</dt>
             <dd>{{ serial.rxBytes }} / {{ serial.txBytes }} bytes</dd>
             <dt>Answer time</dt>
@@ -372,10 +470,6 @@ onBeforeUnmount(() => {
               <dd>{{ usbCts === '1' ? 'On' : usbCts === '0' ? 'Off (factory default)' : '-' }}</dd>
             </template>
           </dl>
-          <div v-if="usbAck === '1'" class="notice warn small mt mb0">
-            <Icon name="alert-outline" size="sm" />
-            <span>ACK/NAK mode is on (User Guide p. 12; its behaviour is not described there). QuickIMS does not answer scans with ACK/NAK - if scans stop or repeat, turn it off.</span>
-          </div>
         </section>
 
         <section class="card">
@@ -387,7 +481,7 @@ onBeforeUnmount(() => {
             </div>
             <div class="field">
               <label class="check"><input v-model="hwSettings.autoHello" type="checkbox" data-testid="conn-autohello" /> Ask the scanner for its settings on connect</label>
-              <span class="help">Reads the model, serial number and sound settings. Off: only checks that the scanner answers.</span>
+              <span class="help">Reads the model, serial number, sound settings and ACK/NAK mode. Off: only checks that the scanner answers.</span>
             </div>
             <div class="field">
               <label class="check"><input v-model="hwSettings.triggerButton" type="checkbox" data-testid="conn-trigger-button" /> Show a trigger button in scan fields</label>
@@ -437,6 +531,12 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.port-row { margin-top: 0.45rem; gap: 0.2rem 0.6rem; align-items: center; }
+.port-row > .muted { display: inline-flex; align-items: center; gap: 0.3rem; }
+.port-actions { gap: 0.25rem; flex-wrap: wrap; }
+.port-actions .btn { padding-left: 0.3rem; padding-right: 0.4rem; }
+.cmd { display: inline-flex; align-items: center; gap: 0.15rem; max-width: 100%; vertical-align: middle; }
+.cmd code { font-size: 0.85em; padding: 0.1rem 0.35rem; border-radius: 4px; background: var(--bg-sunken); color: var(--text); overflow-wrap: anywhere; }
 .scanner-identity { display: flex; align-items: center; gap: 0.4rem; margin-top: 0.5rem; font-weight: 600; overflow-wrap: anywhere; }
 .head-extra { margin-top: 0.35rem; gap: 0.25rem 1rem; }
 .unsaved-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--warning); margin-left: 0.35rem; vertical-align: middle; }
@@ -450,6 +550,8 @@ onBeforeUnmount(() => {
 .steps-list li.done .step-mark { background: var(--success-soft); color: var(--success); }
 .tips { margin: 0.5rem 0 0; padding-left: 1.1rem; display: flex; flex-direction: column; gap: 0.3rem; }
 details summary { cursor: pointer; }
+/* opened from a "Troubleshooting" link: not under the sticky top bar */
+[data-testid='scanner-tips'] { scroll-margin-top: calc(var(--top-h) + 0.75rem); }
 /* scanner controls that cannot be used right now (not connected, busy) */
 .page :deep(.pill-toggle button:disabled) { opacity: 0.55; cursor: not-allowed; }
 </style>

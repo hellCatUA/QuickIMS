@@ -11,7 +11,7 @@ import { closeDialog, dialog, dismissToast, theme, applyTheme, toastLift, toasts
 import { queue } from './lib/offline/queue'
 import { codeIndex, refreshIndex } from './lib/offline/codeindex'
 import { emitScan } from './lib/scanner/bus'
-import { hw } from './lib/scanner/honeywell'
+import { hw, hwSettings, readSettings } from './lib/scanner/honeywell'
 import { serial } from './lib/scanner/serial'
 import { wedgeState } from './lib/scanner/wedge'
 
@@ -61,6 +61,8 @@ const themeIcon = computed(() => ({ auto: 'theme-light-dark', light: 'white-bala
 // whether a keyboard-mode scanner types into this window. Links to the scanner settings.
 const COM_STATUS = { disconnected: 'Not connected', checking: 'Checking…', ready: 'Ready', 'no-reply': 'Connected — no replies to commands', error: 'Error' }
 const COM_LED = { ready: 'var(--success)', checking: 'var(--warning)', 'no-reply': 'var(--warning)', error: 'var(--danger)' }
+// The Scanner page also where the browser hides Web Serial because of plain http://: it explains that HTTPS is needed.
+const scannerPage = computed(() => serial.supported || !serial.secure)
 const scannerTitle = computed(() => {
   const lines = []
   if (serial.connected) {
@@ -68,13 +70,35 @@ const scannerTitle = computed(() => {
     const id = hw.identity
     const name = [id?.model, id?.serialNumber && `S/N ${id.serialNumber}`].filter(Boolean).join(' · ')
     if (name) lines.push(name)
+    if (hw.values.USBACK === '1') lines.push('ACK/NAK mode is on - scans may stop or repeat')
   } else {
     if (serial.supported) lines.push('COM scanner: Not connected')
     lines.push(wedgeState.focused ? 'Keyboard-mode scanner input goes to this window' : 'Click into QuickIMS so a keyboard-mode scanner types here')
   }
-  lines.push(serial.supported ? 'Open the scanner settings' : 'Open the device settings')
+  lines.push(scannerPage.value ? 'Open the scanner settings' : 'Open the device settings')
   return lines.join('\n')
 })
+
+// The scanner's USB Serial options ACK/NAK mode and CTS/RTS emulation (User Guide p. 12, off from the factory).
+// The guide does not describe ACK/NAK mode over USB; over RS232 the scanner then waits for ACK or NAK after
+// every scan (p. 31-32), which QuickIMS does not send. Read them on every connection, once QuickIMS has asked
+// the scanner for its settings (hello() sends its commands back to back), so every page can warn - not only
+// the Connection tab. Not when "Ask the scanner for its settings on connect" is off.
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+let usbCheck = 0
+watch(
+  () => hw.status === 'ready' && serial.connected,
+  async (ready) => {
+    const mine = ++usbCheck
+    if (!ready || !hwSettings.autoHello) return
+    for (let quiet = 0; quiet < 150; quiet = hw.busy ? 0 : quiet + 50) {
+      await sleep(50)
+      if (mine !== usbCheck || hw.status !== 'ready') return
+    }
+    const want = ['USBACK', 'USBCTS'].filter((k) => hw.values[k] === undefined && !hw.unsupported[k])
+    if (want.length) readSettings(want).catch(() => {})
+  },
+)
 const scannerLed = computed(() => (serial.connected ? { background: COM_LED[hw.status] || 'var(--border-strong)' } : null))
 </script>
 
@@ -97,7 +121,7 @@ const scannerLed = computed(() => (serial.connected ? { background: COM_LED[hw.s
         <RouterLink
           class="scanner-status hide-mobile"
           data-testid="topbar-scanner"
-          :to="serial.supported ? '/me/scanner' : '/me'"
+          :to="scannerPage ? '/me/scanner' : '/me'"
           :title="scannerTitle"
           :aria-label="scannerTitle.replace(/\n/g, '. ')"
         >
@@ -127,7 +151,7 @@ const scannerLed = computed(() => (serial.connected ? { background: COM_LED[hw.s
           <RouterLink to="/queue"><Icon name="cloud-sync" /> Sync <span v-if="queue.pending + queue.errors" class="badge">{{ queue.pending + queue.errors }}</span></RouterLink>
           <div class="section">You</div>
           <RouterLink to="/me"><Icon name="cog" /> This device</RouterLink>
-          <RouterLink v-if="serial.supported" to="/me/scanner" data-testid="nav-scanner"><Icon name="serial-port" /> Scanner</RouterLink>
+          <RouterLink v-if="scannerPage" to="/me/scanner" data-testid="nav-scanner"><Icon name="serial-port" /> Scanner</RouterLink>
           <RouterLink v-if="can.admin()" to="/settings"><Icon name="shield-account" /> Administration</RouterLink>
           <a href="#" @click.prevent="cycleTheme"><Icon :name="themeIcon" /> Theme: {{ theme.mode }}</a>
           <a href="#" @click.prevent="logout"><Icon name="logout" /> Sign out <span class="muted small truncate">{{ store.me?.display_name }}</span></a>
@@ -157,7 +181,7 @@ const scannerLed = computed(() => (serial.connected ? { background: COM_LED[hw.s
             <RouterLink class="list-item" to="/activity"><Icon name="history" /> Activity</RouterLink>
             <RouterLink class="list-item" to="/queue"><Icon name="cloud-sync" /> Sync queue <span v-if="queue.pending + queue.errors" class="badge">{{ queue.pending + queue.errors }}</span></RouterLink>
             <RouterLink class="list-item" to="/me"><Icon name="cog" /> This device (scanner, printer)</RouterLink>
-            <RouterLink v-if="serial.supported" class="list-item" to="/me/scanner" data-testid="menu-scanner">
+            <RouterLink v-if="scannerPage" class="list-item" to="/me/scanner" data-testid="menu-scanner">
               <Icon name="serial-port" /> <span class="grow">Scanner settings (sounds, photo, lab)</span>
               <span v-if="serial.connected" class="chip tiny" :class="{ ok: hw.status === 'ready', warn: hw.status === 'no-reply' || hw.status === 'checking', err: hw.status === 'error' }">{{ COM_STATUS[hw.status] || hw.status }}</span>
             </RouterLink>
