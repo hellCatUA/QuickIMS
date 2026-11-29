@@ -337,7 +337,7 @@ workflows and Free mode). At the bottom of the Sounds tab, *Play confirmations o
   still arriving is not cut off at these times: it ends after 4 seconds without data. If the rest of
   such a picture comes after all (within 30 seconds), QuickIMS drops it too, so it never turns into
   scans; codes read and replies to commands in the meantime still arrive (a code once the scanner has
-  been quiet for 0.4 seconds).
+  been quiet for 0.4 seconds, in one piece also when QuickIMS sends a command while it is arriving).
 - *Command sent to the scanner* shows the command, by default `IMGSNP1P1T1L1B;IMGSHP6F80J2P` (sent
   with `!`). It always names the transfer protocol: 2P = none, "the default for USB" (p. 225). The
   guide gives 3P (Hmodem, which QuickIMS cannot read) as the RS232 default and does not say which

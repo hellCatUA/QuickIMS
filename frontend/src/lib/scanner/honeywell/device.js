@@ -226,7 +226,8 @@ async function exec(body, { storage = '.', kind, timeoutMs, firstTag, prefix = t
   const timeout = Number(timeoutMs ?? (kind === 'text' ? Math.max(3000, normalMs) : kind === 'image' ? Math.max(10000, normalMs) : normalMs)) || normalMs
   const items = kind === 'menu' ? expectedItems(text) : 0
   // A scan whose line has not ended yet (still arriving in several USB packets, or without a suffix until the idle
-  // flush) would be cut in two by this command's reply window: let it end first. No wait otherwise.
+  // flush) would be cut in two by this command's reply window: let it end first. That holds as well for text the router
+  // holds back in the pause after a picture that stopped before its end (stream.js partialLine). No wait otherwise.
   if (router.partialLine) {
     await router.whenLineEnded(Math.min(LINE_WAIT_MAX_MS, (Number(hwSettings.idleFlushMs) || 100) + 300))
     if (!transport.connected()) return base

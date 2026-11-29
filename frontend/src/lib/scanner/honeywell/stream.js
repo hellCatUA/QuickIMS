@@ -169,7 +169,9 @@ function createBuffer() {
  *      mode, pending, partialLine }
  * partialLine: bytes without a line end wait in normal mode (a scan still arriving, or one without a suffix
  * until the idle flush). expect() takes them as a line of their own, so a command sent right then would cut
- * such a scan in two: whenLineEnded() waits for its line end (or the idle flush) first.
+ * such a scan in two: whenLineEnded() waits for its line end (or the idle flush) first. Text held back in the
+ * pause of a stopped picture (see junkStallMs) counts as well until its line end, or until idleFlushMs without
+ * more of it: expect() releases held text as scans at once.
  *
  * expect({ kind: 'menu'|'text'|'image', firstTag, timeoutMs, idleMs, settleMs, stallMs, onProgress })
  * -> { status: 'ok'|'timeout'|'cancelled'|'disconnected', bytes, scansBefore, trailer, ms, endedBy }
@@ -205,13 +207,14 @@ export function createRouter({
   const timers = {}
   let mode = 'normal' // 'normal' | 'junk'
   // stray picture being dropped: { buf, format, start, end, lastPictureAt (its newest bytes), held (text after a
-  // pause, see junkFeed), passingTo (the command that gets the text after a pause) }
+  // pause, see junkFeed), heldOpen (the held text's line has not ended: a scan may still be arriving), passingTo (the
+  // command that gets the text after a pause) }
   let junk = null
   let exp = null
   let lateTerminator = false // a reply ended at its last status byte: a '.'/'!' may still follow
   let lastDataAt = -Infinity // when the newest bytes arrived
   const quietWaiters = [] // whenQuiet(): resolved when a dropped picture has ended or stopped arriving
-  const lineWaiters = [] // whenLineEnded(): resolved when no unterminated line waits in normal mode
+  const lineWaiters = [] // whenLineEnded(): resolved when no unterminated line waits (partialLine)
 
   const flushMs = () => Math.max(10, Number(typeof idleFlushMs === 'function' ? idleFlushMs() : idleFlushMs) || 100)
   function arm(name, ms, fn) {
@@ -293,12 +296,12 @@ export function createRouter({
   function enterJunk(reason, bytes = null) {
     mode = 'junk'
     // bytes handed over arrived until lastDataAt (a time-out comes after a quiet time)
-    junk = { buf: createBuffer(), format: null, start: -1, end: -1, lastPictureAt: bytes?.length ? lastDataAt : now(), held: null, passingTo: null }
+    junk = { buf: createBuffer(), format: null, start: -1, end: -1, lastPictureAt: bytes?.length ? lastDataAt : now(), held: null, heldOpen: false, passingTo: null }
     disarm('flush')
-    lineEnded()
     if (reason) log('info', reason)
     if (bytes?.length) junkFeed(bytes, true)
     else armJunk()
+    lineEnded() // a line that waited is part of the picture (checked once the bytes are placed: a scan may follow it)
   }
   // A JPEG before its end marker or a BMP short of its size: it may continue after a pause.
   function cutOff(j) {
@@ -337,13 +340,21 @@ export function createRouter({
         if (!j.held) j.held = createBuffer()
         j.held.push(chunk)
         if (replyStarted(j.held.view())) return releaseHeld()
-        return arm('held', junkIdleMs, releaseHeld)
+        arm('held', junkIdleMs, releaseHeld)
+        // A scan may still be arriving in several USB packets: until its line end, or the idle flush time without more
+        // of it, the held text is a partial line, which a command waits for (expect() would release it cut in two).
+        j.heldOpen = !isLineEnd(chunk[chunk.length - 1])
+        if (j.heldOpen) arm('heldLine', flushMs(), heldLineQuiet)
+        else disarm('heldLine')
+        return
       }
       j.passingTo = null
       if (j.held) {
         const held = j.held.take(j.held.length)
         j.held = null
+        j.heldOpen = false
         disarm('held')
+        disarm('heldLine')
         const all = new Uint8Array(held.length + chunk.length)
         all.set(held)
         all.set(chunk, held.length)
@@ -377,19 +388,28 @@ export function createRouter({
   // its bytes are still dropped.
   function releaseHeld() {
     disarm('held')
+    disarm('heldLine')
     const j = junk
     if (mode !== 'junk' || !j?.held?.length) return
     const text = j.held.take(j.held.length)
     j.held = null
+    j.heldOpen = false
     if (exp) {
       j.passingTo = exp
       toExpect(text)
     } else processDetached(text)
+    lineEnded()
+  }
+  // Held text without its line end has been quiet for the idle flush time: no scan is arriving any more (the text stays
+  // held until junkIdleMs, or until a command releases it).
+  function heldLineQuiet() {
+    if (junk) junk.heldOpen = false
+    lineEnded()
   }
   function leaveJunk() {
     junk = null
     mode = 'normal'
-    for (const name of ['junk', 'junkQuiet', 'held']) disarm(name)
+    for (const name of ['junk', 'junkQuiet', 'held', 'heldLine']) disarm(name)
   }
   function finishJunk() {
     const j = junk
@@ -411,6 +431,7 @@ export function createRouter({
     junkEnded(view)
     if (held) route(held) // text that came after the picture stopped
     else if (buf.length && !exp) processNormal()
+    lineEnded()
   }
   function junkEnded(dropped) {
     for (const w of quietWaiters.splice(0)) w()
@@ -457,8 +478,9 @@ export function createRouter({
     const hits = [imageMagicIndex(bytes), findSeq(bytes, [SYN, 0xfe])].filter((i) => i >= 0)
     return hits.length ? Math.min(...hits) : -1
   }
+  // Bytes without a line end in normal mode, or held text whose line has not ended in the pause of a stopped picture.
   function partialLine() {
-    return !exp && buf.length > 0
+    return !exp && (buf.length > 0 || (mode === 'junk' && !!junk?.held?.length && !!junk.heldOpen))
   }
   function lineEnded() {
     if (lineWaiters.length && !partialLine()) for (const w of lineWaiters.splice(0)) w()
@@ -790,6 +812,7 @@ export function createRouter({
     if (!chunk || !chunk.length) return
     lastDataAt = now()
     route(chunk)
+    lineEnded() // once the bytes are placed: they may end a line a command waits for (also held text)
   }
 
   // Bytes from the scanner, or bytes that waited (the rest after a dropped picture, text that came in its pause).
@@ -891,8 +914,9 @@ export function createRouter({
   }
 
   /**
-   * Resolves once no unterminated line waits in normal mode (its line end arrived, or the idle flush made it a
-   * scan), at the latest after maxMs. -> true when the line ended
+   * Resolves once no unterminated line waits (partialLine): its line end arrived, the idle flush made it a scan, or
+   * text held in the pause of a stopped picture was quiet that long - at the latest after maxMs.
+   * -> true when the line ended
    */
   function whenLineEnded(maxMs = 1000) {
     if (!partialLine()) return Promise.resolve(true)
