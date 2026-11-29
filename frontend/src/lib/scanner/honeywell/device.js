@@ -930,9 +930,13 @@ export function handleConnected() {
 
 // Once the scanner answers: what confirmation beeps on the scanner need, and what an earlier session left undone.
 async function afterConnect() {
-  // Scanner beeps from QuickIMS need Beep on BEL; until it is known the computer plays them too (feedback.js)
-  if (hwSettings.feedback?.mode && hwSettings.feedback.mode !== 'computer' && hw.values.BELBEP === undefined) await readSettings(['BELBEP'])
-  if (Object.keys(hw.restores).length) await retryRestores({ check: true })
+  try {
+    // Scanner beeps from QuickIMS need Beep on BEL; until it is known the computer plays them too (feedback.js)
+    if (hwSettings.feedback?.mode && hwSettings.feedback.mode !== 'computer' && hw.values.BELBEP === undefined) await readSettings(['BELBEP'])
+    if (Object.keys(hw.restores).length) await retryRestores({ check: true })
+  } catch (e) {
+    hwLog('error', `After connecting: ${e?.message || e}`)
+  }
 }
 
 /** The port went away: pending commands resolve 'disconnected'. */

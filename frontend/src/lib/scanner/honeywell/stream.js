@@ -702,7 +702,7 @@ export function createRouter({
     if (kind === 'image') {
       // Part of the picture already here: drop the rest of it as it streams in. A picture that
       // comes later (e.g. after the trigger) is recognized by its magic bytes in normal mode.
-      if (bytes.length && imageMagicIndex(bytes) >= 0) enterJunk('', bytes)
+      if (bytes.length && (imageMagicIndex(bytes) >= 0 || findSeq(bytes, [SYN, 0xfe]) >= 0)) enterJunk('', bytes)
     } else if (kind === 'menu' && bytes.length) processDetached(bytes)
     return true
   }
@@ -724,13 +724,18 @@ export function createRouter({
     if (mode !== 'junk') return Promise.resolve(true)
     return new Promise((resolve) => {
       let done = false
+      let timer = null
       const finish = (quiet) => {
         if (done) return
         done = true
+        if (timer !== null) clearTimer(timer)
         resolve(quiet)
       }
       quietWaiters.push(() => finish(true))
-      setTimer(() => finish(mode !== 'junk'), maxMs)
+      timer = setTimer(() => {
+        timer = null
+        finish(mode !== 'junk')
+      }, maxMs)
     })
   }
 
