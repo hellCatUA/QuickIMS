@@ -148,7 +148,11 @@ function createBuffer() {
  *                clearTimer, idleFlushMs, decode })
  * idleFlushMs may be a number or a function returning one (live setting). onPictureDropped: a picture that
  * arrived outside a photo request (late, after a cancel or a time-out) was dropped.
- * -> { feed(chunk), expect(opts) -> Promise<result>, cancel(), reset(), whenQuiet(maxMs), busy, mode, pending }
+ * -> { feed(chunk), expect(opts) -> Promise<result>, cancel(), reset(), whenQuiet(maxMs), whenLineEnded(maxMs), busy,
+ *      mode, pending, partialLine }
+ * partialLine: bytes without a line end wait in normal mode (a scan still arriving, or one without a suffix
+ * until the idle flush). expect() takes them as a line of their own, so a command sent right then would cut
+ * such a scan in two: whenLineEnded() waits for its line end (or the idle flush) first.
  *
  * expect({ kind: 'menu'|'text'|'image', firstTag, timeoutMs, idleMs, settleMs, stallMs, onProgress })
  * -> { status: 'ok'|'timeout'|'cancelled'|'disconnected', bytes, scansBefore, trailer, ms, endedBy }
@@ -185,6 +189,7 @@ export function createRouter({
   let exp = null
   let lateTerminator = false // a reply ended at its last status byte: a '.'/'!' may still follow
   const quietWaiters = [] // whenQuiet(): resolved when a dropped picture has ended
+  const lineWaiters = [] // whenLineEnded(): resolved when no unterminated line waits in normal mode
 
   const flushMs = () => Math.max(10, Number(typeof idleFlushMs === 'function' ? idleFlushMs() : idleFlushMs) || 100)
   function arm(name, ms, fn) {
@@ -265,6 +270,7 @@ export function createRouter({
     mode = 'junk'
     junk = { buf: createBuffer(), format: null, start: -1, end: -1 }
     disarm('flush')
+    lineEnded()
     if (reason) log('info', reason)
     if (bytes?.length) junkFeed(bytes)
     else arm('junk', junkIdleMs, endJunk)
@@ -341,11 +347,21 @@ export function createRouter({
       handleLine(buf.take(idx + 1))
     }
     if (buf.length) arm('flush', flushMs(), flushIdle)
-    else disarm('flush')
+    else {
+      disarm('flush')
+      lineEnded()
+    }
   }
   function flushIdle() {
     if (exp || mode !== 'normal' || !buf.length) return
     handleLine(buf.take(buf.length))
+    lineEnded()
+  }
+  function partialLine() {
+    return mode === 'normal' && !exp && buf.length > 0
+  }
+  function lineEnded() {
+    if (lineWaiters.length && !partialLine()) for (const w of lineWaiters.splice(0)) w()
   }
 
   // ---- expectations -------------------------------------------------------------------
@@ -607,6 +623,7 @@ export function createRouter({
     // Bytes received before the command was sent cannot belong to its reply.
     disarm('flush')
     if (buf.length) processDetached(buf.take(buf.length))
+    for (const w of lineWaiters.splice(0)) w()
     return new Promise((resolve) => {
       exp = {
         kind,
@@ -717,6 +734,7 @@ export function createRouter({
     junk = null
     lateTerminator = false
     for (const w of quietWaiters.splice(0)) w()
+    for (const w of lineWaiters.splice(0)) w()
   }
 
   /** Resolves once no dropped picture is streaming in any more (at the latest after maxMs). */
@@ -739,12 +757,36 @@ export function createRouter({
     })
   }
 
+  /**
+   * Resolves once no unterminated line waits in normal mode (its line end arrived, or the idle flush made it a
+   * scan), at the latest after maxMs. -> true when the line ended
+   */
+  function whenLineEnded(maxMs = 1000) {
+    if (!partialLine()) return Promise.resolve(true)
+    return new Promise((resolve) => {
+      let done = false
+      let timer = null
+      const finish = (ended) => {
+        if (done) return
+        done = true
+        if (timer !== null) clearTimer(timer)
+        resolve(ended)
+      }
+      lineWaiters.push(() => finish(true))
+      timer = setTimer(() => {
+        timer = null
+        finish(!partialLine())
+      }, maxMs)
+    })
+  }
+
   return {
     feed,
     expect,
     cancel,
     reset,
     whenQuiet,
+    whenLineEnded,
     get busy() {
       return !!exp
     },
@@ -753,6 +795,9 @@ export function createRouter({
     },
     get pending() {
       return buf.length
+    },
+    get partialLine() {
+      return partialLine()
     },
   }
 }

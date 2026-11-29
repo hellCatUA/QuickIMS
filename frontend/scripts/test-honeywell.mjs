@@ -327,6 +327,59 @@ test('router: idle flush without suffix, only after idleFlushMs', () => {
   assert.deepEqual(u.scans, ['X1', 'X2'])
 })
 
+test('router: partialLine / whenLineEnded - a scan still arriving ends before a command takes the line', async () => {
+  const t = makeRouter({ idleFlushMs: 100 })
+  assert.equal(t.r.partialLine, false)
+  assert.equal(await t.r.whenLineEnded(50), true, 'nothing waiting: at once')
+  // the rest of the scan (its CR) arrives
+  t.feed('LONG-SC')
+  assert.equal(t.r.partialLine, true)
+  let ended = null
+  t.r.whenLineEnded(1000).then((v) => (ended = v))
+  t.feed('AN-1')
+  await sleep(0)
+  assert.equal(ended, null, 'still arriving')
+  t.feed('\r')
+  await sleep(0)
+  assert.equal(ended, true)
+  assert.deepEqual(t.scans, ['LONG-SCAN-1'], 'one scan, not two')
+  assert.equal(t.r.partialLine, false)
+  // a scan without a suffix: it ends with the idle flush
+  t.feed('NOCR-1')
+  ended = null
+  t.r.whenLineEnded(1000).then((v) => (ended = v))
+  t.clock.advance(99)
+  await sleep(0)
+  assert.equal(ended, null)
+  t.clock.advance(1)
+  await sleep(0)
+  assert.equal(ended, true)
+  assert.deepEqual(t.scans, ['LONG-SCAN-1', 'NOCR-1'])
+  // bytes that never pause: the wait ends after maxMs (false), the line is still open
+  t.feed('ENDLESS')
+  ended = null
+  t.r.whenLineEnded(150).then((v) => (ended = v))
+  for (let i = 0; i < 3; i++) {
+    t.clock.advance(50)
+    t.feed('X')
+  }
+  await sleep(0)
+  assert.equal(ended, false)
+  // expect() still takes an open line as a line of its own (the device waits before it calls expect)
+  const p = t.r.expect({ kind: 'menu', firstTag: 'BEPLVL', timeoutMs: 500 })
+  assert.deepEqual(t.scans.at(-1), 'ENDLESSXXX')
+  t.feed('BEPLVL3\x06!')
+  assert.equal((await p).status, 'ok')
+  // a port that closes ends the wait as well
+  t.feed('UNPLUGGED')
+  ended = null
+  t.r.whenLineEnded(1000).then((v) => (ended = v))
+  t.r.reset()
+  await sleep(0)
+  assert.equal(ended, true)
+  assert.equal(t.r.partialLine, false)
+})
+
 test('router/decodeText: UTF-8, Windows-1252 fallback, forced encodings', () => {
   const t = makeRouter()
   t.feed(concatBytes(enc.encode('Müller € Привіт'), B('\r')))
@@ -1193,6 +1246,50 @@ test('device: commands are queued one at a time', async () => {
   assert.equal(fake.commands.at(-1).body, 'BEPLVL?')
   // unknown tag -> ENQ
   assert.equal((await hwMod.command('XYZABC1')).status, 'enq')
+})
+
+test('device: a command waits for a scan that is still arriving, so the scan is not cut in two', async () => {
+  const fake = await connect()
+  const { got, off } = captureScans()
+  try {
+    // a long code in two USB packets; QuickIMS sends a command between them
+    const before = fake.writes.length
+    hwMod.receiveBytes(B('LONG-QR-CODE-'))
+    const r = hwMod.command('BEPLVL?', { storage: '!' })
+    await sleep(15)
+    assert.equal(fake.writes.length, before, 'the command waits for the line end')
+    hwMod.receiveBytes(B('0123456789\r'))
+    const reply = await r
+    assert.equal(reply.status, 'ack')
+    assert.deepEqual(got, ['LONG-QR-CODE-0123456789'])
+    assert.equal(fake.writes.length, before + 1)
+    // a scan without a suffix: the command is sent after the idle flush made it a scan
+    hwSettings.idleFlushMs = 60
+    const t0 = Date.now()
+    hwMod.receiveBytes(B('NO-SUFFIX-1'))
+    assert.equal((await hwMod.command('BEPLVL?', { storage: '!' })).status, 'ack')
+    assert.ok(Date.now() - t0 >= 55, 'after the idle flush')
+    assert.deepEqual(got, ['LONG-QR-CODE-0123456789', 'NO-SUFFIX-1'])
+    // nothing open: no wait at all (the command goes out at once)
+    const w = fake.writes.length
+    const q = hwMod.command('BEPLVL?', { storage: '!' })
+    await sleep(0)
+    assert.equal(fake.writes.length, w + 1)
+    await q
+    // a photo canceled while a scan was still arriving: its command is never sent
+    hwMod.receiveBytes(B('PARTIAL'))
+    const n = fake.writes.length
+    const photo = hwMod.capturePhoto({ waitForTrigger: false, instandOff: false })
+    await sleep(5)
+    hwMod.cancelCapture()
+    hwMod.receiveBytes(B('-SCAN\r'))
+    assert.equal((await photo).cancelled, true)
+    assert.equal(fake.writes.length, n, 'no photo command')
+    assert.deepEqual(got.at(-1), 'PARTIAL-SCAN')
+  } finally {
+    off()
+    hwSettings.idleFlushMs = 100
+  }
 })
 
 test('device: readSettings groups >= 3 keys of a tag into one TAG? query', async () => {

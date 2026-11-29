@@ -32,6 +32,7 @@ const RESTORES_KEY = 'qims.honeywell.restores'
 const MAX_COMMAND = 180
 const PHOTO_STALL_MS = 4000 // a picture that stops arriving for this long is broken
 const PICTURE_DRAIN_MS = 15000 // a dropped picture may still stream in this long before a restore is sent
+const LINE_WAIT_MAX_MS = 2500 // longest wait for a scan that is still arriving before a command is sent
 
 function readStore(key, fallback) {
   try {
@@ -211,8 +212,9 @@ function short(bytes, max = 300) {
   return bytes.length > max ? `${visible(bytes.subarray(0, max))} … (${bytes.length} bytes)` : visible(bytes)
 }
 
-// Runs one command right away (callers hold the queue). kind: see replyKindOf() (the default).
-async function exec(body, { storage = '.', kind, timeoutMs, firstTag, prefix = true, idleMs, settleMs, stallMs, onProgress } = {}) {
+// Runs one command right away (callers hold the queue). kind: see replyKindOf() (the default). abortIf: checked
+// after a wait for a scan that was still arriving; true -> nothing is sent (status 'cancelled').
+async function exec(body, { storage = '.', kind, timeoutMs, firstTag, prefix = true, idleMs, settleMs, stallMs, onProgress, abortIf } = {}) {
   let text = String(body ?? '').trim()
   if (storage && text.endsWith(storage)) text = text.slice(0, -1) // typed with the storage character
   kind = kind || replyKindOf(text)
@@ -223,6 +225,13 @@ async function exec(body, { storage = '.', kind, timeoutMs, firstTag, prefix = t
   const normalMs = Number(hwSettings.commandTimeoutMs) || 1500
   const timeout = Number(timeoutMs ?? (kind === 'text' ? Math.max(3000, normalMs) : kind === 'image' ? Math.max(10000, normalMs) : normalMs)) || normalMs
   const items = kind === 'menu' ? expectedItems(text) : 0
+  // A scan whose line has not ended yet (still arriving in several USB packets, or without a suffix until the idle
+  // flush) would be cut in two by this command's reply window: let it end first. No wait otherwise.
+  if (router.partialLine) {
+    await router.whenLineEnded(Math.min(LINE_WAIT_MAX_MS, (Number(hwSettings.idleFlushMs) || 100) + 300))
+    if (!transport.connected()) return base
+    if (abortIf?.()) return { ...base, status: 'cancelled' }
+  }
   const pending = router.expect({ kind, storage, firstTag: tag, timeoutMs: timeout, idleMs, settleMs, stallMs, items, onProgress })
   hwLog('tx', visible(bytes), bytes)
   try {
@@ -858,6 +867,7 @@ export function capturePhoto(opts = {}) {
         timeoutMs,
         stallMs: PHOTO_STALL_MS, // a picture that is still arriving is not cut off at the time-out
         firstTag: 'IMGSNP',
+        abortIf: () => photoCancelled, // canceled while a scan was still arriving: the photo command is not sent
         onProgress: (n, info) => {
           hw.photo.received = n
           // more than stray bytes (an echo, a CR LF trailer): the picture itself is coming
