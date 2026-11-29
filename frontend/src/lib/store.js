@@ -2,15 +2,8 @@
 // Reference data is cached in IndexedDB so the app can start without a connection.
 import { reactive } from 'vue'
 import { get, setCsrf } from './api'
+import { isFramed } from './embedded'
 import { kvGet, kvSet } from './offline/idb'
-
-function detectEmbedded() {
-  try {
-    return window.self !== window.top
-  } catch {
-    return true
-  }
-}
 
 export const store = reactive({
   me: null,
@@ -24,7 +17,8 @@ export const store = reactive({
   printers: [],
   ready: false,
   fromCache: false,
-  embedded: detectEmbedded() || new URLSearchParams(location.search).has('embedded'),
+  // only inside a frame: a top-level tab opened at the External sites URL (?embedded=1) is a normal tab
+  embedded: isFramed(),
 })
 
 function apply(d) {

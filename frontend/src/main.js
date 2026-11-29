@@ -1,3 +1,4 @@
+import { bootDone } from './lib/bootguard' // first: a notice instead of a blank page if starting fails
 import { createApp } from 'vue'
 import App from './App.vue'
 import { router } from './router'
@@ -11,6 +12,7 @@ import { installHoneywell, installScannerFeedback } from './lib/scanner/honeywel
 import { loadQueue, startAutoSync } from './lib/offline/queue'
 import { loadIndexFromCache } from './lib/offline/codeindex'
 import { clearSession } from './lib/store'
+import { isSignedOut } from './lib/signin'
 
 applyTheme()
 installWedge()
@@ -26,13 +28,17 @@ setFallbackHandler(({ value }) => {
 })
 
 setUnauthorizedHandler(() => {
-  if (router.currentRoute.value.meta.public) return
+  // after Sign out the app is on its way to /login?manual=1: a late 401 must not replace that address
+  if (router.currentRoute.value.meta.public || isSignedOut()) return
   clearSession()
   router.push({ name: 'login', query: { next: router.currentRoute.value.fullPath } })
 })
 
+// /sw is /sw.js served without the file extension, so a reverse-proxy cache for *.js files (Nginx Proxy
+// Manager's "Cache Assets") never keeps an old service worker after an update.
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
-  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}))
+  window.addEventListener('load', () => navigator.serviceWorker.register('/sw').catch(() => {}))
 }
 
 createApp(App).use(router).mount('#app')
+bootDone()

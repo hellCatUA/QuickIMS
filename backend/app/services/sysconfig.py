@@ -7,6 +7,7 @@ read-only. Secrets are never returned by the API, only whether they are set.
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from dataclasses import dataclass
@@ -17,6 +18,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import Setting
+
+log = logging.getLogger("quickims")
 
 ROLES = ("viewer", "editor", "admin")
 
@@ -44,7 +47,9 @@ KEYS: dict[str, Key] = {
     "oidc_discovery_url": Key("str", ""),
     "oidc_client_id": Key("str", ""),
     "oidc_client_secret": Key("str", "", secret=True),
-    "oidc_scopes": Key("str", "openid profile email"),
+    # "groups": the Nextcloud OIDC app sends group IDs (roles from groups) only for this scope. With
+    # this default QuickIMS leaves it out for a provider whose discovery does not list it (auth/oidc.py).
+    "oidc_scopes": Key("str", "openid profile email groups"),
     "oidc_username_claim": Key("str", "preferred_username"),
     "oidc_groups_claim": Key("str", "groups"),
     "nc_client_id": Key("str", ""),
@@ -63,6 +68,15 @@ KEYS: dict[str, Key] = {
     "tracking_url_fedex": Key("str", "https://www.fedex.com/fedextrack/?trknbr={n}"),
     "tracking_url_dhl": Key("str", "https://www.dhl.com/global-en/home/tracking.html?tracking-id={n}&submit=1"),
     "setup_completed": Key("bool", False),
+}
+
+# One-time upgrades of values saved by earlier versions: marker row -> (key, old values). The First
+# Setup wizard of earlier versions saved the old OIDC default "openid profile email" (no "groups", so
+# Nextcloud groups never reached the roles) without the admin typing it. A saved value that is exactly
+# such an old default is removed once, so the current default applies; the marker row (outside "sys.",
+# which earlier versions ignore) makes sure a value saved later is kept as it is.
+UPGRADES: dict[str, tuple[str, tuple[str, ...]]] = {
+    "upgrade.oidc_scopes_groups": ("oidc_scopes", ("openid profile email",)),
 }
 
 PUBLIC_KEYS = (
@@ -137,8 +151,9 @@ class SystemConfig:
         return self["public_url"].lower().startswith("https://")
 
     def cookie_attrs(self, request_is_https: bool | None = None) -> dict[str, Any]:
-        # Secure cookies only for requests that really arrived over HTTPS (behind the proxy the
-        # scheme comes from X-Forwarded-Proto); a direct http:// test access still works.
+        # Secure cookies only for HTTPS requests (auth/sessions.py request_is_https: the scheme from
+        # the proxy, or a request addressed to the public https:// name); a direct http:// access to
+        # <server-ip>:<port> still works with plain SameSite=Lax cookies.
         https = bool(request_is_https) if request_is_https is not None else self.is_https
         samesite = self["cookie_samesite"]
         if samesite == "auto":
@@ -201,6 +216,7 @@ class ConfigStore:
         self._cache: SystemConfig | None = None
         self._loaded = 0.0
         self._lock = threading.Lock()
+        self._upgraded = False
 
     def invalidate(self) -> None:
         with self._lock:
@@ -217,7 +233,26 @@ class ConfigStore:
             self._loaded = time.monotonic()
         return cfg
 
+    def _upgrade(self, db: Session) -> None:
+        try:
+            for marker, (key, old_values) in UPGRADES.items():
+                if db.get(Setting, marker) is not None:
+                    continue
+                row = db.get(Setting, f"sys.{key}")
+                if row is not None and isinstance(row.value, str) and row.value.strip() in old_values:
+                    db.delete(row)
+                    log.info("Setting %s was %r, the default of an earlier version: now the default %r applies",
+                             key, row.value, KEYS[key].default)
+                db.add(Setting(key=marker, value=True))
+            db.commit()
+        except Exception as exc:  # e.g. a read-only database: start anyway, try again at the next start
+            db.rollback()
+            log.warning("Could not upgrade saved settings: %s", exc)
+
     def load(self, db: Session) -> SystemConfig:
+        if not self._upgraded:
+            self._upgrade(db)
+            self._upgraded = True
         rows = {
             s.key[4:]: s.value
             for s in db.scalars(select(Setting).where(Setting.key.like("sys.%")))

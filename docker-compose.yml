@@ -18,10 +18,21 @@ services:
       - "${BIND_ADDRESS:-127.0.0.1}:${PORT:-8000}:8000"
     volumes:
       - ./data:/data
+    # Every variable in .env reaches QuickIMS (LOG_LEVEL, SSO_CA_BUNDLE, OIDC_SCOPES, ... - see
+    # .env.example and docs/deployment.md). Needs Docker Compose 2.24 or later (docker compose version).
+    env_file:
+      - path: .env
+        required: false
     environment:
       TZ: ${TZ:-UTC}
       PUID: ${PUID:-1000}
       PGID: ${PGID:-1000}
+      # Paths inside the image: ./data is mounted at /data (a DATA_DIR in .env must not move it).
+      DATA_DIR: /data
+      STATIC_DIR: /app/static
+      # Reverse proxy addresses whose X-Forwarded-For / X-Forwarded-Proto QuickIMS trusts. Empty: the
+      # proxy hop - 127.0.0.1 and this container's networks (docs/deployment.md, Reverse proxy headers).
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-}
       # Optional: pin settings instead of editing them in the app (empty = set in the app).
       PUBLIC_URL: ${PUBLIC_URL:-}
       NEXTCLOUD_URL: ${NEXTCLOUD_URL:-}
@@ -34,13 +45,16 @@ services:
       # Recovery: creates/resets this local administrator at every start.
       ADMIN_USERNAME: ${ADMIN_USERNAME:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
-      # USB printer on this server (BIXOLON SRP "USB on the QuickIMS server"): numeric group(s)
-      # that may write to the device, comma-separated. Check on the host with
-      #   stat -c %g /dev/usb/lp0      (often 7 = lp)
-      # and uncomment `devices:` below as well.
-      # EXTRA_GIDS: "7"
-    # devices:
-    #   - "/dev/usb/lp0:/dev/usb/lp0"
+      # USB printer on this server (BIXOLON SRP "USB on the QuickIMS server"): uncomment
+      # USB_PRINTER and device_cgroup_rules below. QuickIMS then starts whether the printer is
+      # on or off and prints once it is switched on (docs/printing.md, USB on the QuickIMS server).
+      # USB_PRINTER: /dev/usb/lp0
+    # device_cgroup_rules:
+    #   - "c 180:0 rmw"      # /dev/usb/lp0 only (180:1 for lp1, ...)
+    # Not `devices: ["/dev/usb/lp0:/dev/usb/lp0"]`: with that, Docker refuses to start QuickIMS
+    # whenever the printer is off or unplugged ("error gathering device information while adding
+    # custom device"). If you use it anyway, also set EXTRA_GIDS to the device's group
+    # (stat -c %g /dev/usb/lp0, often 7 = lp).
     # If the container cannot reach Nextcloud by its public name (hairpin NAT, Tailscale
     # MagicDNS), point that name at the Docker host, where the reverse proxy listens:
     # extra_hosts:

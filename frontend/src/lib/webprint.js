@@ -38,6 +38,7 @@ const DENIED = "The browser blocks QuickIMS from this computer's local services.
 const DENIED_HINT = 'Open the site settings (the icon left of the address bar), allow local network / '
   + 'local device access for this site, reload the page and try again.'
 const MAYBE_PRINTED = 'Check the printer before printing again: the label may already have printed.'
+export const RELOAD_HINT = 'This printer was set up after this page was opened. Reload the page and try again.'
 
 // Final "Result" values: the string table of Web Print SDK for Windows V2.2.8 (Web Print SDK.exe), which
 // matches API ref 5-2-3 (success, error, printer open fail, printer paper empty, printer cover open,
@@ -110,20 +111,34 @@ export function resultInquiry(requestId, responseId, timeout = POLL_TIMEOUT_S) {
   return '{"RequestID":' + requestId + ',"ResponseID":' + JSON.stringify(String(responseId)) + ',"Timeout":' + timeout + '}'
 }
 
+// The SDK is a service on the computer that prints (API ref: http(s)://127.0.0.1:18080/WebPrintSDK/), and the
+// server puts each SDK printer's origin into the page's Content-Security-Policy, so only this computer's own
+// addresses are accepted - the same rule as backend/app/labels/escpos.py (_sdk_parts, SDK_HOSTS).
+const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]'])
+export const LOOPBACK_MESSAGE = 'Web Print SDK runs on the computer that prints: use 127.0.0.1 (or localhost) in its '
+  + 'address, for example ' + DEFAULT_SDK_URL
+
+function parseSdkUrl(url) {
+  const raw = String(url ?? '').trim() || DEFAULT_SDK_URL
+  const bad = { url: null, error: 'Enter the Web Print SDK address, for example ' + DEFAULT_SDK_URL }
+  let u
+  try { u = new URL(raw) } catch { return bad }
+  if ((u.protocol !== 'http:' && u.protocol !== 'https:') || u.search || u.hash || u.username || u.password) return bad
+  if (/[?#]/.test(raw)) return bad
+  if (!LOOPBACK.has(u.hostname)) return { url: null, error: LOOPBACK_MESSAGE }
+  if (u.pathname === '/' || u.pathname === '') u.pathname = '/WebPrintSDK/'
+  return { url: u.href.endsWith('/') ? u.href : u.href + '/', error: '' }
+}
+
 // '' when usable, else a message for the settings form. Blank means the default address.
 export function sdkUrlError(url) {
-  return normalizeSdkUrl(url) ? '' : 'Enter the Web Print SDK address, for example ' + DEFAULT_SDK_URL
+  return parseSdkUrl(url).error
 }
 
 // The base URL with a trailing slash (requests are base + logical name), or null when unusable.
 // A bare host:port gets the SDK's path /WebPrintSDK/ (bxlcommon.js localAddress).
 export function normalizeSdkUrl(url) {
-  const raw = String(url ?? '').trim() || DEFAULT_SDK_URL
-  let u
-  try { u = new URL(raw) } catch { return null }
-  if ((u.protocol !== 'http:' && u.protocol !== 'https:') || u.search || u.hash || u.username || u.password) return null
-  if (u.pathname === '/' || u.pathname === '') u.pathname = '/WebPrintSDK/'
-  return u.href.endsWith('/') ? u.href : u.href + '/'
+  return parseSdkUrl(url).url
 }
 
 function printerError(printer) {
@@ -341,11 +356,12 @@ async function post(ctx, url, body, printer) {
     return { ok: true, data }
   } catch {
     if (ctx.signal?.aborted) {
-      return fail('aborted', 'Cancelled.', { hint: 'The Web Print SDK may still print what it had already received.' })
+      return fail('aborted', 'Canceled.', { hint: 'The Web Print SDK may still print what it had already received.' })
     }
     if (!timedOut && await csp.blocked(ctx.base)) {
+      // The printer is always saved already (only saved printers can print); this page just predates it.
       return fail('reload', `This page does not allow connections to ${new URL(ctx.base).origin} yet.`, {
-        hint: 'Save the printer settings, reload the page and try again.',
+        hint: RELOAD_HINT,
       })
     }
     const permission = await ctx.permission()

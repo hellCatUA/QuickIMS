@@ -6,7 +6,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import Modal from './Modal.vue'
 import { blobOf } from '@/lib/api'
-import { printLabels, printerPlace, printsDirectly, rollFit } from '@/lib/printing'
+import { printLabels, printerPlace, printsDirectly, rollFit, rollLayout } from '@/lib/printing'
 import { device, devicePrinter, saveDevice, store } from '@/lib/store'
 import { toast } from '@/lib/ui'
 
@@ -25,17 +25,26 @@ const busy = ref(false)
 const previewUrl = ref('')
 const remember = ref(false)
 const problem = ref(null) // {message, hint, code} of the last failed print
+const promptHint = ref('') // Web Print SDK: the browser may ask for local network access (shown here, not as a toast)
 
 const printer = computed(() => store.printers.find((p) => p.id === printerId.value) || null)
 const direct = computed(() => printsDirectly(printer.value))
-const FIT_NOTE = { turned: ' · turned to fit', too_wide: ' · too wide for this printer' }
+const FIT_NOTE = { turned: ' · turned to fit', upright: ' · prints upright', too_wide: ' · too wide for this printer' }
 // The template the server will use when it is known here: the chosen one, else the printer's default. (Without
 // either, the item/location type decides; a label that does not fit is then refused with a clear message.)
 const effectiveTemplate = computed(() => {
   const id = templateId.value || printer.value?.default_template_id
   return (id && store.templates.find((t) => t.id === id)) || null
 })
-const fit = computed(() => rollFit(effectiveTemplate.value, printer.value))
+const layout = computed(() => rollLayout(effectiveTemplate.value, printer.value))
+const fit = computed(() => layout.value?.fit ?? null)
+// While a direct print runs: where it goes; a network printer that does not answer takes three tries.
+const progress = computed(() => {
+  const p = printer.value
+  if (!busy.value || !direct.value || !p) return ''
+  const slow = p.kind === 'escpos_tcp' || p.kind === 'zpl_tcp' ? ' If the printer does not answer, this takes up to about 20 seconds.' : ''
+  return `Sending to ${p.name} (${printerPlace(p)})…${slow}`
+})
 
 function initTemplate() {
   const pref = kind.value === 'location' ? device.templateLocation : device.templateItem
@@ -67,6 +76,7 @@ onBeforeUnmount(() => previewUrl.value && URL.revokeObjectURL(previewUrl.value))
 async function doPrint() {
   busy.value = true
   problem.value = null
+  promptHint.value = ''
   try {
     if (remember.value) {
       device.printerId = printer.value?.id ?? null
@@ -74,7 +84,10 @@ async function doPrint() {
       else device.templateItem = templateId.value
       saveDevice()
     }
-    const r = await printLabels({ printer: printer.value, targets: props.targets, template_id: templateId.value, copies: copies.value })
+    const r = await printLabels({
+      printer: printer.value, targets: props.targets, template_id: templateId.value, copies: copies.value,
+      onPrompt: (hint) => (promptHint.value = hint),
+    })
     if (!r.pdf) toast(r.message, 'ok')
     emit('printed')
     emit('close')
@@ -82,6 +95,7 @@ async function doPrint() {
     problem.value = { message: e.message, hint: e.hint || '', code: e.code || '' }
   } finally {
     busy.value = false
+    promptHint.value = ''
   }
 }
 const reload = () => location.reload()
@@ -116,8 +130,12 @@ const reload = () => location.reload()
         <label class="check"><input v-model="remember" type="checkbox" /> Use as default on this device</label>
       </div>
     </div>
-    <p v-if="fit === 'turned'" class="small muted">The label is wider than the printer's {{ printer.options.paper_mm }} mm roll prints, so it is turned 90° to fit.</p>
-    <div v-if="fit === 'too_wide'" class="notice warn small"><Icon name="alert-outline" size="sm" /><div>This template is wider than {{ printer.name }} can print on its {{ printer.options.paper_mm }} mm roll. Choose a narrower template (for example one of the 40 mm roll templates).</div></div>
+    <p v-if="fit === 'turned'" class="small muted" data-testid="print-fit-note">The label is wider than the {{ layout.printableMm }} mm the printer prints on its {{ layout.paperMm }} mm roll, so it is printed turned by {{ layout.rotation }}° to fit.</p>
+    <p v-else-if="fit === 'upright'" class="small muted" data-testid="print-fit-note">This label fits the {{ layout.paperMm }} mm roll as designed, so it prints upright: the printer's Rotate setting ({{ layout.rotate }}°) would make it too wide.</p>
+    <div v-if="fit === 'too_wide'" class="notice warn small" data-testid="print-fit-note"><Icon name="alert-outline" size="sm" />
+      <div v-if="layout.sideways">The printer's Rotate setting ({{ layout.rotate }}°) turns this template sideways, so it is too wide for the {{ layout.paperMm }} mm roll. An administrator can turn on "Rotate labels that are too wide" or set Rotate to 0° under Administration → Printers.</div>
+      <div v-else>This template is wider than {{ printer.name }} can print on its {{ layout.paperMm }} mm roll. Choose a narrower template (for example one of the 40 mm roll templates).</div>
+    </div>
     <p v-if="targets.length > 1" class="small muted">{{ targets.length }} labels will be printed.</p>
     <div v-if="problem" class="notice error small" data-testid="print-error">
       <Icon name="alert-circle" size="sm" />
@@ -127,10 +145,12 @@ const reload = () => location.reload()
         <button v-if="problem.code === 'reload'" class="btn small mt" type="button" @click="reload">Reload page</button>
       </div>
     </div>
+    <p v-if="busy && (progress || promptHint)" class="small muted mb0" data-testid="print-progress">{{ promptHint || progress }}</p>
     <template #footer>
       <button class="btn" type="button" @click="emit('close')">Cancel</button>
       <button class="btn primary" type="button" :disabled="busy" data-testid="print-submit" @click="doPrint">
-        <Icon name="printer" size="sm" /> {{ direct ? 'Print' : 'Open PDF' }}
+        <Icon :name="busy ? 'sync' : 'printer'" size="sm" :class="{ spin: busy }" />
+        {{ busy ? (direct ? 'Printing…' : 'Opening PDF…') : direct ? 'Print' : 'Open PDF' }}
       </button>
     </template>
   </Modal>

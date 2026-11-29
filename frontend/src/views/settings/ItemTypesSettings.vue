@@ -90,7 +90,7 @@ const example = computed(() => {
       <div class="form-grid three">
         <div class="field"><label>Name</label><input v-model="edit.name" autofocus /></div>
         <div class="field"><label>Icon</label><IconPicker v-model="edit.icon" :color="edit.color" /></div>
-        <div class="field"><label>Colour</label><input v-model="edit.color" type="color" class="color-input" /></div>
+        <div class="field"><label>Color</label><input v-model="edit.color" type="color" class="color-input" /></div>
         <div class="field"><label>Category</label>
           <select v-model="edit.category_id"><option :value="null">—</option><option v-for="c in store.categories" :key="c.id" :value="c.id">{{ categoryPath(c.id) }}</option></select>
         </div>

@@ -84,6 +84,13 @@ async function api(page, method, url, body) {
   await shot(page, '01-setup-admin')
   await page.click('button:has-text("Create and continue")')
   await page.waitForSelector('text=Addresses')
+  // Opened at http://<ip>:<port>: the wizard proposes no QuickIMS address and says why (an https:// name)
+  const address = page.locator('[data-testid=setup-public-url]')
+  if (!(await address.inputValue())) {
+    if (!(await page.locator('[data-testid=setup-opened-at]').count())) fail('no notice about the http:// or IP address')
+    await address.fill(BASE)
+    if (/^http:/.test(BASE) && !(await page.locator('[data-testid=setup-url-not-https-name]').count())) fail('no warning for an http:// address')
+  }
   await page.fill('input[placeholder="https://cloud.example.com"]', 'https://cloud.example.com')
   await page.click('button:has-text("Save and continue")')
   await page.waitForSelector('text=Sign-in with Nextcloud')

@@ -1,5 +1,6 @@
 // node scripts/test-webprint.mjs - tests of src/lib/webprint.js (BIXOLON Web Print SDK client) against a
-// fake Web Print SDK: a Node HTTP server on 127.0.0.1 (a free port in 8850-8899) that speaks the protocol of
+// fake Web Print SDK: a Node HTTP server on 127.0.0.1 (a free port in 8850-8899, or in PORTS=from-to, e.g.
+// PORTS=9205-9209 when other test servers run on this machine) that speaks the protocol of
 // BIXOLON's official sample JS (bxlcommon.js requestPrint/checkResult, bxlpos.js getPosData): POST
 // /WebPrintSDK/<logical name> with {"id":n,"functions":{"func0":{..}}}, "ready"/"progress" answers, POST
 // .../checkStatus polling with {"RequestID":n,"ResponseID":"..","Timeout":30}, 404 for unknown printers and the
@@ -14,6 +15,7 @@ import { fileURLToPath } from 'node:url'
 import * as wp from '../src/lib/webprint.js'
 
 const FORM = 'application/x-www-form-urlencoded'
+const [PORT_LO, PORT_HI] = (process.env.PORTS || '8850-8899').split('-').map(Number)
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const fast = { pollDelaysMs: [5, 10] }
 
@@ -181,7 +183,7 @@ function createFakeSdk() {
   return sdk
 }
 
-async function listenInRange(server, from = 8850, to = 8899) {
+async function listenInRange(server, from = PORT_LO, to = PORT_HI) {
   const step = from <= to ? 1 : -1
   for (let port = from; step > 0 ? port <= to : port >= to; port += step) {
     const ok = await new Promise((resolve) => {
@@ -193,7 +195,7 @@ async function listenInRange(server, from = 8850, to = 8899) {
     })
     if (ok) return port
   }
-  throw new Error('no free port in 8850-8899')
+  throw new Error(`no free port in ${from}-${to}`)
 }
 const close = (server) => new Promise((resolve) => { server.closeAllConnections?.(); server.close(() => resolve()) })
 
@@ -215,7 +217,17 @@ test('helpers reproduce the official strings', () => {
   assert.equal(wp.normalizeSdkUrl(' https://127.0.0.1:18080/WebPrintSDK '), 'https://127.0.0.1:18080/WebPrintSDK/')
   assert.equal(wp.normalizeSdkUrl('ftp://127.0.0.1/'), null)
   assert.equal(wp.normalizeSdkUrl('http://127.0.0.1:18080/WebPrintSDK/?x=1'), null)
+  assert.equal(wp.normalizeSdkUrl('http://127.0.0.1:18080/WebPrintSDK/?'), null)
   assert.equal(wp.sdkUrlError('nonsense'), 'Enter the Web Print SDK address, for example http://127.0.0.1:18080/WebPrintSDK/')
+  // only this computer (the server puts the origin into every page's CSP; backend escpos._sdk_parts)
+  assert.equal(wp.normalizeSdkUrl('http://localhost:18080'), 'http://localhost:18080/WebPrintSDK/')
+  assert.equal(wp.normalizeSdkUrl('http://[::1]:18080/WebPrintSDK/'), 'http://[::1]:18080/WebPrintSDK/')
+  for (const remote of ['http://192.168.1.10:18080/WebPrintSDK/', 'https://evil.example.com/x/', 'http://127.0.0.1.example.com/']) {
+    assert.equal(wp.normalizeSdkUrl(remote), null, remote)
+    assert.equal(wp.sdkUrlError(remote), wp.LOOPBACK_MESSAGE, remote)
+  }
+  assert.match(wp.LOOPBACK_MESSAGE, /use 127\.0\.0\.1 \(or localhost\)/)
+  assert.equal(wp.sdkUrlError('http://127.0.0.1:18080/WebPrintSDK/'), '')
   assert.equal(wp.describeResult('printer cover open').code, 'printer')
   assert.equal(wp.describeResult('something new').message, 'Web Print SDK error: something new.')
   assert.equal(wp.describeResult('not found match device', 'P1').message, 'Printer "P1" not found in Web Print SDK.')
@@ -572,6 +584,10 @@ async function browserTests() {
       const blocked = await tab.evaluate((u) => window.wp.webprintStatus({ url: u, printer: 'Printer1' }), url)
       assert.equal(blocked.code, 'reload', JSON.stringify(blocked))
       assert.equal(blocked.message, `This page does not allow connections to ${new URL(url).origin} yet.`)
+      // also shown to editors in the print dialog: the printer is saved already, only the reload helps
+      assert.equal(blocked.hint, wp.RELOAD_HINT)
+      assert.match(blocked.hint, /Reload the page/)
+      assert.doesNotMatch(blocked.hint, /save/i)
       assert.equal(sdk.requests.length, 0)
       const avail = await tab.evaluate((u) => window.wp.webprintAvailable({ url: u }), url)
       assert.equal(avail.code, 'reload')
@@ -625,7 +641,7 @@ async function browserTests() {
 const port = await listenInRange(sdk.server)
 url = `http://127.0.0.1:${port}/WebPrintSDK/`
 const spare = http.createServer()
-const deadPort = await listenInRange(spare, 8899, port + 1) // from the top: the other servers take low ports
+const deadPort = await listenInRange(spare, PORT_HI, port + 1) // from the top: the other servers take low ports
 await close(spare) // nothing listens there now
 deadUrl = `http://127.0.0.1:${deadPort}/WebPrintSDK/`
 

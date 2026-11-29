@@ -16,6 +16,7 @@ import { lookupCode } from '@/lib/lookup'
 import { submitOp } from '@/lib/offline/queue'
 import { onScan } from '@/lib/scanner/bus'
 import { can, categoryPath, find, store } from '@/lib/store'
+import { writeLocalJSON } from '@/lib/storage'
 import { confirmDialog, downloadBlob, feedback, fmtDate, toast } from '@/lib/ui'
 
 const KEY = 'qims.freemode'
@@ -36,7 +37,7 @@ function load() {
     return []
   }
 }
-watch(rows, (v) => localStorage.setItem(KEY, JSON.stringify(v)), { deep: true })
+watch(rows, (v) => writeLocalJSON(KEY, v), { deep: true })
 
 function describe(res) {
   const m = res.matches?.[0]

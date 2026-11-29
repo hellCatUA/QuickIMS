@@ -15,6 +15,7 @@ import { lookupCode } from '@/lib/lookup'
 import { printLabels, printsDirectly, toastPrintError } from '@/lib/printing'
 import { onScan } from '@/lib/scanner/bus'
 import { devicePrinter, find, itemFields, store } from '@/lib/store'
+import { readLocal } from '@/lib/storage'
 import { detectTracking } from '@/lib/tracking'
 import { feedback, toast } from '@/lib/ui'
 import OpLog from './OpLog.vue'
@@ -47,7 +48,7 @@ const needLocation = computed(() => o.value.location.mode === 'ask')
 
 const lastTypeKey = `qims.receive.type.${props.wf.id}`
 onMounted(async () => {
-  const remembered = Number(localStorage.getItem(lastTypeKey))
+  const remembered = Number(readLocal(lastTypeKey))
   typeId.value = types.value.find((t) => t.id === remembered)?.id || types.value[0]?.id || null
   if (o.value.location.mode === 'fixed' && o.value.location.location_id) {
     try {

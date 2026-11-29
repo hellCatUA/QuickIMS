@@ -1,7 +1,7 @@
 // Operation queue. Every workflow action goes through here: it is stored on the device first,
 // sent immediately when the server is reachable, and retried later when it is not. Each
 // operation has a UUID, so the server never applies it twice.
-import { reactive } from 'vue'
+import { reactive, watch } from 'vue'
 import { api, net } from '../api'
 import { uuid } from '../ui'
 import { noteEntity } from './codeindex'
@@ -149,6 +149,8 @@ export async function discardOp(id) {
 
 export function startAutoSync() {
   window.addEventListener('online', () => flush())
+  // back from "server unreachable" (QuickIMS restarted behind the proxy): send what waits right away
+  watch(() => net.online, (on) => on && queue.pending && flush())
   setInterval(() => {
     if (queue.pending && net.online) flush()
   }, 30000)

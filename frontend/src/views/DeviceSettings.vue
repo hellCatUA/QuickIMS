@@ -9,11 +9,12 @@ import { hw } from '@/lib/scanner/honeywell'
 import { connectSerial, disconnectSerial, serial, serialAllowedHere } from '@/lib/scanner/serial'
 import { ALL_FORMATS, resetScanSettings, scanSettings } from '@/lib/scanner/settings'
 import { device, saveDevice, store } from '@/lib/store'
+import { writeLocalJSON } from '@/lib/storage'
 import { detectTracking } from '@/lib/tracking'
 import { applyTheme, feedback, feedbackSettings, fmtDate, theme, toast, toastError } from '@/lib/ui'
 
 const fb = reactive(feedbackSettings())
-watch(fb, (v) => localStorage.setItem('qims.feedback', JSON.stringify(v)), { deep: true })
+watch(fb, (v) => writeLocalJSON('qims.feedback', v), { deep: true })
 const pw = reactive({ current: '', next: '' })
 const serialOk = computed(() => serial.supported && serialAllowedHere())
 // State of the Honeywell layer on top of the serial port (lib/scanner/honeywell).

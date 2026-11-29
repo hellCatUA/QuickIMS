@@ -13,12 +13,13 @@ import { lookupCode, resolveOne } from '@/lib/lookup'
 import { submitOp } from '@/lib/offline/queue'
 import { onScan } from '@/lib/scanner/bus'
 import { can, store } from '@/lib/store'
+import { readLocal, writeLocal } from '@/lib/storage'
 import { feedback, toast, toastError } from '@/lib/ui'
 
 const route = useRoute()
 const router = useRouter()
 const manual = ref('')
-const camera = ref(localStorage.getItem('qims.scan.camera') === '1')
+const camera = ref(readLocal('qims.scan.camera') === '1')
 const results = ref([])
 const busy = ref(false)
 const resultBox = ref(null)
@@ -31,7 +32,7 @@ const pickParent = ref(false)
 const moveItem = ref(null)
 const printTargets = ref(null)
 
-watch(camera, (v) => localStorage.setItem('qims.scan.camera', v ? '1' : '0'))
+watch(camera, (v) => writeLocal('qims.scan.camera', v ? '1' : '0'))
 
 async function handle(value) {
   busy.value = true
