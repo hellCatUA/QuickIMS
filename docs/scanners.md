@@ -82,9 +82,9 @@ In *USB Serial* mode the scanner is a COM port. QuickIMS reads it with Web Seria
 with the serial menu commands of the User Guide (chapter 11, p. 239-243). Everything is on the
 **Scanner** page (`/me/scanner`): sidebar → *You* → *Scanner* (in a narrow window: *More* →
 *Scanner settings*), the *Scanner settings* button under *This device*, or the scanner indicator in
-the top bar. The menu entry only appears in browsers that have Web Serial. While a COM scanner is
-connected, the top-bar dot shows its state: green *Ready*, amber *Checking…* or *Connected — no
-replies to commands*, red *Error*.
+the top bar. The menu entry appears in browsers that have Web Serial, and at a plain `http://` address,
+where the page explains that Web Serial needs HTTPS. While a COM scanner is connected, the top-bar dot
+shows its state: green *Ready*, amber *Checking…* or *Connected — no replies to commands*, red *Error*.
 
 ### Set up
 
@@ -94,29 +94,102 @@ replies to commands*, red *Error*.
    USB Serial barcode either with an older Honeywell serial driver, or no driver installed, you may
    no longer be able to scan barcodes" (p. 12). If that happens, uninstall the old driver and
    install the latest one, or delete the device entry in Device Manager (p. 12). macOS uses its
-   class driver automatically (p. 11). Linux: `cdc_acm` (`/dev/ttyACM*`); your user needs access to
-   the device, usually through the `dialout` group.
+   class driver automatically (p. 11). Linux: `cdc_acm` (`/dev/ttyACM*`); on a new installation
+   your user is usually not allowed to open it yet - see [Linux](#linux-access-to-the-serial-port).
 2. **Scan the *USB Serial* code** in the User Guide (p. 12). "No extra configuration (e.g., baud
    rate) is necessary."
 3. **Open QuickIMS in Chrome or Edge** on that computer, at its HTTPS address, **in its own tab** or
-   window - not inside Nextcloud (inside the frame the page offers *Open QuickIMS in a new tab*).
-4. **Scanner → Connect…** and pick the scanner's port. The browser normally remembers the
-   permission: with *Reconnect automatically* (on by default) QuickIMS connects by itself when it is
-   opened or when the scanner is plugged in. If the port chooser appears again, pick the scanner
-   again.
+   window - not inside Nextcloud (inside the frame the page offers *Open QuickIMS in a new tab*). At
+   a plain `http://` address (other than `http://localhost`) the browser hides Web Serial.
+4. **Scanner → Connect…** and pick the scanner's port. The list shows Honeywell devices only (USB
+   vendor ids 0x0C2E and 0x0536); *Show all ports…* on the Connection tab lists every serial port,
+   for a scanner of another brand. QuickIMS remembers which port you picked (its USB ids, in this
+   browser) and opens that one again - not another serial device the browser also allowed. The
+   browser normally remembers the permission: with *Reconnect automatically* (on by default)
+   QuickIMS connects by itself when it is opened or when the scanner is plugged in. If the port
+   chooser appears again, pick the scanner again. *Choose another port…* (next to the port, at the
+   top of the page and under *This device*) picks again; *Forget this port* closes it and takes back
+   the browser's permission.
 5. The status should turn **Ready**: on connect QuickIMS asks the scanner for its volume, then reads
-   its model, serial number, firmware and sound settings. *Check connection* (Connection tab)
+   its model, serial number, firmware and sound settings, and then its USB Serial options *ACK/NAK
+   mode* and *CTS/RTS emulation* (p. 12). With ACK/NAK mode on, the top of the Scanner page, *This
+   device* and the top-bar indicator warn, with *Turn off*. *Check connection* (Connection tab)
    repeats the check and shows how fast the scanner answered.
 6. **Prepare scanner for QuickIMS** (Connection tab): saves a CR suffix after every scan (*Add CR
    Suffix All Symbologies*, p. 125). It replaces any other suffix.
 7. Recommended: run the tests on the **Lab** tab once (see [Lab](#lab)).
 
-The Connection tab shows these steps as a checklist, troubleshooting tips, the scans received while
-the page is open (they do not open the scan page there), the scanner's *ACK/NAK mode* and *CTS/RTS
-emulation* (both off from the factory, p. 12) and QuickIMS's own options for this browser:
+The Connection tab shows these steps as a checklist, troubleshooting tips, the port (with *Show all
+ports…*), the scans received while the page is open (they do not open the scan page there), the
+scanner's *ACK/NAK mode* and *CTS/RTS emulation* (both off from the factory, p. 12) and QuickIMS's own
+options for this browser:
 reconnect automatically, ask the scanner for its settings on connect, a trigger button in scan
 fields, the text encoding of scans, how long a scan without CR may pause before it counts as
 complete (100 ms) and how long to wait for an answer to a command (1500 ms).
+
+### Linux: access to the serial port
+
+The scanner shows up as `/dev/ttyACM0` (driver `cdc_acm`; a second such device is `/dev/ttyACM1`).
+`ls -l /dev/serial/by-id/` shows which one it is: its name contains `Honeywell`. Chrome reports the
+same error, "Failed to open serial port.", when your user may not open the port and when another
+program has it open, so QuickIMS lists the causes in this order:
+
+1. **Access rights** - the usual cause on a new installation. Serial ports belong to the group
+   `dialout` (Debian, Ubuntu), and the user that runs Chrome must be in it. The port's owner and
+   group:
+
+   ```bash
+   ls -l /dev/ttyACM0
+   ```
+
+   The groups of your current login (`dialout` must be among them):
+
+   ```bash
+   id
+   ```
+
+   Add your user to the group:
+
+   ```bash
+   sudo usermod -aG dialout "$USER"
+   ```
+
+   Then **log out and back in** (or restart the computer): the new group only applies to a new
+   login, and `id` does not list it before. Then press *Connect*.
+2. **Another program or tab has the port open** - a serial terminal, a second browser, another
+   QuickIMS tab or window. The program that has it open (`fuser` is in the `psmisc` package):
+
+   ```bash
+   sudo fuser -v /dev/ttyACM0
+   ```
+
+   Close it and press *Connect*.
+3. **ModemManager** may check a new serial port with modem commands for a few seconds after it
+   appears, so the port can be busy right after plugging in: wait and press *Connect* again. If it
+   happens every time, a udev rule makes ModemManager leave Honeywell devices (USB vendor id `0c2e`)
+   alone. This rule is advice from research; it was not tested with the 1960g.
+
+   ```bash
+   echo 'SUBSYSTEM=="tty", ATTRS{idVendor}=="0c2e", ENV{ID_MM_DEVICE_IGNORE}="1"' | sudo tee /etc/udev/rules.d/99-honeywell-scanner.rules
+   ```
+
+   ```bash
+   sudo udevadm control --reload-rules
+   ```
+
+   Then unplug the scanner and plug it in again.
+4. **Chromium installed as a snap** (Ubuntu's `chromium`) needs access to USB devices, then a
+   restart of Chromium:
+
+   ```bash
+   sudo snap connect chromium:raw-usb
+   ```
+
+   Google Chrome installed from its `.deb` package does not need this.
+5. `about://device-log` in Chrome or Edge shows the exact error the system reported when a port
+   does not open.
+
+The Connection tab has the same tips (*Troubleshooting*), with copy buttons for the commands.
 
 ### How changes reach the scanner
 
@@ -345,17 +418,30 @@ your real one.
   Scan the *USB Serial* code again (p. 12) - the scanner may be in another serial mode. On Windows,
   check the Honeywell driver. Scanners of other brands do not understand Honeywell commands (they
   still scan). Then press *Check connection*.
-- **"Could not open the port":** another program or browser tab uses it. Close it and press
-  *Connect* again.
-- **The scanner is not in the port list:** it is still in keyboard mode, or (Windows) the driver is
-  missing.
-- **Wrong device:** QuickIMS connects to the first serial port the browser has already allowed.
-  Unplug the other device or remove its permission in the browser's site settings for QuickIMS, then
-  press *Connect*.
+- **"Could not open the serial port":** the notice at the top of the Scanner page (and under *This
+  device*) lists the likely causes for the computer's system, with the browser's own message. Linux:
+  usually your user is not in the group `dialout` - see [Linux](#linux-access-to-the-serial-port).
+  Everywhere: another program or browser tab (also another QuickIMS tab) has the port open - close
+  it and press *Connect*. Windows: the Honeywell USB serial driver.
+- **"Not available over plain http://":** the browser hides Web Serial at addresses without HTTPS
+  (`http://localhost` excepted). Open QuickIMS at its `https://` address.
+- **The scanner is not in the port list:** *Connect…* and *Choose another port…* list Honeywell
+  devices only; *Show all ports…* (Connection tab, and the notice after the list was closed without
+  a pick) lists every serial port. In no list at all, the scanner is still in keyboard mode, or
+  (Windows) the driver is missing.
+- **Wrong device** (*Connected — no replies to commands*, and the port shown is not the scanner):
+  QuickIMS opens the port picked last, else a Honeywell one. *Choose another port…* (top of the
+  Scanner page, the "no replies" notice, or *This device*) picks again; *Forget this port* closes it
+  and takes back the browser's permission for it.
+- **Linux, the port is busy for a few seconds after plugging in:** ModemManager - see
+  [Linux](#linux-access-to-the-serial-port). **Chromium as a snap:** `sudo snap connect
+  chromium:raw-usb` (not needed for Google Chrome from its `.deb` package).
 - **Scans are split or joined:** the scanner sends no suffix - *Prepare scanner for QuickIMS*.
-- **Scans stop or repeat:** *ACK/NAK mode* is on - Connection tab → *Turn off*.
+- **Scans stop or repeat:** *ACK/NAK mode* is on - the warning at the top of the Scanner page →
+  *Turn off*.
 - **Odd characters in scans:** change *Text encoding of scans* (Connection tab).
-- `about://device-log` in Chrome or Edge lists serial devices and errors.
+- `about://device-log` in Chrome or Edge lists serial devices and the exact error when a port does
+  not open.
 - **Managed computers:** the Chrome policy `SerialAllowUsbDevicesForUrls` (Chrome 94+) allows USB
   serial devices for a site without asking, e.g.
   `[{"devices":[{"vendor_id":3118}],"urls":["https://inventory.example.com"]}]` - 3118 is the USB
