@@ -13,7 +13,7 @@ import { ALL_FORMATS, resetScanSettings, scanSettings } from '@/lib/scanner/sett
 import { device, saveDevice, store } from '@/lib/store'
 import { writeLocalJSON } from '@/lib/storage'
 import { detectTracking } from '@/lib/tracking'
-import { applyTheme, feedback, feedbackSettings, fmtDate, theme, toast, toastError } from '@/lib/ui'
+import { applyTheme, feedback, feedbackSettings, fmtDate, testComputerSound, theme, toast, toastError } from '@/lib/ui'
 
 const fb = reactive(feedbackSettings())
 watch(fb, (v) => writeLocalJSON('qims.feedback', v), { deep: true })
@@ -34,9 +34,10 @@ const comIdentity = computed(() => {
   return id ? [id.model, id.serialNumber && `S/N ${id.serialNumber}`, id.firmware].filter(Boolean).join(' · ') : ''
 })
 
-// Show raw scans here instead of opening the scan page.
+// Show raw scans here instead of opening the scan page. The read sound knows the source: a code the COM scanner read
+// itself is confirmed by its own beep in the scanner modes, any other by the computer.
 let off = null
-onMounted(() => (off = onScan(() => feedback.read(), { allowRepeat: true })))
+onMounted(() => (off = onScan(({ source }) => feedback.read(source), { allowRepeat: true })))
 onBeforeUnmount(() => off?.())
 
 function visible(s) {
@@ -177,8 +178,8 @@ const testSound = ref('ok')
         <div class="field" style="justify-content: flex-end"><label class="check"><input v-model="fb.vibrate" type="checkbox" /> Vibrate (Android; not iPhone, not inside frames)</label></div>
       </div>
       <div class="btn-row">
-        <select v-model="testSound" style="width: auto"><option value="ok">Success</option><option value="warn">Warning</option><option value="error">Error</option><option value="read">Read</option></select>
-        <button class="btn small" type="button" @click="feedback[testSound]()"><Icon name="volume-high" size="sm" /> Test</button>
+        <select v-model="testSound" style="width: auto" aria-label="Sound to test" data-testid="device-feedback-test-kind"><option value="ok">Success</option><option value="warn">Warning</option><option value="error">Error</option><option value="read">Read</option></select>
+        <button class="btn small" type="button" data-testid="device-feedback-test" @click="testComputerSound(testSound)"><Icon name="volume-high" size="sm" /> Test</button>
         <button class="btn small ghost" type="button" @click="resetScanSettings()">Reset scanner settings</button>
       </div>
     </div>

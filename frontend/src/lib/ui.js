@@ -122,15 +122,30 @@ export function playTone(freq, ms, when = 0, type = 'square', gain = 0.06) {
 // Optional router for scan feedback (e.g. beeps on a serial scanner): fn(kind, source) -> { computer }.
 // It runs before the Sounds level below: that level (This device -> Feedback) is for the computer speaker only.
 let soundRouter = null
+let unrouted = false // testComputerSound(): the computer plays, whatever the router says
 export function setSoundRouter(fn) {
   soundRouter = typeof fn === 'function' ? fn : null
 }
 function computerSound(kind, source = '') {
-  if (!soundRouter) return true
+  if (!soundRouter || unrouted) return true
   try {
     return soundRouter(kind, source)?.computer !== false
   } catch {
     return true
+  }
+}
+
+/**
+ * The computer sound of an event ('ok', 'warn', 'error', 'read') at the level This device → Computer sounds sets, also
+ * where the scanner plays QuickIMS confirmations instead (the Test button of that card).
+ */
+export function testComputerSound(kind) {
+  if (typeof feedback[kind] !== 'function' || kind === 'flash') return
+  unrouted = true
+  try {
+    feedback[kind]()
+  } finally {
+    unrouted = false
   }
 }
 
@@ -148,7 +163,7 @@ function vibrate(pattern) {
   }
 }
 export const feedback = {
-  /** A code was read. source: 'camera', 'wedge', 'serial'… ('' = not known), for the sound router. */
+  /** A code was read. source: 'serial', 'keyboard', 'camera', 'manual' (the scan bus names; '' = not known), for the sound router. */
   read(source = '') {
     if (computerSound('read', source) && feedbackSettings().sound === 'all') tone(2600, 70, 0, 'square', 0.05)
     vibrate(40)

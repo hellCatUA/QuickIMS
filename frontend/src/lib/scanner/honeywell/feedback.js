@@ -26,7 +26,8 @@ export function feedbackPattern(kind) {
  * computer plays the confirmation instead of nobody, and while it is not known yet (not read from
  * the scanner) both play. A read by something else (the camera, a keyboard-mode scanner) is
  * confirmed on the computer as in "Computer speaker only": the COM scanner read nothing.
- * source: where the scan came from ('serial', 'camera', 'wedge', 'manual'; '' = not known).
+ * source: where the scan came from ('serial', 'keyboard', 'camera', 'manual' as on the scan bus; '' = not known, taken
+ * as the COM scanner's). Callers pass the source of the scan they confirm.
  */
 export function routeFeedback(kind, source = '') {
   const fb = hwSettings.feedback

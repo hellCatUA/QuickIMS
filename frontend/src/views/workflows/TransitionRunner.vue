@@ -73,7 +73,7 @@ function start() {
   step.value = 'scan'
 }
 
-async function onScanned({ value }) {
+async function onScanned({ value, source = 'manual' }) {
   message.value = ''
   if (step.value === 'setup') {
     const res = await lookupCode(value).catch(() => null)
@@ -121,7 +121,7 @@ async function onScanned({ value }) {
   if (itemPrompts.value.length) {
     pending.value = { ref: ref_, label }
     itemValues.value = defaultsFor(itemPrompts.value)
-    return feedback.read()
+    return feedback.read(source)
   }
   submit(ref_, label, {})
 }
@@ -149,8 +149,9 @@ function confirmItem() {
   pending.value = null
   submit(p.ref, p.label, itemValues.value)
 }
-function typed(v) {
-  if (v.trim()) onScanned({ value: v.trim() })
+// v: the field's text; source: where a scan came from ('keyboard', 'camera', 'serial'), none for Enter (typed)
+function typed(v, source = 'manual') {
+  if (v.trim()) onScanned({ value: v.trim(), source })
   manual.value = ''
 }
 </script>

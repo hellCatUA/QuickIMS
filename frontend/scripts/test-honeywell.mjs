@@ -1712,7 +1712,7 @@ test('feedback: ui.feedback routes to BEL in scanner/both modes, computer otherw
   hwSettings.feedback.mode = 'scanner'
   assert.deepEqual(hwMod.routeFeedback('read'), { computer: false }, 'read pattern 0: no BEL, no computer tone')
   assert.deepEqual(hwMod.routeFeedback('read', 'serial'), { computer: false }, 'the scanner itself read it')
-  for (const src of ['camera', 'wedge', 'manual']) assert.deepEqual(hwMod.routeFeedback('read', src), { computer: true }, `${src}: the computer confirms the read`)
+  for (const src of ['camera', 'keyboard', 'manual']) assert.deepEqual(hwMod.routeFeedback('read', src), { computer: true }, `${src}: the computer confirms the read`)
   hwSettings.feedback.patterns.read = 1
   assert.deepEqual(hwMod.routeFeedback('read', 'camera'), { computer: true })
   await sleep(20)
@@ -1746,6 +1746,37 @@ test('feedback: ui.feedback routes to BEL in scanner/both modes, computer otherw
   assert.equal(await hwMod.setFeedbackMode('scanner'), null, 'already on: nothing sent')
   hwSettings.feedback.mode = 'computer'
   ui.setSoundRouter(null)
+})
+
+test('feedback: every read sound of a page is given the source of the scan it confirms', () => {
+  // Without a source the sound router takes the read for the COM scanner's, which beeps itself: in the scanner modes a
+  // code from a keyboard-mode scanner, the camera or typed in would then get no read sound at all.
+  const root = new URL('../src/', import.meta.url)
+  const files = []
+  const walk = (dir) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const f = new URL(e.name + (e.isDirectory() ? '/' : ''), dir)
+      if (e.isDirectory()) walk(f)
+      else if (/\.(vue|js)$/.test(e.name)) files.push(f)
+    }
+  }
+  walk(root)
+  const bare = []
+  for (const f of files) {
+    readFileSync(f, 'utf8').split('\n').forEach((line, i) => {
+      if (/feedback\.read\(\s*\)/.test(line)) bare.push(`${f.pathname.split('/src/').pop()}:${i + 1}`)
+    })
+  }
+  assert.ok(files.length > 50, 'the app sources were found')
+  assert.deepEqual(bare, [], 'feedback.read() without the source of the scan')
+  // the scan field says where its code came from, and the workflow runners hand that on
+  const field = readFileSync(new URL('components/ScanField.vue', root), 'utf8')
+  for (const src of ["'keyboard'", "'camera'", 'source']) assert.ok(field.includes(`emit('scan', scanned, ${src})`) || field.includes(`emit('scan', value, ${src})`), `ScanField: ${src}`)
+  for (const name of ['AdjustRunner', 'AuditRunner', 'MoveRunner', 'TransitionRunner', 'ReceiveRunner']) {
+    const code = readFileSync(new URL(`views/workflows/${name}.vue`, root), 'utf8')
+    assert.match(code, /async function onScanned\(\{ value, source = 'manual' \}\)/, name)
+    if (/function typed\(/.test(code)) assert.match(code, /function typed\(v, source = 'manual'\) \{\n  if \(v\.trim\(\)\) onScanned\(\{ value: v\.trim\(\), source \}\)/, name)
+  }
 })
 
 test('lab: beginSoundTest applies temporarily and restores once', async () => {

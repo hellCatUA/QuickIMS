@@ -81,7 +81,7 @@ const armed = computed(() => {
   return p ? `p:${p.key}` : ''
 })
 
-async function onScanned({ value }) {
+async function onScanned({ value, source = 'manual' }) {
   message.value = ''
   let res = null
   try {
@@ -138,7 +138,7 @@ async function onScanned({ value }) {
   else if (a.startsWith('f:')) form.attributes = { ...form.attributes, [a.slice(2)]: value }
   else if (a.startsWith('p:')) form.prompts = { ...form.prompts, [a.slice(2)]: value }
   else form.extra.push({ kind: 'other', value })
-  feedback.read()
+  feedback.read(source)
 }
 let off = null
 onMounted(() => (off = onScan(onScanned)))
