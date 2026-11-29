@@ -270,11 +270,11 @@ workflows and Free mode). At the bottom of the Sounds tab, *Play confirmations o
 - Without a ready COM scanner, or while the scanner's *Beep on BEL* is off as far as QuickIMS last
   read it (for example after a factory reset), QuickIMS plays its confirmations on the computer
   speaker; while it has not read *Beep on BEL* yet, it plays them on both. With *Ask the scanner for
-  its settings on connect* off, a scanner mode still reads *Beep on BEL* at connect. The camera's
-  own read sound stays on the computer.
+  its settings on connect* off, a scanner mode still reads *Beep on BEL* at connect.
 - *Every scan* concerns codes the COM scanner read. A code from somewhere else - the camera, a
-  keyboard-mode scanner, or typed into a scan field - gets the computer's read sound, in every mode,
-  also in workflows and under *This device*.
+  keyboard-mode scanner, or typed into a scan field - gets the computer's read sound, in every mode
+  (also with *Scanner beeps from QuickIMS*, whose help on the tab says so), also in workflows and
+  under *This device*.
 - *Computer sounds* under *This device* → *Feedback* (All / Errors only / Off) concerns the computer
   speaker only, not these scanner beeps - set those here (0 beeps = none). Both pages say so. Its
   *Test* button plays the computer sound at that level, also while the scanner plays the

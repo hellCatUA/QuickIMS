@@ -2805,10 +2805,12 @@ async function fixesSection(browser, state) {
     await expectSaved(page, { BEPBEP: '1', BEPLED: '1', BEPRPT: '1' })
   })
 
-  await step('fixes: This device → Feedback is about the computer; the scanner card says what changes its beeps', async () => {
+  await step('fixes: This device → Feedback is about the computer; the scanner card says what changes its beeps and which codes keep the computer read sound', async () => {
     await page.selectOption(tid('confirm-mode'), 'scanner')
     await page.waitForFunction(() => window.__qimsSim.saved.get('BELBEP') === '1')
-    assert.match(await page.innerText(`${tid('confirm-card')} .help`), /This device → Feedback → Computer sounds does not change these beeps/)
+    const modeHelp = (await page.innerText(`${tid('confirm-card')} .help`)).replace(/\s+/g, ' ')
+    assert.match(modeHelp, /This device → Feedback → Computer sounds does not change these beeps/)
+    assert.match(modeHelp, /the computer stays quiet, except for the read sound of a code from anywhere but the COM scanner: the camera, a keyboard-mode scanner, or typed into a scan field \(also in workflows and under This device\)\./)
     await page.click('nav.sidebar a[href="/me"]')
     await page.waitForSelector(tid('device-feedback-sound'))
     assert.equal((await page.innerText('label[for="device-feedback-sound"]')).trim(), 'Computer sounds')

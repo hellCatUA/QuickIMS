@@ -1779,6 +1779,33 @@ test('feedback: every read sound of a page is given the source of the scan it co
   }
 })
 
+test('feedback: the help of "Scanner beeps from QuickIMS" names every code that keeps the computer read sound, as the docs do', () => {
+  // In the scanner modes the computer still plays the read sound of a code that did not come from the COM scanner
+  // (routeFeedback). The help under "Play confirmations on" once named only the camera.
+  const vue = readFileSync(new URL('../src/components/scanner/ScannerConfirm.vue', import.meta.url), 'utf8')
+  const help = /\n\s+scanner:\s*'([^']+)'/.exec(vue)?.[1]
+  assert.ok(help, 'the help of the scanner mode')
+  const docs = readFileSync(new URL('../../docs/scanners.md', import.meta.url), 'utf8')
+  const section = docs.slice(docs.indexOf('### QuickIMS confirmations on the scanner'), docs.indexOf('### Scanning')).replace(/\s+/g, ' ')
+  assert.ok(section.length > 500, 'the docs section')
+  const named = { camera: 'the camera', keyboard: 'a keyboard-mode scanner', manual: 'typed into a scan field' } // scan bus sources
+  const mode = hwSettings.feedback.mode
+  hwSettings.feedback.mode = 'scanner'
+  try {
+    for (const [source, words] of Object.entries(named)) {
+      assert.deepEqual(hwMod.routeFeedback('read', source), { computer: true }, `${source}: the computer plays the read sound`)
+      assert.ok(help.includes(words), `the help names ${words}`)
+      assert.ok(section.includes(words), `the docs name ${words}`)
+    }
+    assert.deepEqual(hwMod.routeFeedback('read', 'serial'), { computer: false }, 'the COM scanner beeps itself')
+  } finally {
+    hwSettings.feedback.mode = mode
+  }
+  assert.match(help, /except for the read sound of a code from anywhere but the COM scanner: .* \(also in workflows and under This device\)\./)
+  assert.match(section, /also in workflows and under \*This device\*/)
+  assert.doesNotMatch(help, /read sound of the camera\./, 'not the camera alone')
+})
+
 test('lab: beginSoundTest applies temporarily and restores once', async () => {
   const fake = await connect()
   await hwMod.readSettings(hwMod.keysIn('sound'))

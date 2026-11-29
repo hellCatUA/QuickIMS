@@ -18,7 +18,7 @@ const EVENTS = [
   { id: 'ok', label: 'Scan accepted', help: 'Success' },
   { id: 'warn', label: 'Needs attention', help: 'Warning' },
   { id: 'error', label: 'Scan rejected', help: 'Error' },
-  { id: 'read', label: 'Every scan', help: 'Extra beeps on every scan, besides the scanner\'s own good-read beep' },
+  { id: 'read', label: 'Every scan', help: 'Extra beeps on every code the scanner reads, besides its own good-read beep' },
 ]
 const working = ref(false)
 const scannerMode = computed(() => hwSettings.feedback.mode !== 'computer')
@@ -29,12 +29,14 @@ const belLab = computed(() => {
   return { cls: '', text: 'Lab: not tested yet' }
 })
 const ownBeepOff = computed(() => (hw.saved.BEPBEP ?? hw.values.BEPBEP) === '0')
+// A code that did not come from the COM scanner gets the computer's read sound in every mode (feedback.js routeFeedback):
+// the scanner mode's help names every such source, as docs/scanners.md does (test-honeywell.mjs compares them).
 const modeHelp = computed(
   () =>
     ({
       computer: 'QuickIMS plays its confirmations on this computer only.',
       scanner:
-        'The scanner beeps for QuickIMS; the computer stays quiet, except for the read sound of the camera. Without a ready scanner, or while Beep on BEL is off, the computer speaker is used (both while QuickIMS has not read Beep on BEL yet). This device → Feedback → Computer sounds does not change these beeps.',
+        'The scanner beeps for QuickIMS; the computer stays quiet, except for the read sound of a code from anywhere but the COM scanner: the camera, a keyboard-mode scanner, or typed into a scan field (also in workflows and under This device). Without a ready scanner, or while Beep on BEL is off, the computer speaker is used (both while QuickIMS has not read Beep on BEL yet). This device → Feedback → Computer sounds does not change these beeps.',
       both: 'The scanner beeps and the computer plays its sounds. This device → Feedback → Computer sounds applies to the computer only, not to the scanner beeps.',
     })[hwSettings.feedback.mode] || '',
 )
