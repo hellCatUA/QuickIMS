@@ -52,7 +52,14 @@ export const PROBES = [
 // (p. 244: PAP_AT, PAPLTD, PAP232, PAPSPH, PAPSPT, PAP124, PAP125, PAP131, PAPRBY, PAPGLB, PAPBIO, PAPMAG,
 // PAPWNX, PAPBTL, PAPWMA, TRMUSB…) except the trigger modes (PAPHHF, PAPHHS, PAPTPR, PAPSPN, PAPSPE).
 export const CONSOLE_DANGER = [
-  { re: /^DEF(ALT|OVR)/i, why: 'resets the scanner settings (defaults, User Guide p. 238). The scanner returns to keyboard mode and the serial port disappears.' },
+  {
+    re: /^DEFALT/i,
+    why: 'activates the defaults: the custom defaults, or the factory defaults where there are none (User Guide p. 8, 238). With the factory defaults the scanner is a USB keyboard again (p. 3) and the serial port disappears.',
+  },
+  {
+    re: /^DEFOVR/i,
+    why: 'removes the custom defaults - the first step of the factory reset, before Activate Defaults (DEFALT, User Guide p. 238). The guide does not say what it changes on its own; a DEFALT after it resets the scanner to the factory defaults, a USB keyboard (p. 3) without the serial port.',
+  },
   { re: /^PAPDFT/i, why: 'resets settings to the custom or factory defaults (documented for cordless scanners, p. 67, 244). The scanner can return to keyboard mode and the serial port disappear.' },
   { re: /^PAP(?!HHF|HHS|TPR|SPN|SPE)[A-Z0-9_&]{3}/i, why: 'changes the scanner interface (for example PAP124 = USB keyboard, PAP232 = RS232, User Guide p. 244). The serial port disappears and QuickIMS loses the connection.' },
   { re: /^TRM(?!USB130(\D|$))/i, why: 'changes the scanner interface. The serial port can disappear and QuickIMS loses the connection.' },

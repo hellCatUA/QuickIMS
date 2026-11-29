@@ -1878,6 +1878,10 @@ test('lab: the console asks before every interface-changing or reset command of 
   for (const body of ask) assert.ok(hwMod.consoleDanger(body), `${body} asks first`)
   assert.equal(hwMod.consoleDanger('PAPHHF,124').item, 'PAP124', 'the second item of a tag is checked with its tag')
   assert.match(hwMod.consoleDanger('PAPDFT&').why, /defaults/)
+  // DEFOVR removes the custom defaults; only with DEFALT after it does the scanner go back to the factory defaults (p. 238)
+  assert.match(hwMod.consoleDanger('DEFOVR').why, /^removes the custom defaults - the first step of the factory reset.*does not say what it changes on its own/)
+  assert.doesNotMatch(hwMod.consoleDanger('DEFOVR').why, /returns to keyboard mode/)
+  assert.match(hwMod.consoleDanger('DEFALT').why, /^activates the defaults: the custom defaults, or the factory defaults where there are none/)
   assert.match(hwMod.consoleDanger('PAP_AT').why, /interface/)
   const quiet = ['PAPHHF', 'PAPHHS', 'PAPTPR', 'PAPSPN', 'PAPSPE', 'PAP?', 'PAP>', 'PAP124?', 'DEFALT?', 'TRMUSB130', 'TRMUSB?', 'USBACK0', 'USBSPD0',
     'BEPLVL2', 'BEP?', 'REVINF', 'HSTACK?', '?']
