@@ -75,8 +75,7 @@ function onNumberBlur() {
 
     <template v-else>
       <label :for="pill || setting.type === 'hz' && !showNumber ? undefined : uid">
-        {{ setting.label }}<template v-if="setting.unit && setting.type === 'int'"> ({{ setting.unit }})</template>
-        <span v-if="!known" class="muted tiny">(not read yet)</span>
+        {{ setting.label }}<template v-if="setting.unit && setting.type === 'int'"> ({{ setting.unit }})</template><template v-if="!known">{{ ' ' }}<span class="muted tiny">(not read yet)</span></template>
       </label>
 
       <div v-if="setting.type === 'enum' && pill" class="pill-toggle" role="group" :aria-label="setting.label" :data-testid="tid" style="align-self: flex-start">

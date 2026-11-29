@@ -3,6 +3,7 @@
 // 2. device.js, feedback.js, lab.js against a small fake scanner defined below (real timers,
 //    short time-outs). Plain node:assert, no framework, no network, no browser.
 import assert from 'node:assert/strict'
+import { readFileSync, readdirSync } from 'node:fs'
 import { register } from 'node:module'
 import {
   ACK, BEL, CR, ENQ, LF, NAK, SYN, TRIGGER_OFF, TRIGGER_ON,
@@ -217,6 +218,7 @@ test('extractImage: JPEG (real Pillow file) with surrounding framing', () => {
     assert.equal(img.height, 12, name)
     assert.deepEqual([...img.image], [...JPEG], name)
     assert.equal(img.end - img.start, JPEG.length, name)
+    assert.equal(img.components, 1, `${name}: the grayscale fixture has one color component`)
   }
   const partial = extractImage(concatBytes(pre, JPEG.subarray(0, 200)))
   assert.equal(partial.done, false)
@@ -231,6 +233,7 @@ test('extractImage: progressive JPEG and a COM segment containing FF D9', () => 
   assert.equal(prog.width, 20)
   assert.equal(prog.height, 10)
   assert.equal(prog.image.length, JPEG_PROG_20x10.length)
+  assert.equal(prog.components, 3, 'the RGB fixture has three color components')
   const com = new Uint8Array(JPEG_COMMENT_8x8)
   const at = com.findIndex((b, i) => b === 0xff && com[i + 1] === 0xd9)
   assert.ok(at > 0 && at < com.length - 2, 'fixture has FF D9 inside the comment')
@@ -255,6 +258,7 @@ test('extractImage: BMP (bottom-up and top-down) and TIFF', () => {
   assert.equal(img.done, false)
   img = extractImage(makeBmp(7, 3, { topDown: true }))
   assert.equal(img.height, 3)
+  assert.equal(img.components, null, 'a BMP: color depth not read')
   assert.equal(extractImage(B('BM12345 a scan')).format, null)
   const tif = extractImage(B('II*\x00\x08\x00\x00\x00rest'))
   assert.equal(tif.format, 'tiff')
@@ -323,6 +327,59 @@ test('router: idle flush without suffix, only after idleFlushMs', () => {
   assert.deepEqual(u.scans, ['X1', 'X2'])
 })
 
+test('router: partialLine / whenLineEnded - a scan still arriving ends before a command takes the line', async () => {
+  const t = makeRouter({ idleFlushMs: 100 })
+  assert.equal(t.r.partialLine, false)
+  assert.equal(await t.r.whenLineEnded(50), true, 'nothing waiting: at once')
+  // the rest of the scan (its CR) arrives
+  t.feed('LONG-SC')
+  assert.equal(t.r.partialLine, true)
+  let ended = null
+  t.r.whenLineEnded(1000).then((v) => (ended = v))
+  t.feed('AN-1')
+  await sleep(0)
+  assert.equal(ended, null, 'still arriving')
+  t.feed('\r')
+  await sleep(0)
+  assert.equal(ended, true)
+  assert.deepEqual(t.scans, ['LONG-SCAN-1'], 'one scan, not two')
+  assert.equal(t.r.partialLine, false)
+  // a scan without a suffix: it ends with the idle flush
+  t.feed('NOCR-1')
+  ended = null
+  t.r.whenLineEnded(1000).then((v) => (ended = v))
+  t.clock.advance(99)
+  await sleep(0)
+  assert.equal(ended, null)
+  t.clock.advance(1)
+  await sleep(0)
+  assert.equal(ended, true)
+  assert.deepEqual(t.scans, ['LONG-SCAN-1', 'NOCR-1'])
+  // bytes that never pause: the wait ends after maxMs (false), the line is still open
+  t.feed('ENDLESS')
+  ended = null
+  t.r.whenLineEnded(150).then((v) => (ended = v))
+  for (let i = 0; i < 3; i++) {
+    t.clock.advance(50)
+    t.feed('X')
+  }
+  await sleep(0)
+  assert.equal(ended, false)
+  // expect() still takes an open line as a line of its own (the device waits before it calls expect)
+  const p = t.r.expect({ kind: 'menu', firstTag: 'BEPLVL', timeoutMs: 500 })
+  assert.deepEqual(t.scans.at(-1), 'ENDLESSXXX')
+  t.feed('BEPLVL3\x06!')
+  assert.equal((await p).status, 'ok')
+  // a port that closes ends the wait as well
+  t.feed('UNPLUGGED')
+  ended = null
+  t.r.whenLineEnded(1000).then((v) => (ended = v))
+  t.r.reset()
+  await sleep(0)
+  assert.equal(ended, true)
+  assert.equal(t.r.partialLine, false)
+})
+
 test('router/decodeText: UTF-8, Windows-1252 fallback, forced encodings', () => {
   const t = makeRouter()
   t.feed(concatBytes(enc.encode('Müller € Привіт'), B('\r')))
@@ -373,12 +430,24 @@ test('router: a picture outside a photo request is dropped; a scan right after i
   // the echo that trails a picture without a line end (echo after the image), then a scan at once
   t.feed(concatBytes(B('\x16\xfe\x8f\x03\x00\x00\r'), JPEG, B('IMGSNP1P1T\x06;IMGSHP6F\x06.GLUED\r')), 9)
   assert.deepEqual(t.scans, ['BEFORE', 'AFTER', 'BMP-AFTER', 'GLUED'])
-  // a picture that is cut off: bytes are dropped until the line is quiet
+  // a picture that is cut off: what comes with it is dropped. Its rest may still follow after a pause, so a scan in
+  // the pause is passed on once the line has been quiet for a moment.
   t.feed(JPEG.subarray(0, 200))
   t.feed('CUT-OFF\r')
   t.clock.advance(400)
   t.feed('NEXT\r')
+  assert.deepEqual(t.scans, ['BEFORE', 'AFTER', 'BMP-AFTER', 'GLUED'], 'held while the line is not quiet')
+  t.clock.advance(400)
   assert.deepEqual(t.scans, ['BEFORE', 'AFTER', 'BMP-AFTER', 'GLUED', 'NEXT'])
+  t.feed(JPEG.subarray(200)) // the rest after all: dropped up to its end
+  t.feed('LAST\r')
+  assert.deepEqual(t.scans, ['BEFORE', 'AFTER', 'BMP-AFTER', 'GLUED', 'NEXT', 'LAST'])
+  assert.equal(t.r.mode, 'normal')
+  // a TIFF has no end marker: dropped until the line is quiet
+  t.feed(B([0x49, 0x49, 0x2a, 0x00, 8, 0, 0, 0, 1, 2, 3]))
+  t.clock.advance(400)
+  t.feed('AFTER-TIFF\r')
+  assert.deepEqual(t.scans.at(-1), 'AFTER-TIFF')
 })
 
 test('router: expect(menu) - reply in one chunk, chunk size 1, prefix echo, CRLF trailer', async () => {
@@ -617,6 +686,192 @@ test('router: expect(image) - refusal ends early, no picture times out, cancel d
   assert.deepEqual(t.scans, ['SCAN-OK'])
 })
 
+/** A large baseline-like JPEG: SOI, SOS, entropy bytes full of CR/LF and text (no 0xFF), EOI. */
+function bigJpeg(size = 60000, seed = 7) {
+  const out = new Uint8Array(size + 14)
+  out.set([0xff, 0xd8, 0xff, 0xda, 0x00, 0x08, 1, 1, 0, 0, 0x3f, 0])
+  let x = seed
+  for (let i = 12; i < out.length - 2; i++) {
+    x = (x * 1103515245 + 12345) & 0x7fffffff
+    const r = x % 16
+    out[i] = r === 0 ? 0x0d : r === 1 ? 0x0a : 0x20 + (x % 0x5e) // a line end every few bytes, printable text
+  }
+  out.set([0xff, 0xd9], out.length - 2)
+  return out
+}
+
+test('router: a picture still arriving at its time-out is dropped, never turned into scans', async () => {
+  const big = bigJpeg()
+  assert.equal(extractImage(big).done, true, 'the fixture is a complete picture')
+  for (const framing of ['raw', 'syn-fe-len']) {
+    const dropped = []
+    const t = makeRouter({ onPictureDropped: (b) => dropped.push(b.length) })
+    const p = t.r.expect({ kind: 'image', firstTag: 'IMGSNP', timeoutMs: 50 })
+    const head = framing === 'raw'
+      ? concatBytes(B('IMGSNP1P0T1L1B\x06;IMGSHP6F80J2P\x06!'), big)
+      : concatBytes(B([0x16, 0xfe, big.length & 0xff, (big.length >> 8) & 0xff, big.length >> 16, 0, 0x0d]), big, B('IMGSNP1P0T1L1B\x06;IMGSHP6F80J2P\x06!'))
+    t.feed(head.subarray(0, 2048), 64)
+    t.clock.advance(60)
+    const res = await state(p)
+    assert.equal(res.status, 'timeout', framing)
+    let quiet = false
+    t.r.whenQuiet(5000).then((q) => (quiet = q))
+    t.feed(head.subarray(2048), 64) // the rest of the picture, full of CR/LF, then the reply
+    t.clock.advance(1000)
+    await tick()
+    assert.deepEqual(t.scans, [], `${framing}: no garbage scans`)
+    assert.equal(quiet, true, `${framing}: whenQuiet() resolves when the dropped picture has ended`)
+    assert.equal(dropped.length, 1, `${framing}: onPictureDropped once`)
+    const q = t.r.expect({ firstTag: 'BEPLVL' })
+    t.feed('BEPLVL3\x06!')
+    assert.equal((await state(q)).status, 'ok', `${framing}: the next command works`)
+    t.feed('SCAN-AFTER\r')
+    assert.deepEqual(t.scans, ['SCAN-AFTER'])
+  }
+})
+
+test('router: stallMs - a picture that keeps arriving is not cut off at the time-out; one that stops is', async () => {
+  const big = bigJpeg(20000)
+  let t = makeRouter()
+  const progress = []
+  let p = t.r.expect({ kind: 'image', firstTag: 'IMGSNP', timeoutMs: 1000, stallMs: 400, idleMs: 300, onProgress: (n, i) => progress.push(i.picture) })
+  t.feed('IMGSNP1P1T1L1B\x06;IMGSHP6F80J2P\x06!') // an echo is not a picture
+  assert.deepEqual(progress, [false])
+  t.clock.advance(900)
+  for (let i = 0; i < big.length; i += 1000) {
+    t.feed(big.subarray(i, i + 1000)) // 20 chunks, 100 ms apart: 2 s past the time-out
+    if (i + 1000 < big.length) t.clock.advance(100)
+  }
+  assert.equal(progress[1], true, 'the picture is seen at its first bytes')
+  assert.equal(await state(p), 'pending')
+  t.clock.advance(300)
+  let res = await state(p)
+  assert.deepEqual([res.status, res.endedBy], ['ok', 'image'])
+  assert.equal(extractImage(res.bytes).done, true)
+  // the data stops: time-out stallMs after the last chunk, the rest is dropped
+  t = makeRouter()
+  p = t.r.expect({ kind: 'image', firstTag: 'IMGSNP', timeoutMs: 1000, stallMs: 400 })
+  t.clock.advance(900)
+  t.feed(big.subarray(0, 3000))
+  t.clock.advance(399)
+  assert.equal(await state(p), 'pending')
+  t.clock.advance(1)
+  res = await state(p)
+  assert.equal(res.status, 'timeout')
+  t.feed(big.subarray(3000))
+  t.clock.advance(500)
+  assert.deepEqual(t.scans, [])
+})
+
+/** A JPEG with random entropy data, byte-stuffed like a real one: CR, LF, status bytes, punctuation, anything. */
+function noisyJpeg(size = 40000, seed = 11) {
+  let x = seed
+  const rnd = () => ((x = (x * 1103515245 + 12345) >>> 0) >>> 16) & 0xff
+  const out = [0xff, 0xd8, 0xff, 0xda, 0x00, 0x08, 1, 1, 0, 0, 0x3f, 0]
+  for (let i = 0; i < size; i++) {
+    const v = rnd()
+    out.push(v)
+    if (v === 0xff) out.push(0x00)
+  }
+  out.push(0xff, 0xd9)
+  return Uint8Array.from(out)
+}
+
+test('router: a picture that stops past its time-out is dropped also when its rest comes much later; scans, replies and photos in the pause work', async () => {
+  const pic = noisyJpeg()
+  assert.equal(extractImage(pic).done, true, 'the fixture is a complete picture')
+  const echo = B('IMGSNP1P1T1L1B\x06;IMGSHP6F80J2P\x06!')
+  const stoppedPhoto = async (t) => {
+    const p = t.r.expect({ kind: 'image', firstTag: 'IMGSNP', timeoutMs: 1000, stallMs: 400 })
+    t.clock.advance(500)
+    t.feed(pic.subarray(0, 4000), 64) // the trigger is pulled, the picture starts and stops
+    t.clock.advance(1000)
+    const res = await state(p)
+    assert.equal(res.status, 'timeout')
+    assert.equal(extractImage(res.bytes).done, false)
+  }
+  for (const size of [1, 7, 64, 0]) {
+    const dropped = []
+    const t = makeRouter({ onPictureDropped: (b) => dropped.push(b.length) })
+    await stoppedPhoto(t)
+    let quiet = false
+    t.r.whenQuiet(5000).then((q) => (quiet = q))
+    await tick()
+    assert.equal(quiet, true, `chunk ${size}: the picture stopped, so whenQuiet() lets a command go`)
+    t.clock.advance(6000) // a long pause, longer than the photo's stall time
+    // a scan in the pause: not part of the picture; passed on once the line is quiet
+    t.feed('SCAN-IN-PAUSE\r', size)
+    assert.deepEqual(t.scans, [], `chunk ${size}: held while the line is not quiet`)
+    t.clock.advance(400)
+    assert.deepEqual(t.scans, ['SCAN-IN-PAUSE'], `chunk ${size}`)
+    // a command in the pause (the in-stand sensor restore) gets its reply at once
+    const q = t.r.expect({ kind: 'menu', storage: '!', firstTag: 'TRGSSW', timeoutMs: 1500, items: 1 })
+    t.clock.advance(5)
+    t.feed('TRGSSW1\x06!', size)
+    const reply = await state(q)
+    assert.equal(reply.status, 'ok', `chunk ${size}: reply in the pause`)
+    assert.equal(parseReply(reply.bytes, { firstTag: 'TRGSSW' }).status, 'ack')
+    t.clock.advance(3000)
+    // the rest of the picture after all, and the echo of the photo command: dropped, never scans
+    t.feed(concatBytes(pic.subarray(4000), echo), size)
+    t.clock.advance(1000)
+    assert.deepEqual(t.scans, ['SCAN-IN-PAUSE'], `chunk ${size}: no part of the picture became a scan`)
+    assert.deepEqual(dropped, [pic.length], `chunk ${size}: the whole picture dropped once`)
+    assert.equal(t.r.mode, 'normal', `chunk ${size}`)
+    t.feed('AFTER\r', size)
+    assert.deepEqual(t.scans, ['SCAN-IN-PAUSE', 'AFTER'], `chunk ${size}: scans right away again`)
+  }
+  // the rest comes while a command waits (a scanner that answers it after the picture): no part of the picture is
+  // taken for the reply or becomes a scan, whatever the chunk size
+  for (const size of [1, 7, 64, 0]) {
+    const t = makeRouter()
+    await stoppedPhoto(t)
+    t.clock.advance(300)
+    const q = t.r.expect({ kind: 'menu', storage: '!', firstTag: 'TRGSSW', timeoutMs: 1500, items: 1 })
+    t.clock.advance(400)
+    t.feed(concatBytes(pic.subarray(4000), B('TRGSSW1\x06!')), size)
+    const r = await state(q)
+    assert.equal(r.status, 'ok', `chunk ${size}`)
+    assert.match(str(r.bytes), /^TRGSSW1\x06!?$/, `chunk ${size}: only the reply`)
+    assert.deepEqual(r.scansBefore, [], `chunk ${size}`)
+    t.clock.advance(1000)
+    assert.deepEqual(t.scans, [], `chunk ${size}: nothing of the picture became a scan`)
+    assert.equal(t.r.mode, 'normal', `chunk ${size}`)
+  }
+  // a new photo in the pause gets its own picture, not the rest of the old one
+  let t = makeRouter()
+  await stoppedPhoto(t)
+  t.clock.advance(3000)
+  const p = t.r.expect({ kind: 'image', firstTag: 'IMGSNP', timeoutMs: 10000, idleMs: 300 })
+  t.feed(concatBytes(B('IMGSNP1P0T1L1B\x06;IMGSHP6F80J2P\x06!'), JPEG), 64)
+  t.clock.advance(300)
+  const res = await state(p)
+  assert.deepEqual([res.status, res.endedBy], ['ok', 'image'])
+  assert.deepEqual([...extractImage(res.bytes).image], [...JPEG])
+  // the rest never comes: dropping ends after junkStallMs; text in the pause was passed on, scans are immediate again
+  t = makeRouter({ junkStallMs: 20000 })
+  await stoppedPhoto(t) // timed out at 1000 ms, now 1500 ms
+  t.clock.advance(10000)
+  t.feed('ABC') // a scan without suffix in the pause
+  t.clock.advance(400)
+  assert.deepEqual(t.scans, ['ABC'])
+  t.clock.advance(9000) // 20900 ms: text does not make the picture last longer
+  assert.equal(t.r.mode, 'junk', 'the rest may still come')
+  t.clock.advance(200)
+  assert.equal(t.r.mode, 'normal', 'junkStallMs without picture data')
+  t.feed('LATER\r')
+  assert.deepEqual(t.scans, ['ABC', 'LATER'])
+  // binary data in the pause is the rest of the picture, also when a text-like piece came first
+  t = makeRouter()
+  await stoppedPhoto(t)
+  t.clock.advance(2000)
+  t.feed('AB') // the picture goes on with two text-like bytes ...
+  t.feed(pic.subarray(4000, 4100)) // ... and then binary ones, without a pause
+  t.clock.advance(1000)
+  assert.deepEqual(t.scans, [], 'the text-like start of the rest is part of the picture')
+  assert.equal(t.r.mode, 'junk')
+})
+
 test('router: a late picture in front of a menu reply never leaks into scans', async () => {
   const t = makeRouter()
   const p = t.r.expect({ firstTag: 'TRGSSW' })
@@ -627,10 +882,52 @@ test('router: a late picture in front of a menu reply never leaks into scans', a
   assert.deepEqual(t.scans, ['SCAN-1'])
 })
 
+test('router: a late picture while a menu command waits is no reply, though status bytes and "!" are inside it', async () => {
+  // a JPEG with a comment segment that holds NAK '!', ACK '.', ENQ '!' (a 100 KB picture holds such pairs anyway)
+  const pic = concatBytes(JPEG.subarray(0, 2), Uint8Array.of(0xff, 0xfe, 0x00, 0x0a, 0x15, 0x21, 0x06, 0x2e, 0x05, 0x21, 0x15, 0x06), JPEG.subarray(2))
+  assert.equal(extractImage(pic).done, true)
+  const echo = B('IMGSNP1P1T1L1B\x06;IMGSHP6F80J2P\x06!') // the canceled photo's echo comes with its picture
+  for (const size of [0, 1, 64]) {
+    // the scanner ships the picture first, then answers the waiting command (it queued it)
+    const t = makeRouter()
+    const p = t.r.expect({ kind: 'menu', storage: '!', firstTag: 'TRGSSW', timeoutMs: 1500, items: 1 })
+    t.feed(concatBytes(B('SCAN-1\r'), echo, pic, B('TRGSSW1\x06!')), size)
+    const res = await state(p)
+    assert.equal(res.status, 'ok', `chunk ${size}`)
+    // the real reply (byte by byte it ends at its status byte: one item expected, the '!' is swallowed)
+    assert.match(str(res.bytes), /^TRGSSW1\x06!?$/, `chunk ${size}: the real reply`)
+    assert.equal(parseReply(res.bytes, { firstTag: 'TRGSSW' }).status, 'ack')
+    assert.deepEqual(t.scans, ['SCAN-1'])
+  }
+  // the scanner lost the command: no reply - a time-out, not a refusal; the picture is dropped, also the part that
+  // is still arriving after the time-out, and it is reported (a restore can be sent again)
+  const dropped = []
+  const t = makeRouter({ onPictureDropped: (b) => dropped.push(b.length) })
+  const p = t.r.expect({ kind: 'menu', storage: '!', firstTag: 'TRGSSW', timeoutMs: 1500, items: 1 })
+  const all = concatBytes(echo, pic)
+  t.feed(all.subarray(0, 200), 16)
+  t.clock.advance(400)
+  assert.equal(await state(p), 'pending', 'no bare status byte ends it')
+  t.clock.advance(1100)
+  const res = await state(p)
+  assert.equal(res.status, 'timeout')
+  t.feed(all.subarray(200), 16)
+  t.clock.advance(1000)
+  assert.deepEqual(t.scans, [], 'no part of the picture became a scan')
+  assert.equal(dropped.length, 1, 'the dropped picture is reported')
+  assert.equal(t.r.mode, 'normal')
+  t.feed('AFTER-1\r')
+  assert.deepEqual(t.scans, ['AFTER-1'])
+})
+
 test('router: expect(text) - REVINF text before the echo ends at the echo, otherwise after idle', async () => {
   const info = 'Product Name: Xenon Ultra 1960g\r\nSerial Number: 24123B4567\r\n'
-  // text first: complete at the echo (also without the final '.'), a scan right after is a scan
-  for (const raw of [info + 'REVINF\x06.', '\x16M\r' + info + 'REVINF\x06.\r\n', info + '\x16M\rREVINF\x06!', info + 'REVINF\x06\r\n']) {
+  // text first: complete at the echo (also without the final '.'); echo first (the Hyperion 1300g's order): at the
+  // status after the text. A scan right after the reply is a scan.
+  for (const raw of [
+    info + 'REVINF\x06.', '\x16M\r' + info + 'REVINF\x06.\r\n', info + '\x16M\rREVINF\x06!', info + 'REVINF\x06\r\n',
+    'REVINF' + info + '\x06.', '\x16M\rREVINF' + info + '\x06.', 'REVINF' + info + '\x06\r\n',
+  ]) {
     const t = makeRouter()
     const p = t.r.expect({ kind: 'text', firstTag: 'REVINF', timeoutMs: 3000, idleMs: 300 })
     t.feed(raw + 'SCAN-1\r', 7)
@@ -642,8 +939,8 @@ test('router: expect(text) - REVINF text before the echo ends at the echo, other
     t.clock.advance(500)
     assert.deepEqual(t.scans, ['SCAN-1'], visible(B(raw)))
   }
-  // echo first, or the text as the echo's data: the text may still be coming, done after idle
-  for (const raw of ['REVINF\x06.\r\n' + info, '\x16M\rREVINF' + info + '\x06.', 'REVINF' + info + '\x06.']) {
+  // the status right after the echo, or no status mark yet after the text: the text may still be coming, done after idle
+  for (const raw of ['REVINF\x06.\r\n' + info, 'REVINF' + info + '\x06']) {
     const t = makeRouter()
     const p = t.r.expect({ kind: 'text', firstTag: 'REVINF', timeoutMs: 3000, idleMs: 300 })
     t.feed(raw, 7)
@@ -731,6 +1028,51 @@ test('catalog: validateValue, valueLabel, diff and profiles', () => {
   assert.equal(Object.keys(defaultsOf(keysIn('codes'))).length, keysIn('codes').length)
 })
 
+test('texts: US spelling in the app and the docs (the UI is US English only)', () => {
+  // British forms that slipped in before; status keys and identifiers such as 'cancelled' stay as they are.
+  const BRITISH = /\b\w*(grey|colour|centre|recognis|behaviour|cancell|millimetre|organis|favourit|licence)\w*/i
+  const KEYS = [/['"]cancelled['"]/g, /\.cancelled\b/g, /\bcancelled\s*[:(]/g, /\bconst cancelled\b/g, /\b[a-z]\w*Cancelled\b/g]
+  const root = new URL('../', import.meta.url)
+  const files = []
+  const walk = (dir) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const f = new URL(e.name + (e.isDirectory() ? '/' : ''), dir)
+      if (e.isDirectory()) walk(f)
+      else if (/\.(vue|js)$/.test(e.name)) files.push(f)
+    }
+  }
+  walk(new URL('src/', root))
+  for (const doc of readdirSync(new URL('../docs/', root))) if (doc.endsWith('.md')) files.push(new URL(`../docs/${doc}`, root))
+  const found = []
+  for (const f of files) {
+    const code = !f.pathname.endsWith('.md')
+    readFileSync(f, 'utf8').split('\n').forEach((line, i) => {
+      let t = line
+      if (code) {
+        if (/^\s*(\*|\/\*)/.test(t)) return // comment lines
+        t = t.replace(/(^|[^:'"`\w])\/\/.*$/, '$1') // line comments (not the // of a URL)
+        for (const re of KEYS) t = t.replace(re, '')
+      }
+      const m = BRITISH.exec(t)
+      if (m) found.push(`${f.pathname.split('/frontend/').pop()}:${i + 1}: ${m[0]}`)
+    })
+  }
+  assert.ok(files.length > 50, 'the app sources were found')
+  assert.deepEqual(found, [], 'British spellings (use gray, color, center, recognize, behavior, canceled, ...)')
+})
+
+test('sounds: "Light only" turns the light on and is matched by the beep alone; the setup-code sound is the cordless 1962\'s', () => {
+  const silent = GOOD_PRESETS.find((p) => p.id === 'silent')
+  assert.deepEqual(silent.values, { BEPBEP: '0', BEPLED: '1' })
+  const base = { BEPFQ1: '2700', BEPBIP: '0', BEPRPT: '1' }
+  assert.equal(matchPreset({ ...base, BEPBEP: '0', BEPLED: '0' }, GOOD_PRESETS), 'silent', 'no Custom box for a light that is off')
+  assert.equal(matchPreset({ ...base, BEPBEP: '0', BEPLED: '1' }, GOOD_PRESETS), 'silent')
+  const double = GOOD_PRESETS.find((p) => p.id === 'double')
+  assert.match(double.help, /"2 beeps"/)
+  assert.match(double.help, /cordless 1962/)
+  assert.match(double.help, /corded 1960g it gives no description/)
+})
+
 test('sounds: presets, matchPreset, preview', () => {
   for (const p of GOOD_PRESETS) {
     for (const [k, v] of Object.entries(p.values)) assert.equal(validateValue(k, v).ok, true, `${p.id} ${k}`)
@@ -778,6 +1120,8 @@ globalThis.localStorage = {
   clear: () => memory.clear(),
 }
 globalThis.window = { addEventListener() {}, removeEventListener() {} }
+// Photo options saved by an older QuickIMS (no version: '.' and no transfer protocol were its defaults)
+memory.set('qims.honeywell', JSON.stringify({ autoHello: true, photo: { protocol: '', storage: '.', quality: 80 } }))
 const HOOKS = `
 export async function resolve(specifier, context, next) {
   try { return await next(specifier, context) } catch (e) {
@@ -806,7 +1150,7 @@ function createFakeScanner(opts = {}) {
   const defaults = { BEPBEP: '1', BEPLVL: '3', BEPFQ1: '2700', BEPBIP: '0', BEPRPT: '1', BEPLED: '1', BEPFQ2: '250', BEPERR: '1', BEPPWR: '1', BEPTRG: '0', BELBEP: '0', TRGSSW: '1', TRGSTO: '30000', DLYGRD: '0', DFM_EN: '1', MAXENA: '0', PDFENA: '1', QRCWEB: '1', DECWIN: '0', TSTMNU: '0' }
   const active = new Map(Object.entries(defaults))
   const saved = new Map(Object.entries(defaults))
-  const s = { o, active, saved, writes: [], commands: [], events: [], connected: true, waitingPhoto: null }
+  const s = { o, active, saved, writes: [], commands: [], events: [], connected: true, waitingPhoto: null, queued: [] }
   const send = (text) => {
     const bytes = text instanceof Uint8Array ? text : B(text)
     setTimeout(() => {
@@ -831,6 +1175,8 @@ function createFakeScanner(opts = {}) {
     if (o.silent) return
     const table = storage === '.' ? saved : active
     if (/^REVINF$/i.test(body)) return send((o.echoPrefix ? '\x16M\r' : '') + o.revinf + 'REVINF\x06' + storage + o.trailer)
+    // the '>' query (p. 240) has no example in the guide: papReply stands in for whatever a scanner sends
+    if (/^PAP>$/i.test(body) && o.papReply !== undefined) return send(o.papReply + '\x06' + storage + o.trailer)
     if (body === '?') {
       // query in the Tag position: every setting of the table, ',' within a tag, ';' between tags
       const groups = new Map()
@@ -901,11 +1247,7 @@ function createFakeScanner(opts = {}) {
     if (o.noTerminator && /[.!]$/.test(out)) out = out.slice(0, -1)
     send((o.echoPrefix ? '\x16M\r' : '') + out + o.trailer)
   }
-  s.transport = {
-    connected: () => s.connected,
-    write: async (bytes) => {
-      if (!s.connected) throw new Error('Scanner not connected')
-      s.writes.push(bytes.slice())
+  function handle(bytes) {
       if (bytes.length === 1 && bytes[0] === BEL) {
         if (active.get('BELBEP') === '1') s.events.push({ type: 'bel' })
         return
@@ -917,12 +1259,22 @@ function createFakeScanner(opts = {}) {
       if (prefixed) text = text.slice(3)
       const storage = /[.!]$/.test(text) ? text.slice(-1) : ''
       handleMenu(storage ? text.slice(0, -1) : text, storage)
+  }
+  s.transport = {
+    connected: () => s.connected,
+    write: async (bytes) => {
+      if (!s.connected) throw new Error('Scanner not connected')
+      s.writes.push(bytes.slice())
+      // busyWhileArmed: while a photo waits for its trigger, everything sent waits as well
+      if (s.waitingPhoto && o.busyWhileArmed) return void s.queued.push(bytes.slice())
+      handle(bytes)
     },
   }
   s.pullTrigger = () => {
     const ship = s.waitingPhoto
     s.waitingPhoto = null
     ship?.()
+    for (const b of s.queued.splice(0)) handle(b)
   }
   s.scan = (text) => send(text + '\r')
   s.belCount = () => s.events.filter((e) => e.type === 'bel').length
@@ -932,12 +1284,20 @@ function createFakeScanner(opts = {}) {
 
 async function connect(opts = {}, { autoHello = false } = {}) {
   hwMod.handleDisconnected()
+  hwMod.clearRestores()
   const fake = createFakeScanner(opts)
   hwSettings.autoHello = autoHello
   hwSettings.commandTimeoutMs = 250
   hwMod.attachTransport(fake.transport)
   await hwMod.handleConnected()
   return fake
+}
+async function until(cond, ms = 3000, what = 'a condition') {
+  const end = Date.now() + ms
+  while (!cond()) {
+    if (Date.now() > end) throw new Error(`Timed out waiting for ${what}`)
+    await sleep(5)
+  }
 }
 function captureScans() {
   const got = []
@@ -1047,6 +1407,50 @@ test('device: commands are queued one at a time', async () => {
   assert.equal((await hwMod.command('XYZABC1')).status, 'enq')
 })
 
+test('device: a command waits for a scan that is still arriving, so the scan is not cut in two', async () => {
+  const fake = await connect()
+  const { got, off } = captureScans()
+  try {
+    // a long code in two USB packets; QuickIMS sends a command between them
+    const before = fake.writes.length
+    hwMod.receiveBytes(B('LONG-QR-CODE-'))
+    const r = hwMod.command('BEPLVL?', { storage: '!' })
+    await sleep(15)
+    assert.equal(fake.writes.length, before, 'the command waits for the line end')
+    hwMod.receiveBytes(B('0123456789\r'))
+    const reply = await r
+    assert.equal(reply.status, 'ack')
+    assert.deepEqual(got, ['LONG-QR-CODE-0123456789'])
+    assert.equal(fake.writes.length, before + 1)
+    // a scan without a suffix: the command is sent after the idle flush made it a scan
+    hwSettings.idleFlushMs = 60
+    const t0 = Date.now()
+    hwMod.receiveBytes(B('NO-SUFFIX-1'))
+    assert.equal((await hwMod.command('BEPLVL?', { storage: '!' })).status, 'ack')
+    assert.ok(Date.now() - t0 >= 55, 'after the idle flush')
+    assert.deepEqual(got, ['LONG-QR-CODE-0123456789', 'NO-SUFFIX-1'])
+    // nothing open: no wait at all (the command goes out at once)
+    const w = fake.writes.length
+    const q = hwMod.command('BEPLVL?', { storage: '!' })
+    await sleep(0)
+    assert.equal(fake.writes.length, w + 1)
+    await q
+    // a photo canceled while a scan was still arriving: its command is never sent
+    hwMod.receiveBytes(B('PARTIAL'))
+    const n = fake.writes.length
+    const photo = hwMod.capturePhoto({ waitForTrigger: false, instandOff: false })
+    await sleep(5)
+    hwMod.cancelCapture()
+    hwMod.receiveBytes(B('-SCAN\r'))
+    assert.equal((await photo).cancelled, true)
+    assert.equal(fake.writes.length, n, 'no photo command')
+    assert.deepEqual(got.at(-1), 'PARTIAL-SCAN')
+  } finally {
+    off()
+    hwSettings.idleFlushMs = 100
+  }
+})
+
 test('device: readSettings groups >= 3 keys of a tag into one TAG? query', async () => {
   const fake = await connect()
   fake.saved.set('BEPLVL', '1')
@@ -1144,6 +1548,28 @@ test('device: photo command letters for several option sets', async () => {
     [{ protocol: '9', quality: 'x' }, 'IMGSNP1P1T1L1B;IMGSHP6F50J'],
   ]
   for (const [opts, want] of cases) assert.equal(hwMod.photoBody({ ...base, ...opts }), want, JSON.stringify(opts))
+  // QuickIMS's defaults: the transfer protocol is always named (2P, User Guide p. 225), the volatile table ('!')
+  assert.equal(hwMod.photoBody(), 'IMGSNP1P1T1L1B;IMGSHP6F80J2P')
+  assert.deepEqual([hwMod.HW_DEFAULTS.photo.protocol, hwMod.HW_DEFAULTS.photo.storage], ['2', '!'])
+})
+
+test('settings: photo options saved by an older version are migrated once; other saved values stay', () => {
+  // the stored settings seeded before the import: the old defaults ('' and '.') became 2P and '!'
+  assert.deepEqual([hwSettings.photo.protocol, hwSettings.photo.storage, hwSettings.version], ['2', '!', 2])
+  const stored = JSON.parse(memory.get('qims.honeywell'))
+  assert.deepEqual([stored.version, stored.photo.protocol, stored.photo.storage], [2, '2', '!'], 'written back right away')
+  const { parseHwSettings } = hwMod
+  const v1 = (photo, extra = {}) => JSON.stringify({ idleFlushMs: 140, photo: { quality: 65, ...photo }, ...extra })
+  let r = parseHwSettings(v1({ protocol: '', storage: '.' }))
+  assert.equal(r.migrated, true)
+  assert.deepEqual([r.settings.photo.protocol, r.settings.photo.storage, r.settings.photo.quality, r.settings.idleFlushMs], ['2', '!', 65, 140])
+  r = parseHwSettings(v1({ protocol: '0', storage: '' })) // chosen in the Lab: kept
+  assert.deepEqual([r.settings.photo.protocol, r.settings.photo.storage, r.migrated], ['0', '', true])
+  r = parseHwSettings(v1({ protocol: '', storage: '.' }, { version: 2 })) // chosen after the update: kept
+  assert.deepEqual([r.settings.photo.protocol, r.settings.photo.storage, r.migrated], ['', '.', false])
+  r = parseHwSettings(null)
+  assert.deepEqual([r.settings.photo.protocol, r.settings.photo.storage, r.settings.photo.immediateTimeoutMs, r.migrated], ['2', '!', 10000, false])
+  assert.equal(parseHwSettings('{not json').settings.photo.storage, '!')
 })
 
 test('device: capturePhoto end to end (in-stand sensor off and restored, prefix/storage options)', async () => {
@@ -1152,7 +1578,7 @@ test('device: capturePhoto end to end (in-stand sensor off and restored, prefix/
   const p = hwMod.capturePhoto({ waitForTrigger: false, size: 'half', quality: 50, sharpen: true })
   const res = await p
   const bodies = fake.commands.map((c) => c.body + c.storage)
-  const i = bodies.indexOf('IMGSNP1P0T1L1B;IMGSHP6F50J2S14E.')
+  const i = bodies.indexOf('IMGSNP1P0T1L1B;IMGSHP6F50J2S14E2P!')
   assert.ok(i > 0, bodies.join(' | '))
   assert.equal(bodies[i - 1], 'TRGSSW0!')
   assert.equal(bodies[i + 1], 'TRGSSW1!')
@@ -1176,7 +1602,7 @@ test('device: capturePhoto end to end (in-stand sensor off and restored, prefix/
   assert.equal(hw.photo.capturing, true)
   assert.equal(hw.photo.waiting, true)
   const tx = fake.writes.map(str)
-  assert.ok(tx.includes('IMGSNP1P1T1L1B;IMGSHP6F80J'), tx.join(' | '))
+  assert.ok(tx.includes('IMGSNP1P1T1L1B;IMGSHP6F80J2P'), tx.join(' | '))
   assert.ok(!fake.commands.some((c) => c.body.startsWith('TRGSSW0')))
   fake.pullTrigger()
   const r2 = await q
@@ -1265,7 +1691,17 @@ test('device: REVINF text kind, revinf() identity and caps per scanner', async (
 test('feedback: ui.feedback routes to BEL in scanner/both modes, computer otherwise', async () => {
   const fake = await connect()
   fake.active.set('BELBEP', '1')
+  // Beep on BEL not read yet: the scanner gets the BELs and the computer plays as well (one of them is heard)
+  hwSettings.feedback.mode = 'scanner'
   hwSettings.feedback.gapMs = 5
+  assert.equal(hw.values.BELBEP, undefined)
+  assert.deepEqual(hwMod.routeFeedback('ok'), { computer: true }, 'BELBEP unknown: the computer plays too')
+  await sleep(30)
+  assert.equal(fake.belCount(), 1)
+  await hwMod.readSettings(['BELBEP'])
+  assert.equal(hw.values.BELBEP, '1')
+  fake.writes.length = 0
+  fake.events.length = 0
   hwSettings.feedback.patterns = { ok: 1, warn: 2, error: 3, read: 0 }
   hwMod.installScannerFeedback()
   hwSettings.feedback.mode = 'computer'
@@ -1275,6 +1711,19 @@ test('feedback: ui.feedback routes to BEL in scanner/both modes, computer otherw
   assert.equal(fake.belCount(), 0)
   hwSettings.feedback.mode = 'scanner'
   assert.deepEqual(hwMod.routeFeedback('read'), { computer: false }, 'read pattern 0: no BEL, no computer tone')
+  assert.deepEqual(hwMod.routeFeedback('read', 'serial'), { computer: false }, 'the scanner itself read it')
+  for (const src of ['camera', 'keyboard', 'manual']) assert.deepEqual(hwMod.routeFeedback('read', src), { computer: true }, `${src}: the computer confirms the read`)
+  hwSettings.feedback.patterns.read = 1
+  assert.deepEqual(hwMod.routeFeedback('read', 'camera'), { computer: true })
+  await sleep(20)
+  assert.equal(fake.belCount(), 0, 'no BEL for a camera read')
+  hwSettings.feedback.patterns.read = 0
+  // Beep on BEL known to be off: the computer only, no BEL
+  hw.values.BELBEP = '0'
+  assert.deepEqual(hwMod.routeFeedback('error'), { computer: true })
+  await sleep(40)
+  assert.equal(fake.belCount(), 0)
+  hw.values.BELBEP = '1'
   ui.feedback.error()
   await sleep(60)
   assert.equal(fake.belCount(), 3)
@@ -1297,6 +1746,37 @@ test('feedback: ui.feedback routes to BEL in scanner/both modes, computer otherw
   assert.equal(await hwMod.setFeedbackMode('scanner'), null, 'already on: nothing sent')
   hwSettings.feedback.mode = 'computer'
   ui.setSoundRouter(null)
+})
+
+test('feedback: every read sound of a page is given the source of the scan it confirms', () => {
+  // Without a source the sound router takes the read for the COM scanner's, which beeps itself: in the scanner modes a
+  // code from a keyboard-mode scanner, the camera or typed in would then get no read sound at all.
+  const root = new URL('../src/', import.meta.url)
+  const files = []
+  const walk = (dir) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const f = new URL(e.name + (e.isDirectory() ? '/' : ''), dir)
+      if (e.isDirectory()) walk(f)
+      else if (/\.(vue|js)$/.test(e.name)) files.push(f)
+    }
+  }
+  walk(root)
+  const bare = []
+  for (const f of files) {
+    readFileSync(f, 'utf8').split('\n').forEach((line, i) => {
+      if (/feedback\.read\(\s*\)/.test(line)) bare.push(`${f.pathname.split('/src/').pop()}:${i + 1}`)
+    })
+  }
+  assert.ok(files.length > 50, 'the app sources were found')
+  assert.deepEqual(bare, [], 'feedback.read() without the source of the scan')
+  // the scan field says where its code came from, and the workflow runners hand that on
+  const field = readFileSync(new URL('components/ScanField.vue', root), 'utf8')
+  for (const src of ["'keyboard'", "'camera'", 'source']) assert.ok(field.includes(`emit('scan', scanned, ${src})`) || field.includes(`emit('scan', value, ${src})`), `ScanField: ${src}`)
+  for (const name of ['AdjustRunner', 'AuditRunner', 'MoveRunner', 'TransitionRunner', 'ReceiveRunner']) {
+    const code = readFileSync(new URL(`views/workflows/${name}.vue`, root), 'utf8')
+    assert.match(code, /async function onScanned\(\{ value, source = 'manual' \}\)/, name)
+    if (/function typed\(/.test(code)) assert.match(code, /function typed\(v, source = 'manual'\) \{\n  if \(v\.trim\(\)\) onScanned\(\{ value: v\.trim\(\), source \}\)/, name)
+  }
 })
 
 test('lab: beginSoundTest applies temporarily and restores once', async () => {
@@ -1332,6 +1812,148 @@ test('lab: beginErrorToneTest sets DFM_EN2! and restores (also automatically)', 
   const silent = await connect({ silent: true })
   await assert.rejects(hwMod.beginErrorToneTest(), /Could not read/)
   assert.ok(!silent.commands.some((c) => c.body.startsWith('DFM_EN2')))
+})
+
+test('device: a restore the scanner does not confirm waits, is reported and sent again (busy while a photo waits)', async () => {
+  const fake = await connect({ busyWhileArmed: true })
+  await hwMod.readSettings(['TRGSSW'])
+  const t0 = ui.toasts.length
+  const c = hwMod.capturePhoto({ waitForTrigger: true, timeoutMs: 5000 })
+  await until(() => fake.waitingPhoto, 2000, 'the photo to wait for its trigger')
+  hwMod.cancelCapture()
+  assert.equal((await c).cancelled, true)
+  assert.equal(fake.active.get('TRGSSW'), '0', 'the scanner was busy: the sensor is still off')
+  assert.deepEqual(Object.keys(hw.restores), ['TRGSSW'])
+  assert.deepEqual([hw.restores.TRGSSW.value, hw.restores.TRGSSW.test], ['1', '0'])
+  assert.equal(hw.values.TRGSSW, undefined, 'what the scanner uses is not known any more')
+  assert.ok(JSON.parse(localStorage.getItem('qims.honeywell.restores')).TRGSSW, 'kept in this browser')
+  assert.ok(ui.toasts.slice(t0).some((t) => t.kind === 'err' && /in-stand sensor may still be off/.test(t.message)), 'reported')
+  // the trigger is pulled: the late picture is dropped, then QuickIMS sends the restore again
+  const scans = captureScans()
+  fake.pullTrigger()
+  await until(() => !Object.keys(hw.restores).length, 3000, 'the restore to be confirmed')
+  scans.off()
+  assert.deepEqual(scans.got, [], 'the late picture is not a scan')
+  assert.equal(fake.active.get('TRGSSW'), '1')
+  assert.equal(hw.values.TRGSSW, '1')
+  assert.equal(localStorage.getItem('qims.honeywell.restores'), null)
+  assert.ok(ui.toasts.slice(t0).some((t) => t.kind === 'ok' && /in-stand sensor is on again/.test(t.message)))
+  // the next photo after a restore that never came: the sensor is still off, and is put back after this photo
+  const f2 = await connect({ busyWhileArmed: true })
+  await hwMod.readSettings(['TRGSSW'])
+  const c2 = hwMod.capturePhoto({ waitForTrigger: true, timeoutMs: 300 })
+  await assert.rejects(c2, (e) => e.code === 'timeout')
+  assert.ok(hw.restores.TRGSSW)
+  f2.o.busyWhileArmed = false // say the scanner gave up waiting: commands work again, the sensor is still off
+  f2.waitingPhoto = null
+  f2.queued.length = 0
+  const p3 = hwMod.capturePhoto({ waitForTrigger: false })
+  assert.equal((await p3).format, 'jpeg')
+  const bodies = f2.commands.map((x) => x.body + x.storage)
+  assert.ok(!bodies.slice(-3).includes('TRGSSW0!'), 'already off: not turned off again')
+  assert.equal(bodies.at(-1), 'TRGSSW1!', 'and turned back on after this photo')
+  assert.equal(f2.active.get('TRGSSW'), '1')
+  assert.deepEqual(Object.keys(hw.restores), [])
+})
+
+test('device: at the next connection a pending restore is checked first (power-off ends temporary values)', async () => {
+  for (const [active, saved, sent] of [['0', '1', true], ['1', '1', false], ['0', '0', false]]) {
+    const fake = await connect()
+    hwMod.handleDisconnected()
+    hw.restores.TRGSSW = { value: '1', test: '0', what: 'the in-stand sensor', problem: 'x', done: 'y', serialNumber: '', at: '' }
+    fake.active.set('TRGSSW', active)
+    fake.saved.set('TRGSSW', saved)
+    fake.commands.length = 0
+    hwMod.attachTransport(fake.transport)
+    await hwMod.handleConnected()
+    const bodies = fake.commands.map((x) => x.body + x.storage)
+    assert.equal(bodies.includes('TRGSSW1!'), sent, `active ${active}, saved ${saved}: ${bodies.join(' | ')}`)
+    assert.equal(bodies[1], 'TRGSSW?!', 'the active value is read first')
+    assert.deepEqual(Object.keys(hw.restores), [], 'nothing left to put back')
+    assert.equal(fake.active.get('TRGSSW'), sent ? '1' : active)
+  }
+})
+
+test('lab: an error-sound test the scanner does not end is retried until it does, and says so', async () => {
+  const fake = await connect()
+  const t = await hwMod.beginErrorToneTest()
+  assert.equal(fake.active.get('DFM_EN'), '2')
+  fake.o.silent = true // the scanner stops answering
+  const r = await t.restore()
+  assert.equal(r.status, 'timeout')
+  assert.equal(t.state, 'failed', 'not "ended": the scanner did not confirm it')
+  assert.equal(hw.restores.DFM_EN.value, '1')
+  assert.equal(fake.active.get('DFM_EN'), '2', 'still rejecting scans')
+  // a new test meanwhile: it knows the value from before the first one, and takes the restore over
+  fake.o.silent = false
+  const t2 = await hwMod.beginErrorToneTest()
+  assert.equal(t2.previous, '1')
+  assert.deepEqual(Object.keys(hw.restores), [], 'the new test puts it back itself')
+  await sleep(2300) // the first test's retry time: it must not end the new test
+  assert.equal(fake.active.get('DFM_EN'), '2')
+  fake.o.silent = true
+  assert.equal((await t2.restore()).status, 'timeout')
+  fake.o.silent = false
+  await until(() => !hw.restores.DFM_EN, 4000, 'the retry after 2 s')
+  assert.equal(fake.active.get('DFM_EN'), '1')
+  const n = fake.commands.length
+  assert.equal((await t2.restore()).status, 'ack', 'restore() now reports the background success')
+  assert.equal(t2.state, 'restored')
+  assert.equal(fake.commands.length, n, 'without sending anything again')
+})
+
+test('lab: the console asks before every interface-changing or reset command of the guide (p. 244), not before queries', () => {
+  const ask = ['PAP_AT', 'PAPLTD', 'PAP232', 'PAPSPH', 'PAPSPT', 'PAP124', 'PAP125', 'PAP131', 'PAPRBY', 'PAPGLB', 'PAPBIO', 'PAPMAG',
+    'PAPWNX', 'PAPBTL', 'PAPWMA', 'TRMUSB134', 'TRMUSB124', 'PAPDFT', 'PAPDFT&', 'DEFALT', 'DEFOVR', 'USBSPD1', 'HSTACK1', 'USBACK1',
+    'pap_at', 'BEPLVL2;PAP124', 'PAPHHF,124', 'BEPLVL2;DEFALT']
+  for (const body of ask) assert.ok(hwMod.consoleDanger(body), `${body} asks first`)
+  assert.equal(hwMod.consoleDanger('PAPHHF,124').item, 'PAP124', 'the second item of a tag is checked with its tag')
+  assert.match(hwMod.consoleDanger('PAPDFT&').why, /defaults/)
+  // DEFOVR removes the custom defaults; only with DEFALT after it does the scanner go back to the factory defaults (p. 238)
+  assert.match(hwMod.consoleDanger('DEFOVR').why, /^removes the custom defaults - the first step of the factory reset.*does not say what it changes on its own/)
+  assert.doesNotMatch(hwMod.consoleDanger('DEFOVR').why, /returns to keyboard mode/)
+  assert.match(hwMod.consoleDanger('DEFALT').why, /^activates the defaults: the custom defaults, or the factory defaults where there are none/)
+  assert.match(hwMod.consoleDanger('PAP_AT').why, /interface/)
+  const quiet = ['PAPHHF', 'PAPHHS', 'PAPTPR', 'PAPSPN', 'PAPSPE', 'PAP?', 'PAP>', 'PAP124?', 'DEFALT?', 'TRMUSB130', 'TRMUSB?', 'USBACK0', 'USBSPD0',
+    'BEPLVL2', 'BEP?', 'REVINF', 'HSTACK?', '?']
+  for (const body of quiet) assert.equal(hwMod.consoleDanger(body), null, `${body} is sent without asking`)
+})
+
+test('device: console commands keep the shown values current; readTriggerMode sends ">" alone', async () => {
+  let fake = await connect()
+  await hwMod.readSettings(['BELBEP', 'BEPLVL'])
+  await hwMod.readSettings(['BEPLVL'], { table: 'saved' })
+  let r = await hwMod.consoleCommand('BELBEP0', { storage: '.' })
+  assert.equal(r.status, 'ack')
+  assert.deepEqual([hw.values.BELBEP, hw.saved.BELBEP], ['0', '0'], 'a saved write is read back from both tables')
+  r = await hwMod.consoleCommand('BEPLVL1', { storage: '!' })
+  assert.deepEqual([hw.values.BEPLVL, hw.saved.BEPLVL], ['1', '3'], 'a temporary write changes only the active value')
+  fake.active.set('BEPBIP', '1')
+  await hwMod.consoleCommand('BEP?', { storage: '!' })
+  assert.equal(hw.values.BEPBIP, '1', 'what a query returned is kept')
+  await hwMod.consoleCommand('BEPLVL^', { storage: '!' })
+  assert.equal(hw.values.BEPLVL, '1', 'a default query changes nothing')
+  await hwMod.consoleCommand('BEPLVL*', { storage: '!' })
+  assert.equal(hw.values.BEPLVL, '1', 'a range query changes nothing')
+  await hwMod.consoleCommand('PAPHHS', { storage: '.' })
+  assert.equal(hw.lastTriggerMode, 'PAPHHS')
+  // with Beep on BEL now off, a confirmation goes to the computer, not to a silent scanner
+  hwSettings.feedback.mode = 'scanner'
+  assert.deepEqual(hwMod.routeFeedback('ok'), { computer: true })
+  hwSettings.feedback.mode = 'computer'
+  // the '>' query: alone, then a normal query checks that commands work
+  fake.commands.length = 0
+  let q = await hwMod.readTriggerMode()
+  assert.deepEqual(fake.commands.map((c) => c.body + c.storage), ['PAP>!', 'BEPLVL?!'])
+  assert.deepEqual([q.status, q.mode, q.after], ['enq', null, 'ack'])
+  fake = await connect({ papReply: 'PAPHHS' })
+  q = await hwMod.readTriggerMode()
+  assert.deepEqual([q.status, q.mode, q.after], ['ack', 'PAPHHS', 'ack'])
+  const res = await hwMod.runProbe('triggerQuery')
+  assert.equal(res.status, 'ok')
+  assert.match(res.summary, /reports PAPHHS \(Manual trigger – Enhanced\)/)
+  assert.equal(hw.caps.triggerQuery.mode, 'PAPHHS')
+  assert.ok(!(await hwMod.runAutoProbes()).some((x) => x.id === 'triggerQuery'), 'not part of the automatic tests')
 })
 
 test('lab: probes with scripted answers, report', async () => {

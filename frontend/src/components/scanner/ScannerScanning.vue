@@ -1,13 +1,15 @@
 <script setup>
 // Scanning tab of the scanner settings page: trigger mode, reading, timing and stand settings,
 // single code centering, and triggering a scan from QuickIMS. Every change is a draft
-// (scannerPage.js) until "Save to scanner". The trigger mode cannot be read back from the
-// scanner (no query is documented), so QuickIMS shows the mode it set last.
-import { computed, ref } from 'vue'
+// (scannerPage.js) until "Save to scanner". The User Guide describes no way to read the trigger
+// mode back (its query list only names a '>' query without an example, p. 240), so QuickIMS shows
+// the mode it set last - and what the scanner reports when the Lab found that the '>' query works.
+import { computed, onMounted, ref, watch } from 'vue'
 import Icon from '@/components/Icon.vue'
 import SettingControl from './SettingControl.vue'
+import ScannerRestoreNotice from './ScannerRestoreNotice.vue'
 import ScannerSaveBar from './ScannerSaveBar.vue'
-import { ACTIONS, BY_KEY, TRIGGER_MODES, hw, keysIn, runAction, trigger } from '@/lib/scanner/honeywell'
+import { ACTIONS, BY_KEY, TRIGGER_MODES, hw, keysIn, readTriggerMode, runAction, trigger } from '@/lib/scanner/honeywell'
 import { toast, toastError } from '@/lib/ui'
 import { CENTERING_BOUNDS, STATUS_TEXT, centeringOnScanner, ensureRead, pageScans, problemsOf, useDraft, useScannerKeys, visibleText } from './scannerPage'
 
@@ -37,12 +39,39 @@ const notReady = computed(
 const setting = (key) => (hw.unsupported[key] ? { ...BY_KEY[key], help: 'This scanner does not know this setting (it answered ENQ).' } : BY_KEY[key])
 const off = (key) => !editable.value || !!hw.unsupported[key]
 
-// ---- trigger mode (write-only) -----------------------------------------------------------------
+// ---- trigger mode ---------------------------------------------------------------------------------
 const selectedMode = computed(() => d.values.TRIGGER_MODE || null)
 function pickMode(id) {
   if (selectedMode.value === id) d.clear(['TRIGGER_MODE'])
   else d.put('TRIGGER_MODE', id)
 }
+// Read only on a scanner where the Lab test "Trigger mode query" found that the '>' query reports the mode and
+// commands work afterwards (the guide gives no example, p. 240).
+const canQuery = computed(() => !!hw.caps.triggerQuery?.mode && hw.caps.triggerQuery.after === 'ack')
+const reported = ref(null) // { mode, at } read in this session
+const querying = ref(false)
+async function readMode({ quiet = false } = {}) {
+  if (!canQuery.value || hw.status !== 'ready' || querying.value) return
+  querying.value = true
+  try {
+    const r = await readTriggerMode()
+    reported.value = r.mode ? { mode: r.mode, at: Date.now() } : null
+    if (!quiet && !r.mode) toast(`The scanner did not report its trigger mode (${r.status})`, 'warn')
+    if (r.after !== 'ack') toast(`After the ">" query the scanner answered another command with ${r.after}. Unplug it and plug it in again.`, 'err')
+  } catch (e) {
+    toastError(e)
+  } finally {
+    querying.value = false
+  }
+}
+onMounted(() => readMode({ quiet: true }))
+watch(
+  () => hw.status,
+  (s) => {
+    reported.value = null
+    if (s === 'ready') readMode({ quiet: true })
+  },
+)
 
 // ---- single code centering (DECWIN1 + window 49-51 %, User Guide p. 97) ---------------------------
 const centering = computed(() => {
@@ -97,8 +126,11 @@ async function save() {
     }
     if (mode) {
       const r = await runAction(mode)
-      if (r.status === 'ack') d.clear(['TRIGGER_MODE'])
-      else problems.push(`Trigger mode: ${STATUS_TEXT[r.status] || r.status}`)
+      if (r.status === 'ack') {
+        d.clear(['TRIGGER_MODE'])
+        reported.value = null
+        readMode({ quiet: true })
+      } else problems.push(`Trigger mode: ${STATUS_TEXT[r.status] || r.status}`)
     }
     if (problems.length) toast(`Not saved - ${problems.join(', ')}`, 'err')
     else toast('Saved to the scanner', 'ok')
@@ -117,12 +149,20 @@ async function discard() {
 <template>
   <div>
     <div v-if="notReady" class="notice info"><Icon name="information-outline" size="sm" /><span>{{ notReady }}</span></div>
+    <ScannerRestoreNotice :keys="['TRGSSW']" />
 
     <section class="card">
-      <div class="card-head"><Icon name="gesture-tap-button" /><h2>Trigger mode</h2></div>
-      <p class="small muted">
-        How the scanner starts reading. The scanner cannot report its trigger mode (no query is documented), so QuickIMS shows the mode it
-        set last. A new choice is sent when you press Save to scanner.
+      <div class="card-head">
+        <Icon name="gesture-tap-button" /><h2>Trigger mode</h2>
+        <button v-if="canQuery" class="btn small ghost" type="button" data-testid="trigger-mode-read" :disabled="!editable || querying" @click="readMode()">
+          <Icon name="refresh" size="sm" :class="{ spin: querying }" /> Ask the scanner
+        </button>
+      </div>
+      <p class="small muted" data-testid="trigger-mode-help">
+        How the scanner starts reading. QuickIMS can trigger the scanner in either manual trigger mode (User Guide p. 242). The User
+        Guide describes no way to read the trigger mode back (its query list only names a "&gt;" query, "What is the PAP sub command",
+        without an example - p. 240), so QuickIMS shows the mode it set last<template v-if="canQuery">, and what the scanner reports
+        (the Lab found that the "&gt;" query works on this scanner)</template>. A new choice is sent when you press Save to scanner.
       </p>
       <div class="tiles mode-tiles" role="group" aria-label="Trigger mode">
         <button
@@ -140,12 +180,17 @@ async function discard() {
           <span class="tile-sub">{{ m.help }}</span>
           <span class="row wrap" style="gap: 0.3rem">
             <span v-if="selectedMode === m.id" class="chip info tiny">Selected - not saved</span>
+            <span v-if="reported?.mode === m.id" class="chip ok tiny" data-testid="trigger-mode-reported">Reported by the scanner</span>
             <span v-if="hw.lastTriggerMode === m.id" class="chip ok tiny">Last set by QuickIMS</span>
             <span v-if="m.serialTrigger" class="chip tiny">QuickIMS can trigger</span>
           </span>
         </button>
       </div>
-      <p class="tiny muted mb0" style="margin-top: 0.5rem">* Factory default. User Guide p. 82, 85, 91.</p>
+      <p class="tiny muted mb0" style="margin-top: 0.5rem" data-testid="trigger-mode-instand">
+        With the in-stand sensor on (the factory default, p. 89), choosing a streaming mode and then a manual mode makes the scanner
+        stream while it is in the stand and use the manual trigger out of it (p. 91). "Last set by QuickIMS" shows only the last mode sent.
+      </p>
+      <p class="tiny muted mb0" style="margin-top: 0.35rem">* Factory default. User Guide p. 82, 85, 91.</p>
     </section>
 
     <section class="card">
@@ -191,7 +236,7 @@ async function discard() {
             <span v-if="centering === null" class="muted tiny">(not read yet)</span>
           </label>
           <span class="help">
-            Reads only the code right under the centre of the aimer - useful where many codes are close together, e.g. on a sheet of labels.
+            Reads only the code right under the center of the aimer - useful where many codes are close together, e.g. on a sheet of labels.
             Sets the centering window to 49-51 % (User Guide p. 97); off turns the centering window off.
           </span>
         </div>

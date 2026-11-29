@@ -44,7 +44,7 @@ function moveItem(hit, value, quantity = null) {
   run('move', payload, hit?.item?.name || value, `→ ${dest.value.path || dest.value.name}${quantity !== null ? ` (${quantity})` : ''}`)
 }
 
-async function onScanned({ value }) {
+async function onScanned({ value, source = 'manual' }) {
   message.value = ''
   const { hit, error, res } = await resolveOne(value, ['item', 'location'])
   if (error) {
@@ -65,7 +65,7 @@ async function onScanned({ value }) {
     return (message.value = 'Scan the destination location first')
   }
   if (hit?.entity_type === 'location') {
-    if (hit.id === dest.value.id) return feedback.read()
+    if (hit.id === dest.value.id) return feedback.read(source)
     if (o.value.location.mode === 'fixed' || !o.value.allow_locations) {
       if (!o.value.allow_locations && o.value.location.mode !== 'fixed') {
         dest.value = { id: hit.id, name: hit.location.name, path: hit.location.full_path }
@@ -73,7 +73,7 @@ async function onScanned({ value }) {
       }
     }
     locChoice.value = hit
-    return feedback.read()
+    return feedback.read(source)
   }
   if (!hit && !res?.offline) {
     feedback.error()
@@ -81,7 +81,7 @@ async function onScanned({ value }) {
   }
   if (hit?.item && o.value.ask_quantity && (hit.item.tracking === 'bulk' || (hit.item.quantity && hit.item.quantity !== 1))) {
     qtyFor.value = { hit, value, qty: hit.item.quantity }
-    return feedback.read()
+    return feedback.read(source)
   }
   moveItem(hit, value)
 }
@@ -100,8 +100,9 @@ function switchDestination() {
   locChoice.value = null
   dest.value = { id: hit.id, name: hit.location.name, path: hit.location.full_path }
 }
-function typed(v) {
-  if (v.trim()) onScanned({ value: v.trim() })
+// v: the field's text; source: where a scan came from ('keyboard', 'camera', 'serial'), none for Enter (typed)
+function typed(v, source = 'manual') {
+  if (v.trim()) onScanned({ value: v.trim(), source })
   manual.value = ''
 }
 </script>

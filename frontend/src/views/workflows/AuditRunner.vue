@@ -66,7 +66,7 @@ onMounted(async () => {
 const expectedById = computed(() => new Map(expected.value.map((i) => [i.id, i])))
 const missing = computed(() => expected.value.filter((i) => !found.value.has(i.id)))
 
-async function onScanned({ value }) {
+async function onScanned({ value, source = 'manual' }) {
   if (!loc.value) {
     const res = await lookupCode(value).catch(() => null)
     const l = res?.matches.find((m) => m.entity_type === 'location')
@@ -84,7 +84,7 @@ async function onScanned({ value }) {
       if (!unexpected.value.some((u) => u.id === m.id)) unexpected.value.unshift(m.item)
       return feedback.warn()
     } else if (res?.matches.some((x) => x.entity_type === 'location')) {
-      return feedback.read()
+      return feedback.read(source)
     } else {
       if (!unknown.value.includes(value)) unknown.value.unshift(value)
       return feedback.error()
@@ -115,8 +115,9 @@ async function finish() {
   result.value = out.result
   feedback.ok()
 }
-function typed(v) {
-  if (v.trim()) onScanned({ value: v.trim() })
+// v: the field's text; source: where a scan came from ('keyboard', 'camera', 'serial'), none for Enter (typed)
+function typed(v, source = 'manual') {
+  if (v.trim()) onScanned({ value: v.trim(), source })
   manual.value = ''
 }
 </script>

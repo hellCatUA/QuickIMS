@@ -5,9 +5,10 @@
 // (User Guide p. 215), so nothing in the scanner is changed permanently.
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import Icon from '@/components/Icon.vue'
-import { HW_DEFAULTS, cancelCapture, capturePhoto, hw, hwSettings, photoBody } from '@/lib/scanner/honeywell'
+import { HW_DEFAULTS, cancelCapture, capturePhoto, hw, hwSettings, photoBody, photoSizeText } from '@/lib/scanner/honeywell'
 import { confirmDialog, downloadBlob } from '@/lib/ui'
-import { STILL_WAITING, photoErrorMessage, photoFileName } from './ScannerPhotoDialog.vue'
+import ScannerRestoreNotice from './ScannerRestoreNotice.vue'
+import { STILL_WAITING, photoColorText, photoErrorMessage, photoFileName, photoTimeoutMs } from './ScannerPhotoDialog.vue'
 
 const TIMEOUTS = [
   { value: 15000, label: '15 seconds' },
@@ -15,6 +16,14 @@ const TIMEOUTS = [
   { value: 60000, label: '1 minute' },
   { value: 120000, label: '2 minutes' },
   { value: 300000, label: '5 minutes' },
+]
+// a photo taken at once: how long QuickIMS waits for the picture to begin
+const IMMEDIATE_TIMEOUTS = [
+  { value: 5000, label: '5 seconds' },
+  { value: 10000, label: '10 seconds' },
+  { value: 20000, label: '20 seconds' },
+  { value: 30000, label: '30 seconds' },
+  { value: 60000, label: '1 minute' },
 ]
 
 const ready = computed(() => hw.status === 'ready')
@@ -25,10 +34,9 @@ let tick = null
 let alive = true
 
 const secondsLeft = computed(() => Math.max(0, Math.ceil((test.deadline - now.value) / 1000)))
-const timeoutOptions = computed(() => {
-  const cur = Number(hwSettings.photo.timeoutMs)
-  return TIMEOUTS.some((t) => t.value === cur) ? TIMEOUTS : [...TIMEOUTS, { value: cur, label: `${Math.round(cur / 1000)} seconds` }]
-})
+const withCurrent = (list, cur) => (list.some((t) => t.value === cur) ? list : [...list, { value: cur, label: `${Math.round(cur / 1000)} seconds` }])
+const timeoutOptions = computed(() => withCurrent(TIMEOUTS, Number(hwSettings.photo.timeoutMs)))
+const immediateOptions = computed(() => withCurrent(IMMEDIATE_TIMEOUTS, Number(hwSettings.photo.immediateTimeoutMs)))
 const sensorNote = computed(() => {
   if (!hwSettings.photo.instandOff) return 'If the scanner sits in its stand, photos only work with the in-stand sensor off (User Guide p. 215).'
   // (during a photo QuickIMS itself has turned it off for a moment)
@@ -53,7 +61,7 @@ async function takeTest() {
   if (!ready.value || test.running) return
   dropPhoto()
   const wait = !!hwSettings.photo.waitForTrigger
-  const timeoutMs = wait ? Number(hwSettings.photo.timeoutMs) || 60000 : 10000
+  const timeoutMs = photoTimeoutMs(hwSettings.photo)
   now.value = Date.now()
   Object.assign(test, { running: true, waiting: wait, error: '', errorCode: '', note: '', deadline: now.value + timeoutMs })
   try {
@@ -63,7 +71,8 @@ async function takeTest() {
       return
     }
     if (p.cancelled) {
-      test.note = wait && !(hw.photo.received > 0) ? `Cancelled. ${STILL_WAITING}` : 'Cancelled.'
+      // no picture had begun (stray bytes such as an echo or a CR LF do not count): the scanner may still wait
+      test.note = wait && !hw.photo.arriving ? `Canceled. ${STILL_WAITING}` : 'Canceled.'
       return
     }
     test.photo = p
@@ -105,9 +114,9 @@ onBeforeUnmount(() => {
       <div class="card-head"><h2>Photos from the scanner</h2><Icon name="camera-iris" class="muted" /></div>
       <p class="small">
         The scanner can take a photo of a label or a device and QuickIMS attaches it to an item or location
-        (<strong>From scanner</strong> under Photos &amp; documents). Photos are <strong>greyscale only</strong>, up to
-        1280 × 1080 pixels (about 1.4 megapixels; take a test photo to see what this scanner really sends). Hold the
-        scanner 10-15 cm (4-6 in) from the label (User Guide p. 216).
+        (<strong>From scanner</strong> under Photos &amp; documents). The User Guide documents only <strong>grayscale</strong>
+        (and black-and-white) pictures (p. 220-221), up to 1280 × 1080 pixels (about 1.4 megapixels; take a test photo to see
+        what this scanner really sends). Hold the scanner 10-15 cm (4-6 in) from the label (User Guide p. 216).
       </p>
       <p v-if="hwSettings.photo.waitForTrigger" class="small">
         With <strong>Wait for the trigger</strong> on, QuickIMS asks for a photo and the scanner takes it when you
@@ -125,9 +134,16 @@ onBeforeUnmount(() => {
             <option v-for="t in timeoutOptions" :key="t.value" :value="t.value">{{ t.label }}</option>
           </select>
         </div>
+        <div v-else class="field">
+          <label for="photo-timeout-now">Wait for the picture at most</label>
+          <select id="photo-timeout-now" v-model.number="hwSettings.photo.immediateTimeoutMs" data-testid="photo-timeout-now">
+            <option v-for="t in immediateOptions" :key="t.value" :value="t.value">{{ t.label }}</option>
+          </select>
+          <span class="help">A picture that is still arriving is never cut off at this time.</span>
+        </div>
         <div class="field">
           <label class="check"><input v-model="hwSettings.photo.lights" type="checkbox" data-testid="photo-lights" /> Scanner lights on</label>
-          <span class="help">Best when hand-held. Off uses room light only, which is better for glossy or colour documents in a stand (User Guide p. 217).</span>
+          <span class="help">On is preferred when the scanner is hand-held; off (room light only) for color documents such as ID cards, especially in a stand (User Guide p. 217).</span>
         </div>
         <div class="field">
           <label class="check"><input v-model="hwSettings.photo.beep" type="checkbox" data-testid="photo-beep" /> Beep when the photo is taken</label>
@@ -161,7 +177,7 @@ onBeforeUnmount(() => {
         </div>
         <div class="field">
           <label class="check"><input v-model="hwSettings.photo.autoContrast" type="checkbox" data-testid="photo-contrast" /> Auto contrast</label>
-          <span class="help">Stretches the grey levels for more contrast (histogram stretch, User Guide p. 222).</span>
+          <span class="help">Stretches the gray levels for more contrast (histogram stretch, User Guide p. 222).</span>
         </div>
         <div class="field">
           <label class="check"><input v-model="hwSettings.photo.sharpen" type="checkbox" data-testid="photo-sharpen" /> Sharpen edges</label>
@@ -173,6 +189,7 @@ onBeforeUnmount(() => {
 
     <div class="card">
       <div class="card-head"><h2>Test photo</h2></div>
+      <ScannerRestoreNotice :keys="['TRGSSW']" />
       <div v-if="!ready" class="notice warn small" data-testid="photo-not-ready">
         <Icon name="alert" size="sm" />
         <span v-if="hw.status === 'no-reply'">The scanner sends scans but does not answer commands, so it cannot take photos. See the Connection tab.</span>
@@ -191,7 +208,7 @@ onBeforeUnmount(() => {
 
       <div v-if="test.running" class="notice info mt" aria-live="polite" data-testid="photo-progress">
         <Icon name="camera-iris" size="sm" />
-        <span v-if="hw.photo.capturing && hw.photo.received > 256">Receiving the picture… {{ Math.max(1, Math.round(hw.photo.received / 1024)) }} KB so far</span>
+        <span v-if="hw.photo.capturing && hw.photo.arriving">Receiving the picture… {{ photoSizeText(hw.photo.received) }} so far</span>
         <span v-else-if="test.waiting"><strong>Aim the scanner at something and pull the trigger.</strong> Waiting {{ secondsLeft }} s…</span>
         <span v-else>Taking the photo…</span>
       </div>
@@ -208,9 +225,9 @@ onBeforeUnmount(() => {
           <img :src="test.photo.url" alt="Test photo from the scanner" data-testid="photo-test-image" style="max-height: 360px; border-radius: var(--radius-sm)" />
         </div>
         <dl class="props mt" data-testid="photo-test-info">
-          <dt>Format</dt><dd>{{ String(test.photo.format || '').toUpperCase() }} (greyscale)</dd>
+          <dt>Format</dt><dd>{{ String(test.photo.format || '').toUpperCase() }}<template v-if="photoColorText(test.photo)"> ({{ photoColorText(test.photo) }})</template></dd>
           <dt>Size</dt><dd>{{ test.photo.width && test.photo.height ? `${test.photo.width} × ${test.photo.height} pixels` : 'unknown' }}</dd>
-          <dt>File</dt><dd>{{ Math.max(1, Math.round(test.photo.bytes / 1024)) }} KB</dd>
+          <dt>File</dt><dd>{{ photoSizeText(test.photo.bytes) }}</dd>
           <dt>Time</dt><dd>{{ test.photo.ms }} ms<span v-if="test.waiting" class="muted small"> (including the wait for the trigger)</span></dd>
         </dl>
       </div>

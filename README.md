@@ -104,8 +104,9 @@ cd frontend && npm ci && npm run dev
 node scripts/test-tracking.mjs
 ```
 
-Honeywell USB Serial tests (no browser, no network): the protocol and device layer, the simulated
-scanner in `e2e/honeywell-sim.js`, and the core against that simulator through a mock Web Serial port:
+Honeywell USB Serial tests (no browser, no network): the protocol and device layer (and US spelling
+in the app and the docs), the simulated scanner in `e2e/honeywell-sim.js`, and the core against that
+simulator through a mock Web Serial port (also the port choice and the open errors):
 
 ```bash
 node scripts/test-honeywell.mjs
@@ -163,8 +164,9 @@ cd frontend && npm run build
 cd backend && DATA_DIR=/tmp/quickims-e2e STATIC_DIR=../frontend/dist uvicorn app.main:get_app --factory --port 8000
 ```
 
-Run the scripts in `frontend/`. Always give the account (here the administrator `admin` with the
-password `correct-horse-1`, which the smoke test creates): shells set `$USER` to your own login name.
+Run the scripts in `frontend/`. The scripts that sign in use `QUICKIMS_USER` (default `admin`) and
+`PASS` (default `correct-horse-1`, the administrator the smoke test creates); they ignore `$USER`, which
+shells set to your own login name.
 
 Smoke test of an instance that is **not set up yet** (a new data directory, and the server started
 without `ADMIN_USERNAME`/`ADMIN_PASSWORD`): First Setup, locations, items, a scanner typing with a
@@ -185,11 +187,11 @@ BASE=http://127.0.0.1:8000 QUICKIMS_USER=admin PASS=correct-horse-1 node e2e/tou
 ```
 
 ```bash
-BASE=http://127.0.0.1:8000 USER=admin PASS=correct-horse-1 PRINTER_PORT=8891 node e2e/printer.cjs
+BASE=http://127.0.0.1:8000 QUICKIMS_USER=admin PASS=correct-horse-1 PRINTER_PORT=8891 node e2e/printer.cjs
 ```
 
 ```bash
-BASE=http://127.0.0.1:8000 USER=admin PASS=correct-horse-1 node e2e/scanner.cjs
+BASE=http://127.0.0.1:8000 QUICKIMS_USER=admin PASS=correct-horse-1 node e2e/scanner.cjs
 ```
 
 ```bash
@@ -210,8 +212,12 @@ BASE=http://127.0.0.1:8000 QUICKIMS_USER=admin PASS=correct-horse-1 node e2e/pro
   with `DOWN_CMD` and `UP_CMD` (shell commands that stop and start QuickIMS), uses a real one at an
   `https://` `BASE` whose certificate the browser trusts (`CHROME_ARGS` adds Chromium arguments).
 - `scanner.cjs` drives the scanner pages with the simulated Honeywell scanner of
-  `e2e/honeywell-sim.js`: `SECTIONS=sounds,photo` runs only some sections, `VARIANT=0` skips the second
-  run with the other reply framing, `SIM_OPTS='{"chunkSize":1}'` passes simulator options.
+  `e2e/honeywell-sim.js`: `SECTIONS=sounds,photo` runs only some sections (the list is in the file's
+  header; `ports` covers another serial device allowed before the scanner, `open-error` a port the
+  system does not open, `insecure` a plain `http://` address, for which a second Chromium maps
+  `inv.test` to a `BASE` on 127.0.0.1, `fixes` texts and controls checked against the User Guide),
+  `VARIANT=0` skips the second run with the other reply framing, `SIM_OPTS='{"chunkSize":1}'` passes
+  simulator options.
 
 Sign-in and First Setup paths that must not be a dead end (an administrator that already exists,
 Sign out with "Sign in automatically", the local account during automatic sign-in), on another

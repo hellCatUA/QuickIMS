@@ -8,6 +8,7 @@
 // - Honeywell scanner in USB Serial mode and ready: a button triggers a scan from QuickIMS; the
 //   code it reads goes into this field (like the camera button), or to the normal scan handling
 //   with :trigger-into-field="false".
+// The "scan" event passes the code and where it came from: 'keyboard', 'camera' or 'serial' (the bus names).
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import Modal from './Modal.vue'
@@ -48,7 +49,7 @@ function onKeyDown(e) {
       const scanned = burst.map((b) => b.ch).join('')
       model.value = props.replaceOnScan ? scanned : before.value.slice(0, before.start) + scanned + before.value.slice(before.end)
       burst = []
-      emit('scan', scanned)
+      emit('scan', scanned, 'keyboard')
       return
     }
     burst = []
@@ -76,7 +77,7 @@ function onKeyDown(e) {
 function onCamera({ value }) {
   showCamera.value = false
   model.value = value
-  emit('scan', value)
+  emit('scan', value, 'camera')
 }
 
 // ---- trigger the serial scanner from this field ----------------------------------------------
@@ -100,10 +101,10 @@ async function onTrigger() {
   }
   if (props.triggerIntoField) {
     offTrigger = onScan(
-      ({ value }) => {
+      ({ value, source }) => {
         disarm()
         model.value = value
-        emit('scan', value)
+        emit('scan', value, source)
       },
       { allowRepeat: true },
     )
