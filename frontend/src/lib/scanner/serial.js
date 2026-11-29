@@ -188,7 +188,7 @@ export function describeSerialError(e, { platform = clientPlatform(), filtered =
   const details = message ? `${name}: ${message}` : name
   const out = (kind, title, error, steps, extra = {}) => ({ kind, level: 'error', title, error, steps, details, showAll: false, ...extra })
   if (name === 'NotFoundError') {
-    const notListed = { text: 'The scanner is in no list: it is still in keyboard mode (scan the "USB Serial" code, User Guide p. 12), or (Windows) the Honeywell driver is missing.' }
+    const notListed = { text: 'If the scanner is in no list at all, it is still in keyboard mode (scan the "USB Serial" code, User Guide p. 12), or (Windows) the Honeywell driver is missing.' }
     const steps = filtered
       ? [{ text: 'The list shows only Honeywell devices. If your scanner was not in it (another brand, or other USB ids), press Show all ports.' }, notListed]
       : [notListed]
