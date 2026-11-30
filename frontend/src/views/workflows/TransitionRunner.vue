@@ -1,7 +1,9 @@
 <script setup>
 // Status/location/hand-over changes for scanned items: Install, RMA, Ship, Check out, Check in…
 // Setup: where to (if asked), who receives (check out), batch questions (e.g. parcel tracking
-// number). Then scan items one after another.
+// number). Then scan items one after another. After a change is applied the item's label can print by itself
+// (the workflow's "Print label after the change", design F4): Automatically on this device's label printer - with the
+// workflow's template, else Automatic, so an item that became RMA prints the RMA label - or Ask (the print dialog).
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import Icon from '@/components/Icon.vue'
@@ -10,11 +12,12 @@ import Modal from '@/components/Modal.vue'
 import PrintDialog from '@/components/PrintDialog.vue'
 import ScanField from '@/components/ScanField.vue'
 import StatusChip from '@/components/StatusChip.vue'
-import { get } from '@/lib/api'
+import { get, net } from '@/lib/api'
 import { lookupCode, resolveOne } from '@/lib/lookup'
+import { printLabels, printsDirectly, toastPrintError } from '@/lib/printing'
 import { onScan } from '@/lib/scanner/bus'
 import { doubleScan } from '@/lib/scanner/session'
-import { find } from '@/lib/store'
+import { devicePrinter, find } from '@/lib/store'
 import { detectTracking } from '@/lib/tracking'
 import { feedback, toast } from '@/lib/ui'
 import OpLog from './OpLog.vue'
@@ -154,7 +157,21 @@ function submit(ref_, label, itemAnswers, key = '') {
   applyPrompts(batchPrompts.value, batch.value, payload)
   applyPrompts(itemPrompts.value, itemAnswers, payload)
   const sub = [targetStatus.value?.name, location.value && payload.location_mode === 'set' ? `→ ${location.value.name}` : '', payload.assignee?.name ? `→ ${payload.assignee.name}` : ''].filter(Boolean).join(' ')
-  run('transition', payload, label, sub, { keys: key ? [key] : [] })
+  run('transition', payload, label, sub, { keys: key ? [key] : [] }).then(printAfter)
+}
+/** The label after a change (the workflow's print option): printed on this device's printer, or the print dialog. A change
+ * waiting in the queue prints nothing now; its row gets the print button once it is applied. */
+function printAfter(row) {
+  const p = o.value.print || {}
+  if (!p.mode || p.mode === 'none') return
+  if (row.status === 'queued') return toast('The label can be printed once the change is sent')
+  const item = row.status === 'applied' ? row.result?.item : null
+  if (!item) return
+  const printer = devicePrinter()
+  if (p.mode === 'auto' && printsDirectly(printer) && net.online) {
+    printLabels({ printer, targets: [{ type: 'item', id: item.id }], template_id: p.template_id || null, copies: p.copies || 1 })
+      .catch((e) => toastPrintError(e, 'Label not printed'))
+  } else printFor.value = item // Ask, or no printer that prints by itself here
 }
 function confirmItem() {
   const missing = missingRequired(itemPrompts.value, itemValues.value)

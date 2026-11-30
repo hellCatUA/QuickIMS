@@ -4,6 +4,7 @@ import Icon from '@/components/Icon.vue'
 import IconPicker from '@/components/IconPicker.vue'
 import LocationPicker from '@/components/LocationPicker.vue'
 import Modal from '@/components/Modal.vue'
+import FieldPicker from '@/components/fields/FieldPicker.vue'
 import { del, get, post, put } from '@/lib/api'
 import { loadBootstrap, store } from '@/lib/store'
 import { confirmDialog, toast, toastError } from '@/lib/ui'
@@ -20,17 +21,29 @@ const defaults = ref(null)
 const pickFixed = ref(false)
 const fixedLabel = ref('')
 
+// Options added by later versions, filled in for a workflow read from an older cached bootstrap (design F2, F4).
+function withNewOptions(w) {
+  const opts = w.options
+  if (w.kind === 'receive' && !(opts.quick && typeof opts.quick === 'object')) opts.quick = { enabled: true, default: 'one', key_ref: '' }
+  if ((w.kind === 'receive' || w.kind === 'transition') && !(opts.print && typeof opts.print === 'object')) opts.print = { mode: w.kind === 'receive' ? 'auto' : 'none', template_id: null, copies: 1 }
+  return w
+}
 async function open(w, kind = 'receive') {
   if (!defaults.value) defaults.value = (await get('/api/workflows/defaults')).defaults
-  edit.value = w
+  edit.value = withNewOptions(w
     ? JSON.parse(JSON.stringify(w))
-    : { name: '', description: '', icon: 'play', color: '#0b6bcb', kind, options: JSON.parse(JSON.stringify(defaults.value[kind])), is_active: true, sort_order: store.workflows.length }
+    : { name: '', description: '', icon: 'play', color: '#0b6bcb', kind, options: JSON.parse(JSON.stringify(defaults.value[kind])), is_active: true, sort_order: store.workflows.length })
   fixedLabel.value = edit.value.options.location?.location_id ? `#${edit.value.options.location.location_id}` : ''
 }
 function changeKind(kind) {
   edit.value.kind = kind
   edit.value.options = JSON.parse(JSON.stringify(defaults.value[kind]))
+  withNewOptions(edit.value)
 }
+// label templates a workflow prints items with
+const itemTemplates = computed(() => store.templates.filter((t) => t.target === 'item' || t.target === 'any'))
+// the item type the "saved as" picker shows fields of: the workflow's only type, else every type's
+const onlyType = computed(() => (o.value?.item_type_ids?.length === 1 ? o.value.item_type_ids[0] : null))
 async function save() {
   try {
     const { id, ...body } = edit.value
@@ -65,6 +78,10 @@ function promptLabel(p, v) {
 }
 const o = computed(() => edit.value?.options)
 </script>
+
+<style scoped>
+.mb-s { margin-bottom: 0.35rem; }
+</style>
 
 <template>
   <div>
@@ -128,9 +145,22 @@ const o = computed(() => edit.value?.options)
             <select v-model="o.print.mode"><option value="auto">Automatically (on the device's label printer)</option><option value="ask">Ask</option><option value="none">No</option></select>
           </div>
           <div class="field"><label>Label template</label>
-            <select v-model="o.print.template_id"><option :value="null">Type default</option><option v-for="t in store.templates" :key="t.id" :value="t.id">{{ t.name }}</option></select>
+            <select v-model="o.print.template_id"><option :value="null">Automatic (status, category or type)</option><option v-for="t in itemTemplates" :key="t.id" :value="t.id">{{ t.name }}</option></select>
           </div>
           <label class="check"><input v-model="o.merge_stock" type="checkbox" /> Add quantity to existing stock at the same place</label>
+        </template>
+        <template v-if="edit.kind === 'transition'">
+          <div class="field"><label>Print label after the change</label>
+            <select v-model="o.print.mode" data-testid="wf-print-mode"><option value="none">No</option><option value="auto">Automatically (on the device's label printer)</option><option value="ask">Ask</option></select>
+          </div>
+          <template v-if="o.print.mode !== 'none'">
+            <div class="field"><label>Label template</label>
+              <select v-model="o.print.template_id" data-testid="wf-print-template"><option :value="null">Automatic (status, category or type)</option><option v-for="t in itemTemplates" :key="t.id" :value="t.id">{{ t.name }}</option></select>
+            </div>
+            <div class="field"><label>Copies</label>
+              <select v-model.number="o.print.copies" data-testid="wf-print-copies"><option v-for="n in 10" :key="n" :value="n">{{ n }}</option></select>
+            </div>
+          </template>
         </template>
         <template v-if="edit.kind === 'transition'">
           <div class="field"><label>Person</label>
@@ -154,6 +184,23 @@ const o = computed(() => edit.value?.options)
           <div class="field"><label>Note</label><select v-model="o.note"><option value="optional">Optional</option><option value="required">Required</option><option value="none">No note</option></select></div>
         </template>
       </div>
+
+      <fieldset v-if="edit.kind === 'receive' && o.quick" data-testid="wf-quick">
+        <legend>Quick scan</legend>
+        <label class="check mb-s"><input v-model="o.quick.enabled" type="checkbox" data-testid="wf-quick-enabled" /> Offer Quick scan</label>
+        <p class="small muted">Scan a whole parcel of devices one after another, review them, then confirm. Codes are generated, so it is not offered when every item needs a pre-printed label.</p>
+        <div v-if="o.quick.enabled" class="form-grid two">
+          <div class="field">
+            <label for="wf-quick-default">Start in</label>
+            <select id="wf-quick-default" v-model="o.quick.default" data-testid="wf-quick-default"><option value="one">One by one</option><option value="quick">Quick scan</option></select>
+            <span class="help">Each device then remembers the mode it used last.</span>
+          </div>
+          <div class="field">
+            <label>In Quick scan, a scan that no rule recognizes is saved as</label>
+            <FieldPicker v-model="o.quick.key_ref" use="write" :type-id="onlyType" empty-label="Automatic (the type's serial number field)" data-testid="wf-quick-key" />
+          </div>
+        </div>
+      </fieldset>
 
       <template v-if="'prompts' in o">
         <h3 class="mt">Questions</h3>
