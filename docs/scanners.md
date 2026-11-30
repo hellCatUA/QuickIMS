@@ -266,7 +266,16 @@ workflows and Free mode). At the bottom of the Sounds tab, *Play confirmations o
   will beep every time a BEL character is received from the host" (p. 78). Choosing a scanner mode
   turns *Beep on BEL* on (saved).
 - Beeps per event (0-5 each, with a *Test* button): *Scan accepted* 1, *Needs attention* 2, *Scan
-  rejected* 3, *Every scan* 0; 150 ms between beeps.
+  rejected* 3, *Every scan* 0, *Already scanned* 4, fast (50 ms apart; its *Pause* can also be *Same as
+  the others*); 150 ms between the other beeps. In the scanner modes each event also has *On scanner*,
+  which plays its beeps on the scanner only.
+- *Already scanned* plays when something is scanned again in the same session: the same Quick scan
+  batch or workflow run, the item form, the Free mode list. Its computer sound and the places it plays
+  in are set under *This device* → *Feedback* → *Already scanned (double scan)*. Patterns of
+  consecutive scans never mix: each starts at least twice the pause after the last beep of the one
+  before (300 ms with 150 ms). Whether 4 fast beeps sound clearly different from the 3 of *Scan
+  rejected* on the 1960g is not verified (the BEL tone and length are not documented) - try it with
+  *On scanner*.
 - Without a ready COM scanner, or while the scanner's *Beep on BEL* is off as far as QuickIMS last
   read it (for example after a factory reset), QuickIMS plays its confirmations on the computer
   speaker; while it has not read *Beep on BEL* yet, it plays them on both. With *Ask the scanner for

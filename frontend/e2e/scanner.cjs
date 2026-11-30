@@ -1080,6 +1080,39 @@ async function soundsSection(page) {
     await shot(page, '14-confirmations', true)
   })
 
+  await step('confirmations: Already scanned - 4 beeps, Fast; Test and On scanner give BEL 4; its Pause; On scanner per event', async () => {
+    assert.equal(await page.inputValue(tid('confirm-pattern-double')), '4')
+    assert.equal(await page.inputValue(tid('confirm-gap-double')), '50')
+    assert.deepEqual(await page.locator(`${tid('confirm-gap-double')} option`).allInnerTexts(), ['Same as the others', 'Fast (50 ms)'])
+    const belTimes = async (t) => (await S.events(page, 'bel', t)).map((e) => e.at)
+    const apart = (at) => at.slice(1).map((x, i) => x - at[i])
+    // Test plays the event as QuickIMS does: in this mode the scanner's 4 beeps, with the row's own fast pause
+    let t = Date.now()
+    const n0 = await tones(page)
+    await page.click(tid('confirm-test-double'))
+    await expectBels(page, t, 4)
+    assert.ok(apart(await belTimes(t)).every((g) => g < 110), `Fast: 50 ms, not the shared 120 ms: ${apart(await belTimes(t)).join(', ')}`)
+    assert.equal((await tonesSince(page, n0)).length, 0, 'the computer stays quiet in scanner mode')
+    // On scanner: the beeps on the scanner only, each event with its own pause
+    t = Date.now()
+    await page.click(tid('confirm-scanner-double'))
+    await expectBels(page, t, 4)
+    t = Date.now()
+    await page.click(tid('confirm-scanner-ok'))
+    await expectBels(page, t, 2)
+    assert.ok(apart(await belTimes(t))[0] >= 100, 'Scan accepted keeps the shared pause')
+    assert.equal(await page.isDisabled(tid('confirm-scanner-read')), true, 'Every scan has no beep to play')
+    // Pause: the same as the others (stored as 0), then Fast again
+    await page.selectOption(tid('confirm-gap-double'), '0')
+    assert.deepEqual((await hwSettingsLS(page)).feedback.gapsMs, { double: 0 })
+    t = Date.now()
+    await page.click(tid('confirm-scanner-double'))
+    await expectBels(page, t, 4)
+    assert.ok(apart(await belTimes(t)).every((g) => g >= 100), `the shared 120 ms: ${apart(await belTimes(t)).join(', ')}`)
+    await page.selectOption(tid('confirm-gap-double'), '50')
+    assert.deepEqual((await hwSettingsLS(page)).feedback.gapsMs, { double: 50 })
+  })
+
   await step("confirmations: turn the scanner's own good-read beep off (cancel, confirm) and on", async () => {
     await page.click(tid('confirm-own-beep-off'))
     await answerDialog(page, false, /good-read beep/)
