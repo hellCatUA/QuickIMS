@@ -46,8 +46,12 @@ def workflow_defaults(_u: User = Depends(require_viewer)):
 
 
 def _save(w: Workflow, body: WorkflowIn) -> None:
+    options = dict(body.options or {})
+    if w.id is not None and body.kind == "receive" and "quick" not in options and "quick" in (w.options or {}):
+        # options without "quick" come from a tab or a cached app from before Quick scan: keep the stored ones
+        options["quick"] = w.options["quick"]
     try:
-        opts = normalize_options(body.kind, body.options)
+        opts = normalize_options(body.kind, options)
     except WorkflowError as exc:
         raise HTTPException(400, str(exc))
     w.name, w.description, w.icon, w.color = body.name, body.description, body.icon, body.color

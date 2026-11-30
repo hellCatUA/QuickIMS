@@ -249,6 +249,12 @@ def test_the_app_starts_on_an_upgraded_database(data_dir):
         assert [c["name"] for c in data["categories"]] == ["Equipment", "Wi-Fi"]
         assert data["item_types"][0]["name_template"] == "{{f.manufacturer}} {{f.model}}"
         assert data["workflows"][0]["options"]["status_id"] == 1
+        # v2 keys on old data: Quick scan options from the defaults, no scan rules (nothing seeded)
+        assert data["workflows"][0]["options"]["quick"] == {"enabled": True, "default": "one", "key_ref": ""}
+        assert data["scan_rules"] == []
+        assert data["statuses"][0]["label_template_id"] is None
+        assert {c["name"]: c["short_name"] for c in data["categories"]} == {"Equipment": "", "Wi-Fi": ""}
+        assert data["item_types"][0]["naming"] == {"inputs": []}
         item = client.get("/api/items/1").json()
         assert (item["status"]["name"], item["location"]["code"], item["category"]["name"]) == ("RMA", "SH-QQ0001", "Wi-Fi")
         # nothing was seeded into the existing database
