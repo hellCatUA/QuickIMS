@@ -249,3 +249,47 @@ def sample_context(target: str, *, org: str, today: date | str) -> dict:
     ctx["date"] = day
     ctx["org"] = _str(org)
     return ctx
+
+
+# ---- from stored rows ----------------------------------------------------------------------------------
+
+def item_values(db, refs, item) -> ItemValues:
+    """The plain values of a stored item: its row, its location and its identifiers by id (the lookup
+    mirrors of its fields included), as labels and automatic names read them."""
+    from .identifiers import list_identifiers
+
+    loc = refs.locations.get(item.location_id)
+    location = ({"name": loc.name, "path": refs.locations.path_str(item.location_id), "code": loc.code}
+                if loc is not None else None)
+    return ItemValues(
+        id=item.id, code=item.code or "", name=item.name or "", quantity=item.quantity, unit=None,
+        assignee=item.assignee_name, notes=item.notes, created=item.created_at, type_id=item.item_type_id,
+        category_id=item.category_id, status_id=item.status_id, location=location,
+        attributes=dict(item.attributes or {}),
+        identifiers=[{"kind": i.kind, "value": i.value} for i in list_identifiers(db, "item", item.id)],
+    )
+
+
+def item_context(db, refs, item, org: str, *, input: dict | None = None, today: date | str | None = None) -> dict:
+    """The context of a stored item (labels: today = the print date; names: the op's date)."""
+    return build_item_context(item_values(db, refs, item), Lookups.from_refs(refs), org=org,
+                              today=today if today is not None else date.today(), input=input)
+
+
+def location_values(refs, loc) -> LocationValues:
+    parent = refs.locations.get(loc.parent_id)
+    return LocationValues(
+        id=loc.id, code=loc.code or "", name=loc.name or "", type_id=loc.location_type_id,
+        path=refs.locations.path_str(loc.parent_id), full_path=refs.locations.path_str(loc.id),
+        parent=parent.name if parent is not None else "", attributes=dict(loc.attributes or {}),
+    )
+
+
+def location_context(refs, loc, org: str, *, today: date | str | None = None) -> dict:
+    return build_location_context(location_values(refs, loc), Lookups.from_refs(refs), org=org,
+                                  today=today if today is not None else date.today())
+
+
+def blank_context(code: str, org: str, *, today: date | str | None = None) -> dict:
+    return {"code": code, "qr": code, "name": "", "f": {}, "ident": {}, "ident_new": {},
+            "date": _iso_date(today if today is not None else date.today()), "org": _str(org)}

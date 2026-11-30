@@ -6,7 +6,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import Item, ItemType, Location, User
+from ..models import Item, Location, User
 from .codes import claim_code, generate_code
 from .events import record
 from .fields import display_value, validate_values
@@ -17,12 +17,16 @@ from .identifiers import (
     list_identifiers,
     sync_field_identifiers,
 )
+from .naming import clean_name_input, has_rule, latest_name_input, render_name
 from .refs import Refs
-from .templating import render
 
 
 class ItemError(ValueError):
     pass
+
+
+class NoNameRule(ItemError):
+    """Auto-name on an item whose type has no automatic name (HTTP 422)."""
 
 
 def _now() -> datetime:
@@ -86,6 +90,8 @@ def item_dict(item: Item, refs: Refs, *, detail: bool = False, db: Session | Non
                 "status_changed_at": item.status_changed_at.isoformat() if item.status_changed_at else None,
                 "created_by": (cu.display_name or cu.username) if cu else None,
                 "updated_by": (uu.display_name or uu.username) if uu else None,
+                # the values asked when scanning that its name was made with (the newest recorded)
+                "name_input": latest_name_input(db, item.id) if db else {},
             }
         )
     return out
@@ -108,15 +114,13 @@ def _apply_defaults(fields: list[dict], attrs: dict) -> dict:
     return out
 
 
-def name_for(t: ItemType, attrs: dict, identifiers: list[dict] | None) -> str:
-    if t.name_template:
-        ident = {}
-        for i in identifiers or []:
-            ident.setdefault(i.get("kind") or "other", i.get("value"))
-        name = render(t.name_template, {"f": attrs, "ident": ident, "type": t.name})
-        if name:
-            return name[:255]
-    return t.name
+def _rule_name(db: Session, refs: Refs, item: Item, input: dict, when: datetime) -> str:
+    """The name the type's rule gives this item now, read like a label reads it (its stored code,
+    identifiers by id and lookup mirrors; flush first). The date is the op's date; no org."""
+    from .fieldctx import item_context
+
+    t = refs.types[item.item_type_id]
+    return render_name(t.name_template, item_context(db, refs, item, "", input=input, today=when), t.name)
 
 
 def create_item(
@@ -140,7 +144,11 @@ def create_item(
     op_id: str | None = None,
     occurred_at: datetime | None = None,
     event_note: str | None = None,
+    name_input: dict | None = None,
 ) -> tuple[Item, bool]:
+    """Create an item (or add the quantity to matching stock with merge). A typed name wins over the
+    type's rule, which wins over the type name; the rule is rendered after the code, the given
+    identifiers and the lookup mirrors are stored, with the asked values ``name_input``."""
     t = refs.types.get(item_type_id)
     if t is None:
         raise ItemError("Item type not found")
@@ -187,9 +195,11 @@ def create_item(
                 return ex, True
 
     final_code = claim_code(db, code) if code else generate_code(db, t.code_prefix, t.code_mode, t.code_length)
+    typed = (name or "").strip()[:255]
+    inputs = clean_name_input(name_input)
     item = Item(
         code=final_code,
-        name=(name or "").strip()[:255] or name_for(t, attrs, identifiers),
+        name=typed or t.name,  # the type name until the rule is rendered below
         item_type_id=t.id,
         category_id=cat_id,
         status_id=sid,
@@ -209,13 +219,18 @@ def create_item(
         add_identifier(db, "item", item.id, ident.get("kind") or "other", ident.get("value") or "")
     sync_field_identifiers(db, "item", item.id, fields, attrs)
     db.flush()
+    if not typed and has_rule(t):
+        item.name = _rule_name(db, refs, item, inputs, when)
     refresh_search_text(db, refs, item)
     where = refs.locations.path_str(item.location_id) if item.location_id else "no location"
     status_name = refs.statuses[sid].name if sid in refs.statuses else "-"
+    data = {"status_id": sid, "location_id": item.location_id, "quantity": qty, "note": event_note}
+    if inputs:
+        data["name_input"] = inputs
     record(
         db, "item", item.id, "created", user=user,
         summary=f"Created ({status_name}) at {where}",
-        data={"status_id": sid, "location_id": item.location_id, "quantity": qty, "note": event_note},
+        data=data,
         workflow_id=workflow_id, op_id=op_id, occurred_at=when,
     )
     return item, False
@@ -233,13 +248,20 @@ def update_item(
     op_id: str | None = None,
     occurred_at: datetime | None = None,
 ) -> list[str]:
-    """Apply changes and write history. Returns the list of event actions written."""
+    """Apply changes and write history. Returns the list of event actions written.
+
+    ``auto_name``: rename from the type's rule after the other changes (``name`` is ignored), with the
+    newest recorded asked values overlaid by ``name_input`` when given; the rename and those values go
+    into the same "updated" event. NoNameRule when the type has no rule."""
     when = occurred_at or _now()
     actions: list[str] = []
     diffs: dict[str, list] = {}
     ev = dict(user=user, workflow_id=workflow_id, op_id=op_id, occurred_at=when)
+    auto_name = bool(changes.get("auto_name"))
+    given_input = changes.get("name_input") if auto_name else None
+    recorded_input: dict | None = None
 
-    if changes.get("name") is not None:
+    if changes.get("name") is not None and not auto_name:
         new = changes["name"].strip()[:255]
         if not new:
             raise ItemError("Name is required")
@@ -343,8 +365,26 @@ def update_item(
         record(db, "item", item.id, action, summary=action.capitalize(), data={"note": note}, **ev)
         actions.append(action)
 
+    if auto_name:
+        t = refs.types.get(item.item_type_id)
+        if not has_rule(t):
+            raise NoNameRule("This type has no automatic name")
+        inputs = latest_name_input(db, item.id)
+        given = clean_name_input(given_input)
+        if given:  # new values (an empty one too) win from now on: recorded with the rename
+            inputs = {**inputs, **given}
+            recorded_input = inputs
+        db.flush()  # the session does not autoflush: the render reads the stored identifiers
+        new_name = _rule_name(db, refs, item, inputs, when)
+        if new_name != item.name:
+            diffs["name"] = [item.name, new_name]
+            item.name = new_name
+
     if diffs:
-        record(db, "item", item.id, "updated", summary="Edited " + ", ".join(diffs), data={"changes": diffs, "note": note}, **ev)
+        data = {"changes": diffs, "note": note}
+        if recorded_input is not None:
+            data["name_input"] = recorded_input
+        record(db, "item", item.id, "updated", summary="Edited " + ", ".join(diffs), data=data, **ev)
         actions.append("updated")
     elif note and not actions:
         record(db, "item", item.id, "note", summary=note[:200], data={"note": note}, **ev)
