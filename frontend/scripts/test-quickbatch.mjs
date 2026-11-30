@@ -344,6 +344,7 @@ test('codeindex: a receive result teaches the index the new identifiers at once;
 
 test('codeindex: a refresh answered before our op was applied keeps what the op taught; the patched index is saved', async () => {
   await resetQueue()
+  await sleep(5) // the notes of the test before are older than this test's refreshes (a note of the same ms is kept)
   await loadIndex(INDEX)
   // the refresh request leaves; the op's result arrives before the answer (which does not know the new item yet)
   let release
@@ -445,6 +446,535 @@ test('lookupMany(): online in requests of 50 codes, merged; offline from this de
   // an error that is not "offline" is not hidden behind the local copy
   server.routes['/api/lookup/batch'] = () => ({ status: 422, body: { detail: 'Too many codes' } })
   await assert.rejects(lookupMany(['A']), /Too many codes/)
+})
+
+// ================================================================================================
+// lib/receive/batch.js - Quick scan's batch (design F2)
+// ================================================================================================
+const B = await import('../src/lib/receive/batch.js')
+const { printInChunks } = await import('../src/lib/receive/print.js')
+const { COMMON_RULES } = await import('../src/lib/scan/rules.js')
+
+const ruleOf = (id, extra = {}) => ({ id: COMMON_RULES.findIndex((r) => r.id === id) + 1, enabled: true, sort_order: 0, ...JSON.parse(JSON.stringify(COMMON_RULES.find((r) => r.id === id).rule)), ...extra })
+const RULES = [ruleOf('gs1-serial'), ruleOf('named'), ruleOf('sn-after'), ruleOf('mac-after')]
+const TRACKING = '1Z999AA10123456784' // a UPS sample number
+const PROMPTS = [
+  { key: 'inbound_tracking', label: 'Inbound tracking number', type: 'code', target: 'identifier', identifier_kind: 'tracking', scope: 'batch', required: false, options: [] },
+  { key: 'po', label: 'Order number', type: 'text', target: 'note', identifier_kind: '', scope: 'batch', required: false, options: [] },
+  { key: 'condition', label: 'Condition', type: 'text', target: 'attribute', identifier_kind: '', scope: 'item', required: false, options: [], default: 'new' },
+]
+function wfOf(options = {}) {
+  return {
+    id: 7, kind: 'receive', name: 'Receive',
+    options: {
+      item_type_ids: [], status_id: 5, location: { mode: 'ask', location_id: null }, code: 'ask', type_fields: 'all', prompts: PROMPTS,
+      print: { mode: 'auto', template_id: null, copies: 1 }, merge_stock: true, quick: { enabled: true, default: 'one', key_ref: '' }, ...options,
+    },
+  }
+}
+// the offline index of these tests: AP-1 (serial 2236K0012345, MAC 78:45:58:AA:BB:CC), Device's and Cable's product
+// barcodes, two shelves, two reserved pre-printed codes
+const QINDEX = {
+  ...INDEX,
+  etag: '"quick"',
+  identifiers: [...INDEX.identifiers, ['04006381333931', 'item_type', 2, 'gtin']],
+}
+function envOf(wf, { online = true, queued = new Map(), ownOps = new Set(), rules = RULES } = {}) {
+  return {
+    wf, rules, online, queued, ownOps,
+    local: (raw) => CI.localLookup(raw),
+    localMany: (codes) => CI.localLookupMany(codes).results,
+    reserved: (raw) => CI.isReserved(raw),
+  }
+}
+/** One scan the way QuickReceive handles it: classify, apply (a multi-line code that no rule reads: each line). */
+function scanInto(batch, raw, env, opts = {}) {
+  const cls = B.classifyScan(batch, raw, env, opts)
+  if (cls.kind === 'split') return cls.lines.map((l) => scanInto(batch, l, env)).at(-1)
+  return { cls, out: B.applyScan(batch, cls, { source: 'serial', env }) }
+}
+const rowBy = (batch, n) => batch.rows.find((r) => r.n === n)
+const startBatch = (wf, current = {}) => B.newBatch({ wf, user: { id: 1, display_name: 'Admin' }, current: { type_id: 1, ...current } })
+
+test('quick options: coerced like the server; offered for ask/auto with a unit type; the start mode', async () => {
+  assert.deepEqual(B.quickOptions({ options: {} }), { enabled: true, default: 'one', key_ref: '' }, 'an older cached workflow')
+  assert.deepEqual(B.quickOptions({ options: { quick: { enabled: false, default: 'x', key_ref: 'ignore' } } }), { enabled: false, default: 'one', key_ref: '' })
+  assert.equal(B.quickOptions({ options: { quick: { key_ref: 'f.sn', default: 'quick' } } }).key_ref, 'f.sn')
+  assert.deepEqual(B.quickOffer(wfOf()), { offered: true, help: '' })
+  assert.deepEqual(B.quickOffer(wfOf({ code: 'scan' })), { offered: false, help: 'Quick scan generates QuickIMS codes – this workflow needs pre-printed labels.' })
+  assert.equal(B.quickOffer(wfOf({ item_type_ids: [2] })).offered, false, 'only a type counted by quantity')
+  assert.equal(B.quickOffer(wfOf({ quick: { enabled: false } })).offered, false)
+  assert.equal(B.startMode(wfOf(), null), 'one')
+  assert.equal(B.startMode(wfOf({ quick: { enabled: true, default: 'quick' } }), null), 'quick')
+  assert.equal(B.startMode(wfOf(), 'quick'), 'quick', 'the mode used last on this device')
+  assert.equal(B.startMode(wfOf({ code: 'scan' }), 'quick'), 'one', 'not offered: One by one whatever is stored')
+  assert.deepEqual(B.unitTypes(wfOf()).map((t) => t.id), [1, 3])
+  // the key field: the workflow's choice, else the type's first code field with Find by scanning, else the serial number
+  assert.equal(B.keyRefFor(wfOf(), 1), 'ident.serial')
+  assert.equal(B.keyRefFor(wfOf(), 3), 'ident.sn')
+  assert.equal(B.keyRefFor(wfOf(), null), 'ident.serial', 'type set later')
+  assert.equal(B.keyRefFor(wfOf({ quick: { key_ref: 'f.model' } }), 1), 'f.model')
+})
+
+test('classifyScan: QuickIMS codes, reserved, product barcodes, rules, tracking, key value - in that order', async () => {
+  await resetQueue()
+  await loadIndex(QINDEX)
+  const wf = wfOf()
+  const env = envOf(wf)
+  const b = startBatch(wf)
+  const kind = (raw) => B.classifyScan(b, raw, env).kind
+  assert.equal(kind('L-SHELF1'), 'location')
+  assert.equal(B.classifyScan(b, 'L-SHELF1', envOf(wfOf({ location: { mode: 'none' } }))).kind, 'location-unused')
+  assert.equal(kind('7K3M9QX'), 'item-label', 'the QuickIMS label of an existing item')
+  assert.equal(kind(']Q19P7Q2WX'), 'reserved', 'a reserved pre-printed label (with an AIM id)')
+  assert.equal(kind('036000291452'), 'type', 'the product barcode of Device')
+  assert.equal(kind('4006381333931'), 'qty-type', 'the product barcode of Cable (counted by quantity)')
+  assert.equal(B.classifyScan(b, '036000291452', envOf(wfOf({ item_type_ids: [3] }))).kind, 'type-other')
+  assert.equal(kind(TRACKING), 'parcel')
+  assert.equal(B.classifyScan(b, TRACKING, envOf(wfOf({ prompts: [] }))).kind, 'tracking-unused')
+  assert.equal(kind('2236K0099999'), 'new')
+  const named = B.classifyScan(b, 'SN:FOC1;MAC:00:11:22:33:44:55;PN:C9120AXI-B', env)
+  assert.equal(named.kind, 'new')
+  assert.deepEqual(named.values, { 'ident.serial': 'FOC1', 'ident.mac': '00:11:22:33:44:55', 'ident.mpn': 'C9120AXI-B' })
+  assert.equal(named.via, 'rule')
+  // an Ignore rule: nothing is saved
+  const ignore = { id: 99, name: 'Ignore part numbers', enabled: true, type_ids: [], outputs: [{ ref: 'ignore', from: { kind: 'all' }, check: { kind: 'prefix', text: 'UAP-' } }] }
+  const ig = B.classifyScan(b, 'UAP-AC-PRO', envOf(wf, { rules: [ignore, ...RULES] }))
+  assert.equal(ig.kind, 'ignored')
+  assert.equal(B.applyScan(b, ig, { env }).text, 'Not saved: UAP-AC-PRO')
+  assert.equal(b.rows.length, 0)
+  // a GS1 device label: a device (the rule reads AI 21), and AI 01 gives the row its type - not a product barcode
+  const gs1 = B.classifyScan(B.newBatch({ wf, current: {} }), '(01)00036000291452(21)SN77', env)
+  assert.equal(gs1.kind, 'new')
+  assert.deepEqual(gs1.values, { 'ident.serial': 'SN77' })
+  assert.equal(gs1.type_id, 1)
+  // a multi-line code that no rule reads: each line on its own (installs without rules route as before)
+  assert.deepEqual(B.classifyScan(b, 'LINE-A\r\nLINE-B', envOf(wf, { rules: [] })), { kind: 'split', lines: ['LINE-A', 'LINE-B'] })
+  assert.equal(kind('   '), 'empty')
+})
+
+test('row assignment: serial only, serial + MAC, MAC first, QR after 1D, "serial A, serial B, MAC", a conflicting MAC', async () => {
+  await resetQueue()
+  await loadIndex(QINDEX)
+  const wf = wfOf()
+  const env = envOf(wf, { rules: [ruleOf('named'), ruleOf('sn-after'), ruleOf('mac-after'), ruleOf('mac-bare')] })
+  const b = startBatch(wf)
+  let r = scanInto(b, 'AB-0001', env)
+  assert.equal(r.out.text, '#1 · AB-0001')
+  assert.deepEqual([r.out.tone, r.out.sound], ['green', 'ok'])
+  r = scanInto(b, 'SN:AB-0002;MAC:78:45:58:00:00:02', env)
+  assert.equal(b.rows.length, 2, 'serial + MAC in one code: one new device')
+  assert.deepEqual(rowBy(b, 2).values, { 'ident.serial': 'AB-0002', 'ident.mac': '78:45:58:00:00:02' })
+  // MAC first, serial second: one device
+  r = scanInto(b, 'MAC: 78:45:58:00:00:03', env)
+  assert.equal(b.rows.length, 3)
+  assert.equal(r.out.text, '#3 · MAC 78:45:58:00:00:03 – scan its serial number')
+  assert.equal(r.out.tone, 'amber')
+  assert.deepEqual(B.rowProblems(rowBy(b, 3), wf).warnings, ['Needs serial number'])
+  r = scanInto(b, 'AB-0003', env)
+  assert.equal(b.rows.length, 3, 'the serial completes the device')
+  assert.equal(r.out.text, '#3 · AB-0003')
+  assert.deepEqual(B.rowProblems(rowBy(b, 3), wf).warnings, [])
+  // a QR after the 1D serial: its MAC is added to that device
+  scanInto(b, 'AB-0004', env)
+  r = scanInto(b, 'SN:AB-0004;MAC:78:45:58:00:00:04', env)
+  assert.equal(b.rows.length, 4)
+  assert.equal(r.out.text, '#4 · MAC address added')
+  assert.equal(rowBy(b, 4).values['ident.mac'], '78:45:58:00:00:04')
+  // serial A, serial B, then a MAC: the MAC goes to B
+  scanInto(b, 'AB-000A', env)
+  scanInto(b, 'AB-000B', env)
+  scanInto(b, '78:45:58:00:00:0B', env)
+  assert.equal(b.rows.length, 6)
+  assert.equal(rowBy(b, 6).values['ident.mac'], '78:45:58:00:00:0B')
+  assert.equal(rowBy(b, 5).values['ident.mac'], undefined)
+  // a conflicting MAC for a device that has one: not changed
+  r = scanInto(b, 'SN:AB-0002;MAC:78:45:58:00:00:99', env)
+  assert.equal(r.out.text, '#2 has another MAC address – not changed')
+  assert.equal(rowBy(b, 2).values['ident.mac'], '78:45:58:00:00:02')
+  // a lone MAC while the newest device has one: a new device that needs its serial
+  r = scanInto(b, '78:45:58:00:00:77', env)
+  assert.equal(b.rows.length, 7)
+  assert.equal(B.keyValue(rowBy(b, 7)), '')
+  // codes of two devices in one scan: not added
+  r = scanInto(b, 'SN:AB-0001;MAC:78:45:58:00:00:02', env)
+  assert.equal(r.out.text, 'Matches #1 and #2 – not added')
+  assert.equal(b.rows.length, 7)
+})
+
+test('doubles: the same identity value is not added again (×N); per-kind keys; two GS1 labels with one GTIN are two devices', async () => {
+  await resetQueue()
+  await loadIndex(QINDEX)
+  const wf = wfOf()
+  const env = envOf(wf)
+  const b = startBatch(wf)
+  scanInto(b, 'S/N: E2E-1', env)
+  let r = scanInto(b, 'S/N: E2E-1', env)
+  assert.deepEqual([r.out.tone, r.out.sound, r.out.text], ['amber', 'double', 'Already scanned · #1'])
+  r = scanInto(b, 'e2e-1', env)
+  assert.equal(r.out.text, 'Already scanned · #1', 'normalized: case and the rule do not matter')
+  assert.equal(rowBy(b, 1).repeats, 3)
+  assert.equal(B.summary(b, wf).repeats, 2)
+  assert.equal(b.rows.length, 1)
+  // a serial and a MAC address with the same digits on one label: one device (keys are per kind)
+  scanInto(b, '784558AA0001', env)
+  r = scanInto(b, 'MAC 78:45:58:AA:00:01', env)
+  assert.equal(b.rows.length, 2)
+  assert.equal(r.out.text, '#2 · MAC address added')
+  // two GS1 labels with the same GTIN and other serials: two devices, no double (a product barcode is no identity)
+  const g = B.newBatch({ wf, current: {} })
+  scanInto(g, '(01)00036000291452(21)SN-G1', env)
+  r = scanInto(g, '(01)00036000291452(21)SN-G2', env)
+  assert.equal(g.rows.length, 2)
+  assert.equal(r.out.sound, 'ok')
+  assert.deepEqual(g.rows.map((x) => x.type_id), [1, 1], 'both get the type of their GTIN')
+})
+
+test('In QuickIMS and waiting to be sent: across the checked kinds, from the offline index and this device\'s queue', async () => {
+  await resetQueue()
+  await loadIndex(QINDEX)
+  const wf = wfOf()
+  const queued = new Map([[identityKey('serial', 'QUEUED-1'), { opId: 'op-x', label: 'Device QUEUED-1' }]])
+  const env = envOf(wf, { queued })
+  const b = startBatch(wf)
+  let r = scanInto(b, '2236K0012345', env)
+  assert.deepEqual([r.out.tone, r.out.sound], ['red', 'error'])
+  assert.equal(r.out.text, 'Already in QuickIMS · AP-1 (7K3M9QX)')
+  assert.equal(rowBy(b, 1).check, 'exists')
+  assert.equal(B.rowProblems(rowBy(b, 1), wf).skipped, 'In QuickIMS: AP-1 (7K3M9QX)')
+  // a serial number that equals another device's MAC address is a hit too
+  r = scanInto(b, '784558AABBCC', env)
+  assert.equal(rowBy(b, 2).check, 'exists')
+  assert.equal(rowBy(b, 2).exists.kind, 'mac')
+  // a receive still waiting in this device's queue
+  r = scanInto(b, 'queued-1', env)
+  assert.equal(r.out.text, 'Already received – waiting to be sent')
+  assert.equal(rowBy(b, 3).check, 'queued')
+  assert.equal(B.rowProblems(rowBy(b, 3), wf).skipped, 'Waiting to be sent')
+  // ... but not the batch's own operations
+  const own = envOf(wf, { queued, ownOps: new Set(['op-x']) })
+  assert.equal(B.classifyScan(startBatch(wf), 'QUEUED-1', own).queued, null)
+  // an admin's Receive anyway: created, with allow_duplicate
+  const row = rowBy(b, 1)
+  row.allow_duplicate = true
+  assert.equal(B.rowProblems(row, wf, { admin: true }).skipped, '')
+  assert.equal(B.rowProblems(row, wf, { admin: false }).skipped, 'In QuickIMS: AP-1 (7K3M9QX)', 'only an administrator')
+  assert.equal(B.rowPayload(row, wf, { admin: true }).allow_duplicate, true)
+  assert.equal(B.rowPayload(row, wf, { admin: false }).allow_duplicate, false)
+  // offline the new rows are "checked on this device only"
+  const off = startBatch(wf)
+  scanInto(off, 'NEW-OFF-1', envOf(wf, { online: false }))
+  assert.equal(rowBy(off, 1).check, 'unchecked')
+})
+
+test('product barcodes, locations, a reserved label, a parcel (Undo – add as a device) and an EAN-looking serial', async () => {
+  await resetQueue()
+  await loadIndex(QINDEX)
+  const wf = wfOf()
+  const env = envOf(wf)
+  const b = startBatch(wf, { type_id: null })
+  let r = scanInto(b, '036000291452', env)
+  assert.deepEqual([r.out.tone, r.out.text], ['blue', 'Type: Device – for the next devices'])
+  assert.equal(b.current.type_id, 1)
+  assert.equal(r.out.action.id, 'undo')
+  r = scanInto(b, '4006381333931', env)
+  assert.equal(r.out.text, 'Cable is counted by quantity – use One by one')
+  assert.equal(b.current.type_id, 1)
+  r = scanInto(b, 'L-SHELF1', env)
+  assert.equal(r.out.text, 'Location: Rack A / Shelf A-3 – for the next devices')
+  assert.equal(b.current.location.id, 20)
+  r = scanInto(b, '9P7Q2WX', env)
+  assert.equal(r.out.text, 'Pre-printed QuickIMS label – use One by one to pair it')
+  assert.equal(b.rows.length, 0, 'none of these is a device')
+  // a parcel: for the next devices; Undo – add as a device turns it into one
+  scanInto(b, 'PB-1', env)
+  r = scanInto(b, TRACKING, env)
+  assert.equal(r.out.text, 'New parcel · UPS 1Z999AA1… – for the next devices')
+  assert.equal(b.current.parcel, 1)
+  assert.equal(b.current.prompts.inbound_tracking, TRACKING)
+  scanInto(b, 'PB-2', env)
+  assert.equal(rowBy(b, 1).parcel, 0)
+  assert.equal(rowBy(b, 2).parcel, 1)
+  assert.equal(rowBy(b, 2).prompts.inbound_tracking, TRACKING, 'the row keeps the parcel it was scanned under')
+  assert.equal(B.dividers(b).get(rowBy(b, 2).key)[0], 'Parcel 1 · UPS 1Z999AA1…')
+  const b2 = startBatch(wf)
+  r = scanInto(b2, TRACKING, env)
+  assert.equal(b2.current.parcel, 1)
+  assert.equal(B.undo(b2), `Parcel ${TRACKING}`)
+  r = scanInto(b2, r.cls.text, env, { asDevice: true })
+  assert.equal(b2.current.parcel, 0)
+  assert.equal(b2.parcels.length, 0)
+  assert.equal(B.keyValue(rowBy(b2, 1)), TRACKING, 'the number is a device\'s serial after all')
+  // a numeric serial that looks like a product barcode is flagged, never dropped
+  r = scanInto(b2, '96385074', env)
+  assert.equal(r.out.text, '#2 · 96385074 looks like a product barcode')
+  assert.equal(r.out.action.id, 'undo')
+  assert.deepEqual(B.rowProblems(rowBy(b2, 2), wf).warnings, ['Looks like a product barcode'])
+})
+
+test('Change for all versus Only for new scans, the dividers, and Undo (20 steps)', async () => {
+  await resetQueue()
+  await loadIndex(QINDEX)
+  const wf = wfOf()
+  const env = envOf(wf)
+  const b = startBatch(wf, { category_id: null, status_id: null })
+  scanInto(b, 'CX-1', env)
+  scanInto(b, 'CX-2', env)
+  B.changeContext(b, 'category_id', 10)
+  scanInto(b, 'CX-3', env)
+  assert.deepEqual(b.rows.map((r) => r.category_id), [null, null, 10], 'only the scans from now on')
+  assert.deepEqual(B.dividers(b).get(rowBy(b, 3).key), ['From here: Network'])
+  B.changeContext(b, 'status_id', 8, { all: true })
+  assert.deepEqual(b.rows.map((r) => r.status_id), [8, 8, 8], 'every row')
+  assert.equal(b.current.status_id, 8)
+  assert.equal(B.undo(b), 'status_id')
+  assert.deepEqual(b.rows.map((r) => r.status_id), [null, null, null])
+  assert.equal(b.current.status_id, null)
+  // Undo: the newest row, a code added, a context change - and at most 20 steps are kept
+  assert.equal(B.undo(b), '#3 (CX-3)')
+  assert.equal(b.rows.length, 2)
+  for (let i = 0; i < 25; i++) scanInto(b, `UX-${i}`, env)
+  assert.equal(b.undo.length, B.MAX_UNDO)
+  let n = 0
+  while (B.undo(b)) n++
+  assert.equal(n, 20)
+  assert.equal(b.rows.length, 7, '27 rows, 20 undone')
+  // the next new row takes the number after the newest left
+  scanInto(b, 'NX-1', env)
+  assert.equal(b.rows.at(-1).n, 8)
+  // a bulk change in the review is one step; removing rows too
+  const keys = b.rows.slice(0, 3).map((r) => r.key)
+  B.setRows(b, keys, 'category_id', 10, { label: 'Category for 3 devices' })
+  B.removeRows(b, [keys[0]])
+  assert.equal(b.rows.length, 7)
+  assert.equal(B.undo(b), 'removing #1')
+  assert.equal(b.rows[0].key, keys[0], 'back in its place')
+  assert.equal(B.undo(b), 'Category for 3 devices')
+  assert.deepEqual(b.rows.slice(0, 3).map((r) => r.category_id), [null, null, 10], 'as before: the third was scanned after the change')
+  B.setRowsValue(b, keys, 'f.model', 'U6-Lite')
+  assert.deepEqual(b.rows.slice(0, 3).map((r) => r.values['f.model']), ['U6-Lite', 'U6-Lite', 'U6-Lite'])
+  B.undo(b)
+  assert.equal(b.rows[0].values['f.model'], undefined)
+})
+
+test('the receive operation of a row: materialize, same-for-all, prompts, name_input, the duplicate guard', async () => {
+  await resetQueue()
+  await loadIndex(QINDEX)
+  store.itemTypes[0].name_template = '{{input.prefix|after:"-"}}{{ident.serial|required}}'
+  store.itemTypes[0].naming = { inputs: [{ key: 'prefix', label: 'Name prefix' }] }
+  try {
+    const wf = wfOf()
+    const env = envOf(wf)
+    const b = startBatch(wf, {
+      category_id: 10, location: { id: 20, name: 'Shelf A-3', path: 'Rack A / Shelf A-3' }, input: { prefix: ' LOT7 ', other: 'x' },
+      prompts: { inbound_tracking: TRACKING, po: 'PO-1' }, fields: { model: 'U6-Lite', manufacturer: 'Ubiquiti' },
+    })
+    scanInto(b, 'SN:SN-P01;MAC:78-45-58-00-00-01;PN:UAP-AC-PRO', envOf(wf, { rules: [ruleOf('named')] }))
+    const row = rowBy(b, 1)
+    const p = B.rowPayload(row, wf)
+    assert.deepEqual(p, {
+      workflow_id: 7, item_type_id: 1, category_id: 10, status_id: 5, location: { id: 20 }, code: null, name: null,
+      name_input: { prefix: 'LOT7' },
+      attributes: { model: 'U6-Lite', serial: 'SN-P01', mac: '78-45-58-00-00-01', condition: 'new' },
+      identifiers: [{ kind: 'mpn', value: 'UAP-AC-PRO' }, { kind: 'tracking', value: TRACKING }],
+      merge: false, unique_check: true, allow_duplicate: false, note: 'Order number: PO-1',
+    }, 'manufacturer is no field of Device: not sent; the status is the workflow\'s')
+    // a typed name, the row's own status, an offline location (by code)
+    row.name = ' My AP '
+    row.status_id = 6
+    row.location = { id: null, name: 'L-NEW', path: 'L-NEW (offline)', code: 'L-NEW' }
+    const q = B.rowPayload(row, wf)
+    assert.equal(q.name, 'My AP')
+    assert.equal(q.status_id, 6)
+    assert.deepEqual(q.location, { code: 'L-NEW' })
+    // a custom key field (Phone's unique S/N is checked anyway; a plain field is not): unique_kinds
+    const plain = wfOf({ quick: { key_ref: 'ident.inv' } })
+    const pb = startBatch(plain)
+    scanInto(pb, 'INV-1', envOf(plain))
+    assert.deepEqual(B.rowPayload(rowBy(pb, 1), plain).unique_kinds, ['inv'])
+    assert.deepEqual(B.rowPayload(rowBy(pb, 1), plain).identifiers, [{ kind: 'inv', value: 'INV-1' }])
+    const phone = startBatch(wf, { type_id: 3 })
+    scanInto(phone, 'PH-1', env)
+    assert.equal(rowBy(phone, 1).key_ref, 'ident.sn')
+    const pp = B.rowPayload(rowBy(phone, 1), wf)
+    assert.equal(pp.unique_kinds, undefined, 'sn is a unique field: checked anyway')
+    assert.deepEqual(pp.attributes, { sn: 'PH-1', condition: 'new' })
+  } finally {
+    store.itemTypes[0].name_template = ''
+    store.itemTypes[0].naming = { inputs: [] }
+  }
+})
+
+test('the review: Type needed, Fill in, Choose a location; warnings do not block; what Confirm creates', async () => {
+  await resetQueue()
+  await loadIndex(QINDEX)
+  store.itemTypes[0].fields[2] = { ...store.itemTypes[0].fields[2], required: true } // Model is required
+  try {
+    const wf = wfOf({ prompts: [...PROMPTS, { key: 'grade', label: 'Grade', type: 'text', target: 'attribute', scope: 'item', required: true, options: [] }] })
+    const env = envOf(wf)
+    const b = startBatch(wf, { type_id: null })
+    scanInto(b, 'RV-1', env)
+    let p = B.rowProblems(rowBy(b, 1), wf)
+    assert.deepEqual(p.blocking, ['Type needed', 'Choose a location'])
+    B.setRows(b, [rowBy(b, 1).key], 'type_id', 1)
+    p = B.rowProblems(rowBy(b, 1), wf)
+    assert.deepEqual(p.blocking, ['Fill in: Model, Grade', 'Choose a location'])
+    B.setRowsValue(b, [rowBy(b, 1).key], 'f.model', 'U6')
+    rowBy(b, 1).prompts.grade = 'A'
+    B.setRows(b, [rowBy(b, 1).key], 'location', { id: 20, name: 'Shelf A-3', path: 'Rack A / Shelf A-3' })
+    assert.deepEqual(B.rowProblems(rowBy(b, 1), wf).blocking, [])
+    // same-for-all fields count for required fields
+    b.current.type_id = 1
+    b.current.fields = { model: 'U6-Lite' }
+    b.current.location = { id: 20, name: 'Shelf A-3', path: 'Rack A / Shelf A-3' }
+    b.current.prompts = { grade: 'B' }
+    B.setRowsValue(b, [rowBy(b, 1).key], 'ident.mac', '78:45:58:00:00:41')
+    scanInto(b, '2236K0012345', env) // #2: in QuickIMS
+    B.setRowsValue(b, [rowBy(b, 2).key], 'ident.mac', '78:45:58:00:00:43')
+    scanInto(b, '78:45:58:00:00:42', envOf(wf, { rules: [ruleOf('mac-bare')] })) // #3: a MAC address alone
+    p = B.rowProblems(rowBy(b, 3), wf)
+    assert.deepEqual(p.blocking, [])
+    assert.deepEqual(p.warnings, ['Needs serial number'])
+    const s = B.summary(b, wf)
+    assert.deepEqual({ total: s.total, ready: s.ready, attention: s.attention, skipped: s.skipped, create: s.create, blocked: s.blocked }, { total: 3, ready: 1, attention: 1, skipped: 1, create: 2, blocked: 0 })
+    assert.deepEqual(B.rowsToCreate(b, wf).map((r) => r.n), [1, 3])
+  } finally {
+    store.itemTypes[0].fields[2] = { key: 'model', label: 'Model', type: 'text' }
+  }
+})
+
+test('the server check: late In QuickIMS, and a row that was a location, product barcode or pre-printed label', async () => {
+  await resetQueue()
+  await loadIndex({ ...QINDEX, etag: '"stale"', items: [], locations: [], identifiers: [], reserved: [] }) // a stale index
+  const wf = wfOf()
+  const env = envOf(wf)
+  const b = startBatch(wf)
+  for (const s of ['L-NEWSHELF', 'LATE-1', '00012345600012', 'RSV0001', 'NEW-1', '7K3M9QX']) scanInto(b, s, env)
+  assert.equal(b.rows.length, 6)
+  assert.ok(b.rows.every((r) => r.check === 'pending'))
+  const { codes, rows } = B.checksToRun(b, wf)
+  assert.equal(rows.length, 6)
+  assert.ok(codes.includes('L-NEWSHELF') && codes.includes('LATE-1'))
+  const none = { items: [], location: null, item_type: null, reserved: false }
+  const results = Object.fromEntries(codes.map((c) => [c, { ...none }]))
+  results['L-NEWSHELF'] = { ...none, location: { id: 31, code: 'L-NEWSHELF', name: 'Shelf B-1', path: 'Rack A / Shelf B-1' } }
+  results['LATE-1'] = { ...none, items: [{ id: 5, code: 'X5', name: 'AP-LATE', kind: 'serial' }] }
+  results['00012345600012'] = { ...none, item_type: { id: 1, name: 'Device' } }
+  results.RSV0001 = { ...none, reserved: true }
+  results['7K3M9QX'] = { ...none, items: [{ id: 1, code: '7K3M9QX', name: 'AP-1', kind: 'code' }] }
+  const events = B.applyChecks(b, results, { rows, wf })
+  assert.deepEqual(events.map((e) => e.text), [
+    'That was the location label Shelf B-1 – removed #1',
+    '#2 is already in QuickIMS · AP-LATE (X5)',
+    'That was the product barcode of Device – removed #3',
+    'That was a pre-printed QuickIMS label – removed #4',
+    'That was the QuickIMS label of AP-1 (7K3M9QX) – removed #6',
+  ])
+  assert.deepEqual(b.rows.map((r) => [r.n, r.check]), [[2, 'exists'], [5, 'new']])
+  assert.equal(b.current.location.id, 31, 'the location applies to the scans that follow')
+  assert.equal(b.current.type_id, 1)
+  // the check cannot run: the rows are "checked on this device only"
+  scanInto(b, 'OFF-1', env)
+  B.markUnchecked(b, B.checksToRun(b, wf).rows)
+  assert.equal(b.rows.at(-1).check, 'unchecked')
+})
+
+test('saving and resuming: a v1 round trip; new and queued ops missing from the queue are sent again, discarded ones not', async () => {
+  await resetQueue()
+  await loadIndex(QINDEX)
+  const wf = wfOf()
+  const env = envOf(wf)
+  const b = startBatch(wf, { prompts: { inbound_tracking: TRACKING } })
+  for (const s of ['ST-1', 'ST-2', 'ST-3', 'ST-4', 'ST-5', 'ST-6']) scanInto(b, s, env)
+  scanInto(b, 'ST-1', env)
+  const stored = B.toStored(b)
+  assert.equal(stored.v, 1)
+  assert.equal(JSON.stringify(stored).includes('undefined'), false)
+  // through IndexedDB (the in-memory fallback clones like it)
+  await idb.kvSet(B.batchKey(wf.id), stored)
+  const back = B.restoreBatch(await idb.kvGet(B.batchKey(wf.id)))
+  assert.deepEqual(back.rows.map((r) => [r.n, B.keyValue(r), r.repeats]), b.rows.map((r) => [r.n, B.keyValue(r), r.repeats]))
+  assert.deepEqual(back.current, b.current)
+  assert.deepEqual(back.parcels, [{ n: 1, tracking: TRACKING }])
+  assert.equal(back.undo.length, b.undo.length)
+  assert.equal(B.restoreBatch({ v: 2, rows: [] }), null, 'a batch this version cannot read')
+  assert.equal(B.restoreBatch(null), null)
+  // ops: S1 applied in this session, S2 still in the queue, S3 failed in the queue, S4 discarded under Sync, S5 and S6 unknown
+  const [r1, r2, r3, r4, r5, r6] = back.rows
+  r1.op = { id: 'op-r1', status: 'queued', error: null, item: null }
+  r2.op = { id: 'op-r2', status: 'queued', error: null, item: null }
+  r3.op = { id: 'op-r3', status: 'queued', error: null, item: null }
+  r4.op = { id: 'op-r4', status: 'queued', error: null, item: null }
+  r5.op = { id: 'op-r5', status: 'new', error: null, item: null }
+  r6.op = { id: 'op-r6', status: 'queued', error: null, item: null }
+  const plan = B.resumePlan(back, {
+    queue: new Map([['op-r2', { status: 'pending' }], ['op-r3', { status: 'error', error: 'Bad row' }]]),
+    state: (id) => (id === 'op-r1' ? { status: 'applied', result: { item: { id: 81, code: 'C81', name: 'Device ST-1' } } } : null),
+    discarded: new Set(['op-r4']),
+  })
+  assert.deepEqual(plan.follow, [r2.key])
+  assert.deepEqual(plan.resend, [r5.key, r6.key])
+  assert.deepEqual(plan.discarded, [r4.key])
+  assert.deepEqual([r1.op.status, r1.op.item.code, r3.op.status, r3.op.error, r4.op.status], ['applied', 'C81', 'error', 'Bad row', 'discarded'])
+  // re-sent with the same op ids through the real queue: the server answers duplicate for one applied before the reload
+  opsServer()
+  const out = await submitOps([r5, r6].map((r) => ({ id: r.op.id, type: 'receive', payload: B.rowPayload(r, wf), label: B.opLabel(r) })), { timeoutMs: 3000 })
+  assert.deepEqual(out.map((o) => o.opId), ['op-r5', 'op-r6'])
+  out.forEach((o, i) => B.applyOutcome([r5, r6][i], o))
+  assert.deepEqual([r5.op.status, r6.op.status], ['applied', 'applied'])
+  const sum = B.outcomes(back)
+  assert.deepEqual([sum.applied.length, sum.waiting.length, sum.failed.length, sum.discarded.length], [3, 1, 1, 1])
+})
+
+test('the 500 limit: no new device after 500; a code for one of them is still added', async () => {
+  await resetQueue()
+  await loadIndex(QINDEX)
+  const wf = wfOf()
+  const env = envOf(wf, { rules: [ruleOf('named')] })
+  const b = startBatch(wf)
+  const t0 = Date.now()
+  for (let i = 0; i < 500; i++) scanInto(b, `SN-L${String(i).padStart(4, '0')}`, env)
+  const ms = Date.now() - t0
+  assert.equal(b.rows.length, 500)
+  assert.ok(ms < 20000, `500 scans took ${ms} ms`)
+  let r = scanInto(b, 'SN-L9999', env)
+  assert.deepEqual([r.out.tone, r.out.sound, r.out.text], ['red', 'error', 'This batch is full – review and confirm it'])
+  assert.equal(b.rows.length, 500)
+  r = scanInto(b, 'SN:SN-L0007;MAC:78:45:58:00:07:07', env)
+  assert.equal(r.out.text, '#8 · MAC address added')
+  r = scanInto(b, 'SN-L0123', env)
+  assert.equal(r.out.text, 'Already scanned · #124')
+})
+
+// ================================================================================================
+// lib/receive/print.js
+// ================================================================================================
+test('printInChunks: in scan order, 100 targets per job with skip_errors; skipped labels listed; a failing job stops', async () => {
+  const calls = []
+  const fake = async (job) => {
+    calls.push(job)
+    const skipped = job.targets.filter((t) => t.id % 50 === 7).map((t) => ({ type: 'item', id: t.id, code: `C${t.id}`, error: 'QR code too small' }))
+    return { pdf: false, labels: (job.targets.length - skipped.length) * job.copies, skipped, skippedCount: skipped.length, message: 'ok' }
+  }
+  const ids = Array.from({ length: 250 }, (_, i) => i + 1)
+  const out = await printInChunks({ printer: { id: 1, name: 'SRP-S300' }, ids, template_id: 4, copies: 1, print: fake })
+  assert.deepEqual(calls.map((c) => c.targets.length), [100, 100, 50])
+  assert.ok(calls.every((c) => c.skip_errors === true && c.template_id === 4 && !('fallback_template_id' in c)))
+  assert.deepEqual(calls[0].targets.slice(0, 2), [{ type: 'item', id: 1 }, { type: 'item', id: 2 }])
+  assert.deepEqual(out.skipped.map((s) => s.id), [7, 57, 107, 157, 207])
+  assert.equal(out.labels, 245)
+  assert.equal(out.printed.length, 245)
+  assert.ok(!out.printed.includes(57))
+  // the printer stops answering in the second job
+  let n = 0
+  const failing = async (job) => {
+    if (++n === 2) throw new Error('Printer not reachable')
+    return fake(job)
+  }
+  const half = await printInChunks({ printer: { id: 1 }, ids, print: failing })
+  assert.equal(half.error.message, 'Printer not reachable')
+  assert.equal(half.printed.length, 98)
+  assert.deepEqual([half.rest[0], half.rest.length], [101, 150])
 })
 
 // ---- run ------------------------------------------------------------------------------------

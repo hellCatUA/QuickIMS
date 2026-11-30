@@ -93,30 +93,8 @@ export function targetKey(hit, value) {
 /** The sound a repeat played before v2 when "Play it in" leaves its place out: the outcome of the action it repeats. */
 export const outcomeSound = (state) => (state === 'applied' ? 'ok' : 'warn')
 
-/** Put prompt answers into an operation payload. */
-export function applyPrompts(prompts, values, payload) {
-  for (const p of prompts) {
-    const v = values[p.key]
-    if (v === undefined || v === null || String(v).trim() === '') continue
-    if (p.target === 'attribute') payload.attributes = { ...(payload.attributes || {}), [p.key]: v }
-    else if (p.target === 'identifier') payload.identifiers = [...(payload.identifiers || []), { kind: p.identifier_kind || 'tracking', value: String(v).trim() }]
-    else payload.note = [payload.note, `${p.label}: ${v}`].filter(Boolean).join(' · ')
-  }
-  return payload
-}
-
-export function missingRequired(prompts, values) {
-  return prompts.filter((p) => p.required && (values[p.key] === undefined || String(values[p.key]).trim() === '')).map((p) => p.label)
-}
-
-export function defaultsFor(prompts) {
-  const out = {}
-  for (const p of prompts) {
-    if (p.default === '{{today}}' || (p.type === 'date' && p.default === 'today')) out[p.key] = new Date().toISOString().slice(0, 10)
-    else if (p.default !== undefined && p.default !== null) out[p.key] = p.default
-  }
-  return out
-}
+// Prompt answers (workflow questions): one implementation, shared with Quick scan's pure batch logic.
+export { applyPrompts, defaultsFor, missingRequired } from '@/lib/receive/batch'
 
 // Remember recently used names for "hand out to" fields on this device.
 const PEOPLE_KEY = 'qims.people'
