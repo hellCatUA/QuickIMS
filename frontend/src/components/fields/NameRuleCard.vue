@@ -22,13 +22,12 @@ import { describe, SAMPLES } from '@/lib/fields/catalog'
 import { itemContext, storeLookups } from '@/lib/fields/context'
 import { askedKeys, BRACES_MESSAGE, defaultQuestion, MAX_QUESTION, nameFromContext, sampleNameContext, withoutBraces } from '@/lib/fields/naming'
 import { parse, refsOf, serialize } from '@/lib/fields/template'
-import { openLayer } from '@/lib/layers'
 import { materialize } from '@/lib/scan/materialize'
 import { applyRules, prepareScan } from '@/lib/scan/rules'
 import { joinBursts } from '@/lib/scanner/burst'
 import { onScan } from '@/lib/scanner/bus'
 import { itemFields, store } from '@/lib/store'
-import { closeDialog, confirmDialog, feedback, toastError } from '@/lib/ui'
+import { feedback, toastError } from '@/lib/ui'
 
 const template = defineModel({ type: String, default: '' })
 const naming = defineModel('naming', { type: Object, default: () => ({ inputs: [] }) })
@@ -113,26 +112,20 @@ const hasMakerModel = computed(() => ['manufacturer', 'model'].every((k) => fiel
 const quickMakerModel = () => setRule(MAKER_MODEL)
 const quickSerial = () => setRule(serialize([snPart.value]))
 
-/** The app's confirm dialog has no Escape of its own: Escape cancels it here, so the type editor under it stays open. */
-async function ask(title, message, opts) {
-  const release = openLayer(() => closeDialog(false))
-  try {
-    return await confirmDialog(title, message, opts)
-  } finally {
-    release()
-  }
-}
-async function turnOff() {
+// Off asks first, in a sheet of its own: the app's confirm dialog would open under the type editor (it is not
+// teleported, the editor is), and it has no Escape of its own.
+const offAsk = ref(false)
+function turnOff() {
   if (!on.value) return
-  if (hasText(template.value)) {
-    const name = typeName.value || 'this type'
-    const ok = await ask(`Turn off automatic names for ${name}?`, `New items saved without a name will be called “${typeName.value || 'the type name'}”.`, { confirmText: 'Turn off' })
-    if (!ok) return
-    parked = { template: template.value, inputs: [...inputs.value] }
-  }
+  if (hasText(template.value)) offAsk.value = true
+  else confirmOff()
+}
+function confirmOff() {
+  if (hasText(template.value)) parked = { template: template.value, inputs: [...inputs.value] }
   template.value = ''
   inputs.value = []
   on.value = false
+  offAsk.value = false
 }
 function turnOn() {
   if (on.value) return
@@ -432,6 +425,15 @@ defineExpose({ el: root, highlight })
         <span class="spacer"></span>
         <button class="btn" type="button" @click="px.open = false">Cancel</button>
         <button class="btn primary" type="button" :disabled="!pxReady" data-testid="prefix-use" @click="usePrefix">Use this</button>
+      </template>
+    </PopSheet>
+
+    <PopSheet v-if="offAsk" :title="`Turn off automatic names for ${typeName || 'this type'}?`" :width="420" testid="name-rule-off-confirm" @close="offAsk = false">
+      <p class="mb0">New items saved without a name will be called “{{ typeName || 'the type name' }}”.</p>
+      <template #foot>
+        <span class="spacer"></span>
+        <button class="btn" type="button" @click="offAsk = false">Cancel</button>
+        <button class="btn primary" type="button" data-testid="name-rule-off-yes" @click="confirmOff">Turn off</button>
       </template>
     </PopSheet>
 
