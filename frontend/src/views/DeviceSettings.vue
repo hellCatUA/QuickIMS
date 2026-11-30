@@ -208,7 +208,7 @@ function chooseVolume(id) {
                 :data-testid="`double-tone-${t.id}`"
                 @click="chooseTone(t.id)"
               >
-                <Icon :name="fb.double.tone === t.id ? 'check' : 'play'" size="sm" /> {{ t.label }}
+                <Icon name="play" size="sm" /> {{ t.label }}
               </button>
             </div>
             <span class="label mt-label">Volume</span>
