@@ -1055,7 +1055,7 @@ async function soundsSection(page) {
     await page.fill(tid('confirm-gap'), '120')
     await page.press(tid('confirm-gap'), 'Tab')
     const fb = (await hwSettingsLS(page)).feedback
-    assert.deepEqual(fb, { mode: 'scanner', patterns: { ok: 2, warn: 1, error: 3, read: 1 }, gapMs: 120 })
+    assert.deepEqual(fb, { mode: 'scanner', patterns: { ok: 2, warn: 1, error: 3, read: 1, double: 4 }, gapMs: 120, gapsMs: { double: 50 } })
     for (const [k, n] of [['ok', 2], ['warn', 1], ['error', 3], ['read', 1]]) {
       t = Date.now()
       const n0 = await tones(page)

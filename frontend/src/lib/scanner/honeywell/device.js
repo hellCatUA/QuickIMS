@@ -714,10 +714,21 @@ export async function trigger(on = true) {
   }
 }
 
-/** Send BEL `count` times (the scanner beeps on each when BELBEP is on). -> true when sent */
-export async function bel(count = 1, gapMs = 150) {
-  const n = Math.max(0, Math.min(9, Math.round(Number(count) || 0)))
-  if (!n || !transport.connected()) return false
+// BEL patterns play one after another, never interleaved: confirmations of consecutive scans (routeFeedback() does not
+// wait for them) would otherwise mix their beeps. A pattern starts no sooner than twice the shared pause after the
+// previous pattern's last beep (300 ms with the default 150 ms), so "1 beep" then "4 beeps" never sounds like 5. At most
+// BEL_WAITING patterns wait; a newer one drops the oldest waiting pattern (it resolves false).
+const BEL_WAITING = 3
+const belQueue = [] // waiting patterns: { n, gapMs, resolve }
+let belPlaying = false
+let belLastAt = -Infinity // performance.now() of the last beep sent
+const belNow = () => (typeof performance !== 'undefined' ? performance.now() : Date.now())
+
+async function playBel(n, gapMs) {
+  const spacing = 2 * Math.max(0, Number(hwSettings.feedback?.gapMs) || 0)
+  const wait = belLastAt + spacing - belNow()
+  if (wait > 0) await sleep(wait)
+  if (!transport.connected()) return false
   hwLog('tx', `BEL × ${n}`, Uint8Array.of(BEL))
   for (let i = 0; i < n; i++) {
     if (i) await sleep(Math.max(0, Number(gapMs) || 0))
@@ -727,8 +738,38 @@ export async function bel(count = 1, gapMs = 150) {
       hwLog('error', `Could not send BEL: ${e?.message || e}`)
       return false
     }
+    belLastAt = belNow()
   }
   return true
+}
+
+async function pumpBel() {
+  belPlaying = true
+  while (belQueue.length) {
+    const job = belQueue.shift()
+    let ok = false
+    try {
+      ok = await playBel(job.n, job.gapMs)
+    } catch (e) {
+      hwLog('error', `Could not send BEL: ${e?.message || e}`)
+    }
+    job.resolve(ok)
+  }
+  belPlaying = false
+}
+
+/**
+ * Send BEL `count` times, `gapMs` apart (the scanner beeps on each when BELBEP is on). Queued behind the patterns
+ * still playing or waiting. -> true when sent
+ */
+export function bel(count = 1, gapMs = 150) {
+  const n = Math.max(0, Math.min(9, Math.round(Number(count) || 0)))
+  if (!n || !transport.connected()) return Promise.resolve(false)
+  return new Promise((resolve) => {
+    belQueue.push({ n, gapMs, resolve })
+    while (belQueue.length > BEL_WAITING + (belPlaying ? 0 : 1)) belQueue.shift().resolve(false)
+    if (!belPlaying) pumpBel()
+  })
 }
 
 // ---- identity, connection check -----------------------------------------------------------------
