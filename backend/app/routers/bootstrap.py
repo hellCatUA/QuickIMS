@@ -13,6 +13,7 @@ from ..db import get_db
 from ..deps import AuthContext, get_auth, get_cfg, require_viewer
 from ..models import (
     Category,
+    CodeReservation,
     Identifier,
     Item,
     ItemType,
@@ -63,6 +64,9 @@ def sync_index(request: Request, db: Session = Depends(get_db), _u: User = Depen
         db.scalar(select(func.count()).select_from(Location)),
         db.scalar(select(func.max(Identifier.id))),
         db.scalar(select(func.count()).select_from(Identifier)),
+        # pre-printed labels not used yet: a new ETag when one is reserved or claimed
+        db.scalar(select(func.count()).select_from(CodeReservation)),
+        db.scalar(select(func.max(CodeReservation.created_at))),
     ]
     etag = '"' + hashlib.sha1(repr(stamp_parts).encode()).hexdigest() + '"'
     if request.headers.get("if-none-match") == etag:
@@ -81,5 +85,6 @@ def sync_index(request: Request, db: Session = Depends(get_db), _u: User = Depen
         "items": [list(r) for r in items],
         "locations": [list(r) for r in locations],
         "identifiers": [list(r) for r in idents],
+        "reserved": list(db.scalars(select(CodeReservation.code).order_by(CodeReservation.code))),
     }
     return JSONResponse(payload, headers={"ETag": etag, "Cache-Control": "no-cache"})

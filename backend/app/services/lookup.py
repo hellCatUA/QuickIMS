@@ -104,3 +104,69 @@ def lookup(db: Session, refs: Refs, cfg: SystemConfig, raw: str) -> dict:
         "internal_candidate": internal,
         "suggestions": suggestions,
     }
+
+
+MAX_BATCH = 200
+
+
+def lookup_batch(db: Session, refs: Refs, cfg: SystemConfig, codes: list[str]) -> dict:
+    """Many scanned values at once (Quick scan checks its rows): per value the non-archived items it
+    names - by internal code ("kind": "code") or by identifier, as lookup() matches them - the
+    location with that code, the item type with that identifier, and whether the code is reserved
+    (a pre-printed label not used yet). A few queries for the whole list."""
+    cands = {code: scan_candidates(code) for code in dict.fromkeys(codes)}
+    values: dict[str, list[str]] = {}
+    for code, c in cands.items():
+        vals = list(c["values"])
+        for t in detect(c["text"] or code, cfg):
+            tn = normalize_tracking(t["tracking_number"])
+            if tn not in vals:
+                vals.append(tn)
+        values[code] = vals
+    internals = {c["internal"] for c in cands.values() if c["internal"]}
+    items_by_code = {i.code: i for i in db.scalars(
+        select(Item).where(Item.code.in_(internals), Item.is_archived.is_(False)))} if internals else {}
+    locs_by_code = {loc.code: loc for loc in db.scalars(
+        select(Location).where(Location.code.in_(internals), Location.is_archived.is_(False)))} if internals else {}
+    reserved = set(db.scalars(select(CodeReservation.code).where(CodeReservation.code.in_(internals)))) if internals else set()
+    all_values = {v for vals in values.values() for v in vals}
+    idents = list(db.scalars(
+        select(Identifier).where(Identifier.value_norm.in_(all_values), Identifier.entity_type.in_(("item", "item_type")))
+        .order_by(Identifier.id))) if all_values else []
+    item_ids = {i.entity_id for i in idents if i.entity_type == "item"}
+    items = {i.id: i for i in db.scalars(
+        select(Item).where(Item.id.in_(item_ids), Item.is_archived.is_(False)))} if item_ids else {}
+    by_value: dict[str, list[Identifier]] = {}
+    for ident in idents:
+        by_value.setdefault(ident.value_norm, []).append(ident)
+
+    def item_entry(item: Item, kind: str) -> dict:
+        return {"id": item.id, "code": item.code, "name": item.name, "kind": kind}
+
+    results: dict[str, dict] = {}
+    for code, c in cands.items():
+        found: list[dict] = []
+        seen: set[int] = set()
+        item_type = None
+        hit = items_by_code.get(c["internal"])
+        if hit is not None:
+            found.append(item_entry(hit, "code"))
+            seen.add(hit.id)
+        for value in values[code]:
+            for ident in by_value.get(value, []):
+                if ident.entity_type == "item":
+                    item = items.get(ident.entity_id)
+                    if item is not None and item.id not in seen:
+                        seen.add(item.id)
+                        found.append(item_entry(item, ident.kind))
+                elif item_type is None and ident.entity_id in refs.types:
+                    item_type = refs.type_short(ident.entity_id)
+        loc = locs_by_code.get(c["internal"])
+        results[code] = {
+            "items": found,
+            "location": ({"id": loc.id, "code": loc.code, "name": loc.name, "path": refs.locations.path_str(loc.id)}
+                         if loc is not None else None),
+            "item_type": item_type,
+            "reserved": c["internal"] in reserved,
+        }
+    return {"results": results}
