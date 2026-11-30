@@ -327,11 +327,12 @@ function onConfirm() {
 .qr-bar { flex-wrap: nowrap; }
 .qr-bar .btn { white-space: normal; line-height: 1.15; min-height: 44px; text-align: center; }
 .linkish { border: 0; background: none; color: var(--accent); cursor: pointer; font: inherit; padding: 0; text-align: left; }
-.qr-confirm.blocked { background: var(--warning); border-color: var(--warning); color: #fff; }
+/* the page background on amber reads well in both themes (light on dark amber, dark on light amber) */
+.qr-confirm.blocked { background: var(--warning); border-color: var(--warning); color: var(--bg); }
 @media (min-width: 960px) {
   .qr-bar { position: static; background: transparent; color: inherit; box-shadow: none; padding: 0; }
   .qr-bar .btn { color: var(--text); border-color: var(--border-strong); background: var(--bg-elev); }
   .qr-bar .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
-  .qr-bar .btn.primary.blocked { background: var(--warning); border-color: var(--warning); color: #fff; }
+  .qr-bar .btn.primary.blocked { background: var(--warning); border-color: var(--warning); color: var(--bg); }
 }
 </style>

@@ -545,6 +545,39 @@ test('joinBursts: a failing handler is reported like the bus does (error sound a
   }
 })
 
+// ---- what the rule editor and the test box show (B3) ------------------------------------------------------
+test('showControls(): GS, CR, LF and Tab by name, other control characters as hex; text unchanged', () => {
+  assert.equal(R.showControls(']Q1SN:FOC1\x1dMAC:00:11\r\nPN:X\tY\x1c'), ']Q1SN:FOC1⟨GS⟩MAC:00:11⟨CR⟩⟨LF⟩PN:X⟨TAB⟩Y⟨0x1c⟩')
+  assert.equal(R.showControls('плата-7'), 'плата-7')
+  assert.equal(R.showControls(null), '')
+})
+
+test('sampleSources(): the places of a sample a value can come from, each ready to use as "Where it is"', () => {
+  const p = R.prepareScan('S/N: FOC1234X5YZ')
+  const s = R.sampleSources(p)
+  assert.deepEqual(s.map((x) => x.label), ['Whole scan', 'Text after “S/N:”', 'SN = FOC1234X5YZ', 'Part 1: S/N:', 'Part 2: FOC1234X5YZ'])
+  const after = s[1]
+  assert.equal(after.value, 'FOC1234X5YZ')
+  assert.equal(R.testRule({ outputs: [{ ref: 'ident.serial', from: after.from }] }, p).values['ident.serial'], 'FOC1234X5YZ', 'the chip reads what it says')
+  // named values, GS1 elements, parts, lines
+  const named = R.sampleSources('SN:FOC1;MAC:00:11:22:33:44:55;PN:C9120AXI-B').map((x) => x.label)
+  assert.ok(named.includes('SN = FOC1') && named.includes('MAC = 00:11:22:33:44:55') && named.includes('PN = C9120AXI-B'), named.join(' | '))
+  assert.ok(named.includes('Part 2: MAC:00:11:22:33:44:55'), 'parts at the separator')
+  const gs1 = R.sampleSources(']C10100036000291452' + '21SN77\x1d10LOT1')
+  assert.ok(gs1.some((x) => x.label === 'GS1 21: SN77' && x.from.kind === 'gs1' && x.from.ai === '21'))
+  assert.ok(gs1.some((x) => x.label === 'GS1 10: LOT1'))
+  const lines = R.sampleSources('FOC9\r\nMAC:00:11:22:33:44:66')
+  assert.ok(lines.some((x) => x.label === 'Line 2: MAC:00:11:22:33:44:66' && x.from.kind === 'part' && x.from.sep === 'newline' && x.from.index === 2))
+  assert.ok(lines.some((x) => x.label === 'Text after “MAC:”'))
+  // every chip reads the value it shows
+  const sample = 'SN:FOC1;MAC:00:11:22:33:44:55'
+  for (const x of R.sampleSources(sample)) {
+    const t = R.testRule({ outputs: [{ ref: 'ident.other', from: x.from }] }, sample)
+    assert.equal(t.values['ident.other'], x.value.replace(/\s+/g, ''), `${x.label} reads its value`)
+  }
+  assert.deepEqual(R.sampleSources(''), [])
+})
+
 // ---- run ------------------------------------------------------------------------------------------
 let failed = 0
 const started = Date.now()
