@@ -9,6 +9,7 @@ import ScanField from '@/components/ScanField.vue'
 import StatusChip from '@/components/StatusChip.vue'
 import TypeIcon from '@/components/TypeIcon.vue'
 import { get, post, qs } from '@/lib/api'
+import { askedInputsFor, cleanInputs, MAX_INPUT } from '@/lib/fields/naming'
 import { can, categoryPath, store } from '@/lib/store'
 import { confirmDialog, fmtQty, fmtRelative, toast, toastError, vLiftToasts } from '@/lib/ui'
 
@@ -25,6 +26,8 @@ const bulkStatus = ref(false)
 const bulkAssign = ref(false)
 const assignee = ref('')
 const printTargets = ref(null)
+// bulk Auto-name: {ids, inputs, loading, running, preview, error} while its dialog is open
+const autoNaming = ref(null)
 
 const f = reactive({
   q: '', type_id: '', category_id: '', status_id: '', location_id: '', location_label: '', include_closed: false,
@@ -123,6 +126,74 @@ function exportUrl() {
 function onScan(value) {
   f.q = value
 }
+
+// ---- Auto-name the selected items (design F1 (6)): a dry run first, then one all-or-nothing rename ---------------------
+const PREVIEW_ROWS = 300
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+const typeOfItem = (id) => items.value.find((i) => i.id === id)?.type || null
+// the values the selected items' types ask when scanning (each key once), e.g. "Name prefix"
+const askedForSelection = computed(() => {
+  if (!autoNaming.value) return []
+  const ids = new Set(autoNaming.value.ids.map((id) => typeOfItem(id)?.id).filter(Boolean))
+  return askedInputsFor([...ids])
+})
+const given = () => cleanInputs(autoNaming.value?.inputs || {}, { dropEmpty: true }) // empty = each item keeps its own
+const previewRows = computed(() => autoNaming.value?.preview || [])
+const renamed = computed(() => previewRows.value.filter((p) => p.rule && p.new !== p.old))
+const unchanged = computed(() => previewRows.value.filter((p) => p.rule && p.new === p.old).length)
+const kept = computed(() => previewRows.value.filter((p) => !p.rule))
+const keptWhy = computed(() => {
+  const names = [...new Set(kept.value.map((p) => typeOfItem(p.id)?.name).filter(Boolean))]
+  if (!names.length) return 'no automatic name'
+  const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+  return `${list} ${names.length === 1 ? 'has' : 'have'} no automatic name`
+})
+
+function openAutoName() {
+  autoNaming.value = { ids: [...selected.value], inputs: {}, loading: true, running: false, preview: null, error: '' }
+}
+let dryTimer = null
+let drySeq = 0
+async function dryRun() {
+  const a = autoNaming.value
+  if (!a) return
+  const seq = ++drySeq
+  a.loading = true
+  a.error = ''
+  try {
+    const r = await post('/api/items/bulk', { ids: a.ids, action: 'auto_name', name_input: given(), dry_run: true })
+    if (seq === drySeq && autoNaming.value === a) a.preview = r.preview || []
+  } catch (e) {
+    if (seq === drySeq) a.error = e.offline ? 'Renaming needs a connection.' : e.message
+  } finally {
+    if (seq === drySeq) a.loading = false
+  }
+}
+// the dry run follows the asked values as they are typed (at once when the dialog opens)
+watch(
+  () => (autoNaming.value ? JSON.stringify(given()) : null),
+  (now, before) => {
+    clearTimeout(dryTimer)
+    if (now !== null) dryTimer = setTimeout(dryRun, before === null ? 0 : 350)
+  },
+)
+async function renameAll() {
+  const a = autoNaming.value
+  if (!a || a.loading || a.running) return
+  a.running = true
+  try {
+    const r = await post('/api/items/bulk', { ids: a.ids, action: 'auto_name', name_input: given(), dry_run: false })
+    if (r.errors?.length) toast(`Nothing renamed: ${r.errors[0].code}: ${r.errors[0].error}`, 'err')
+    else toast(`${r.done} renamed`, 'ok')
+    autoNaming.value = null
+    selected.value = new Set()
+    load()
+  } catch (e) {
+    toastError(e)
+  } finally {
+    a.running = false
+  }
+}
 </script>
 
 <template>
@@ -206,6 +277,7 @@ function onScan(value) {
       <strong>{{ selected.size }} selected</strong>
       <button class="btn small" type="button" @click="pickLocation = 'move'"><Icon name="swap-horizontal" size="sm" /> Move</button>
       <button class="btn small" type="button" @click="bulkStatus = true"><Icon name="check-circle" size="sm" /> Status</button>
+      <button class="btn small" type="button" data-testid="bulk-auto-name" @click="openAutoName"><Icon name="auto-fix" size="sm" /> Auto-name</button>
       <button class="btn small" type="button" @click="bulkAssign = true"><Icon name="account-arrow-right" size="sm" /> Hand out</button>
       <button class="btn small" type="button" @click="bulk('return')"><Icon name="account-arrow-left" size="sm" /> Return</button>
       <button class="btn small" type="button" @click="printTargets = [...selected].map((id) => ({ type: 'item', id }))"><Icon name="printer" size="sm" /> Labels</button>
@@ -226,5 +298,47 @@ function onScan(value) {
       <template #footer><button class="btn primary" type="button" :disabled="!assignee.trim()" @click="bulkAssign = false; bulk('assign', { assignee_name: assignee })">Hand out</button></template>
     </Modal>
     <PrintDialog v-if="printTargets" :targets="printTargets" @close="printTargets = null" />
+    <Modal v-if="autoNaming" wide :title="`Auto-name ${plural(autoNaming.ids.length, 'item')}`" @close="autoNaming = null">
+      <div v-if="askedForSelection.length" class="form-grid two" data-testid="auto-name-inputs">
+        <div v-for="q in askedForSelection" :key="q.key" class="field">
+          <label :for="`an-${q.key}`">{{ q.label }}</label>
+          <input :id="`an-${q.key}`" v-model="autoNaming.inputs[q.key]" :maxlength="MAX_INPUT" autocomplete="off" placeholder="Keep each item's own" />
+        </div>
+      </div>
+      <p v-if="autoNaming.error" class="notice error small">{{ autoNaming.error }}</p>
+      <div v-if="!autoNaming.preview && autoNaming.loading" class="skeleton" style="height: 3rem"></div>
+      <template v-else-if="autoNaming.preview">
+        <div v-if="renamed.length" class="table-wrap an-table" data-testid="auto-name-preview">
+          <table class="table">
+            <thead><tr><th>Code</th><th>Now</th><th>New</th></tr></thead>
+            <tbody>
+              <tr v-for="p in renamed.slice(0, PREVIEW_ROWS)" :key="p.id">
+                <td class="an-code"><span class="code-tag">{{ p.code }}</span></td>
+                <td class="muted an-name">{{ p.old }}</td>
+                <td class="strong an-name">{{ p.new }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-if="renamed.length > PREVIEW_ROWS" class="small muted">… and {{ renamed.length - PREVIEW_ROWS }} more.</p>
+        <p v-if="!renamed.length" class="small muted">No name changes.</p>
+        <p v-if="unchanged" class="small muted an-line" data-testid="auto-name-unchanged">{{ unchanged }} unchanged</p>
+        <p v-if="kept.length" class="small muted an-line" data-testid="auto-name-kept">Kept: {{ plural(kept.length, 'item') }} ({{ keptWhy }})</p>
+      </template>
+      <template #footer>
+        <button class="btn" type="button" @click="autoNaming = null">Cancel</button>
+        <button class="btn primary" type="button" :disabled="autoNaming.loading || autoNaming.running || !renamed.length" data-testid="auto-name-run" @click="renameAll">
+          Rename {{ plural(renamed.length, 'item') }}
+        </button>
+      </template>
+    </Modal>
   </div>
 </template>
+
+<style scoped>
+.an-table { max-height: min(50vh, 420px); overflow: auto; margin-bottom: 0.5rem; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.an-table .table { margin: 0; }
+.an-code { white-space: nowrap; width: 1%; }
+.an-name { overflow-wrap: anywhere; min-width: 6rem; }
+.an-line { margin: 0.25rem 0 0; }
+</style>
