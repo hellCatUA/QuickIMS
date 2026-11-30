@@ -1,9 +1,15 @@
 <script setup>
 // Edit custom field definitions (used by item types, categories and location types).
+// allowUnique (item types and categories): code and text fields with "Find by scanning" get the checkbox "Unique": its
+// values identify one item, so Receive treats a second item with the same value as a duplicate (design F3a; stored as
+// unique: true, only while it applies).
 import Icon from './Icon.vue'
 
 const fields = defineModel({ type: Array, default: () => [] })
-defineProps({ errors: { type: Object, default: () => ({}) } })
+defineProps({
+  errors: { type: Object, default: () => ({}) },
+  allowUnique: { type: Boolean, default: false },
+})
 
 const TYPES = [
   ['text', 'Text'], ['textarea', 'Long text'], ['code', 'Code / serial (scannable)'], ['number', 'Number'],
@@ -11,6 +17,8 @@ const TYPES = [
   ['multiselect', 'Multiple choice'], ['url', 'Link'], ['email', 'E-mail'],
 ]
 
+// "Unique" only means something for a scannable value that finds the item
+const canBeUnique = (f) => (f.type === 'code' || f.type === 'text') && !!f.lookup
 const slug = (s) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 64)
 
 function update(i, patch) {
@@ -23,6 +31,7 @@ function update(i, patch) {
   }
   if ('key' in patch) f._autoKey = false
   if ('type' in patch && patch.type === 'code' && f.lookup === undefined) f.lookup = true
+  if (!canBeUnique(f)) delete f.unique // no hidden flag on a field that cannot use it
   next[i] = f
   fields.value = next
 }
@@ -73,6 +82,9 @@ function move(i, d) {
         <label class="check"><input type="checkbox" :checked="f.required" @change="update(i, { required: $event.target.checked })" /> Required</label>
         <label class="check" title="Scanning this value finds the item"><input type="checkbox" :checked="f.lookup" @change="update(i, { lookup: $event.target.checked })" /> Find by scanning</label>
         <label class="check"><input type="checkbox" :checked="f.list" @change="update(i, { list: $event.target.checked })" /> Show in lists</label>
+        <label v-if="allowUnique && canBeUnique(f)" class="check fd-unique" data-testid="field-unique">
+          <input type="checkbox" :checked="!!f.unique" @change="update(i, { unique: $event.target.checked || undefined })" /> Unique – warn when another item has the same value
+        </label>
         <span class="spacer"></span>
         <button class="btn ghost icon-only small" type="button" title="Move up" @click="move(i, -1)"><Icon name="arrow-up" size="sm" /></button>
         <button class="btn ghost icon-only small" type="button" title="Move down" @click="move(i, 1)"><Icon name="arrow-down" size="sm" /></button>
@@ -83,3 +95,9 @@ function move(i, d) {
     <button class="btn" type="button" @click="add"><Icon name="plus" size="sm" /> Add field</button>
   </div>
 </template>
+
+<style scoped>
+/* a label that wraps on a phone keeps its checkbox full size, next to the first line */
+.fd-unique { align-items: flex-start; }
+.fd-unique input { flex-shrink: 0; margin-top: 2px; }
+</style>

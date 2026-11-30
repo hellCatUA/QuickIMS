@@ -122,32 +122,81 @@ async function sendFromBrowser(printer, res, { onPrompt } = {}) {
   return r
 }
 
+/** The labels the server left out of a skip_errors job, from its headers X-Skipped-Count and X-Skipped
+ * (ASCII JSON [{"id":90,"code":"7K3M9QX"}], at most 20 entries) -> {list: [{id, code, error}], count}. */
+function skippedFromHeaders(res) {
+  const count = Number(res?.headers?.get('X-Skipped-Count')) || 0
+  let list = []
+  try {
+    const raw = JSON.parse(res?.headers?.get('X-Skipped') || '[]')
+    if (Array.isArray(raw)) {
+      list = raw.filter((x) => x && typeof x === 'object').map((x) => ({ id: x.id ?? null, code: String(x.code || ''), error: String(x.error || '') }))
+    }
+  } catch {
+    /* no list: only the count is known */
+  }
+  return { list, count: Math.max(count, list.length) }
+}
+
+/** The targets that were printed: all but the skipped ones (matched by id, or by code for targets given by code). */
+function printedTargets(targets, skipped) {
+  if (!skipped.length) return targets
+  const ids = new Set(skipped.map((s) => s.id).filter((id) => id !== null && id !== undefined))
+  const codes = new Set(skipped.map((s) => String(s.code || '').toUpperCase()).filter(Boolean))
+  return targets.filter((t) => !(t.id !== null && t.id !== undefined ? ids.has(t.id) : codes.has(String(t.code || '').toUpperCase())))
+}
+
 /**
  * Print labels for items / locations.
+ *   template_id: the template chosen in the print dialog or by a workflow - it wins over everything; null =
+ *     Automatic (the item's status, category or type template, ...).
+ *   fallback_template_id: this device's default template ("Use as default on this device"); it ranks below
+ *     status and category templates. Automatic prints (workflows, the item form) send none.
+ *   skip_errors: print the other labels when one cannot be printed (not found, no template, does not render
+ *     or fit); the skipped ones are returned. Without it one bad label fails the whole job, as before.
+ * Network and server-USB printers print from the server; Web Print SDK printers from this browser (then the
+ * printed labels are recorded with /api/labels/printed); without a direct printer a PDF opens, which sends no
+ * printer_id, so PDFs keep ignoring printer default templates.
  * @param {{printer: object|null, targets: {type: string, id?: number, code?: string}[], template_id?: number|null,
- *   copies?: number, onPrompt?: (hint: string) => void}} job
- * @returns {Promise<{pdf: boolean, labels: number, message: string}>}
+ *   fallback_template_id?: number|null, copies?: number, skip_errors?: boolean, onPrompt?: (hint: string) => void}} job
+ * @returns {Promise<{pdf: boolean, labels: number, skipped: {id: number|null, code: string, error: string}[],
+ *   skippedCount: number, message: string}>} labels: labels printed (copies included); skipped: the labels left
+ *   out (error '' when the server names only the code: PDF and Web Print SDK jobs); skippedCount: how many
+ *   were left out (the server lists at most 20 of them in a PDF or Web Print SDK job)
  */
-export async function printLabels({ printer, targets, template_id = null, copies = 1, onPrompt = null }) {
-  if (!printsDirectly(printer)) {
-    await openPdf('/api/labels/render', {
-      targets, template_id: template_id || undefined, format: 'pdf', copies, dpi: printer?.dpi || 300,
-    })
-    return { pdf: true, labels: targets.length * copies, message: '' }
+export async function printLabels({ printer, targets, template_id = null, fallback_template_id = null, copies = 1, skip_errors = false, onPrompt = null }) {
+  const choice = { template_id: template_id || undefined }
+  if (fallback_template_id) choice.fallback_template_id = fallback_template_id
+  if (skip_errors) choice.skip_errors = true
+  const done = (pdf, labels, list, count, message) => {
+    const more = count ? ` · ${count} not printed` : ''
+    return { pdf, labels, skipped: list, skippedCount: count, message: message ? message + more : '' }
   }
-  const body = { printer_id: printer.id, targets, template_id: template_id || undefined, copies }
+  if (!printsDirectly(printer)) {
+    const res = await openPdf('/api/labels/render', { targets, ...choice, format: 'pdf', copies, dpi: printer?.dpi || 300 })
+    const { list, count } = skippedFromHeaders(res)
+    return done(true, Math.max(0, targets.length - count) * copies, list, count, '')
+  }
+  const body = { printer_id: printer.id, targets, ...choice, copies }
   let labels
+  let list = []
+  let count = 0
   if (printsFromBrowser(printer)) {
     const res = await api('POST', '/api/labels/escpos', body, { raw: true })
-    labels = Number(res.headers.get('X-Labels')) || targets.length * copies
+    ;({ list, count } = skippedFromHeaders(res))
+    labels = Number(res.headers.get('X-Labels')) || Math.max(0, targets.length - count) * copies
     await sendFromBrowser(printer, res, { onPrompt })
-    // The Web Print SDK printed it: only now does the item history record the print. Recording is best
-    // effort - a print that is done must not turn into an error.
-    await post('/api/labels/printed', body).catch(() => {})
+    // The Web Print SDK printed it: only now does the item history record the print, of the labels that were
+    // printed. Recording is best effort - a print that is done must not turn into an error.
+    const printed = printedTargets(targets, list)
+    if (printed.length) await post('/api/labels/printed', { ...body, targets: printed }).catch(() => {})
   } else {
-    labels = (await post('/api/labels/print', body)).labels
+    const r = await post('/api/labels/print', body)
+    labels = r.labels
+    list = (Array.isArray(r.skipped) ? r.skipped : []).map((s) => ({ ...s, id: s.id ?? null, code: String(s.code || ''), error: String(s.error || '') }))
+    count = list.length
   }
-  return { pdf: false, labels, message: `Sent ${plural(labels, 'label')} to ${printer.name}` }
+  return done(false, labels, list, count, `Sent ${plural(labels, 'label')} to ${printer.name}`)
 }
 
 /**
