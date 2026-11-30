@@ -281,7 +281,7 @@ function restoreRow(r, i) {
   if (!isDict(r)) return null
   const op = isDict(r.op) && typeof r.op.id === 'string' ? {
     id: r.op.id, status: ['new', 'queued', 'applied', 'error', 'discarded'].includes(r.op.status) ? r.op.status : 'new',
-    error: r.op.error ?? null, item: isDict(r.op.item) ? r.op.item : null,
+    error: r.op.error ?? null, item: isDict(r.op.item) ? r.op.item : null, at: typeof r.op.at === 'string' ? r.op.at : null,
   } : null
   return {
     ...contextOf(r),
@@ -795,6 +795,20 @@ export function rowProblems(row, wf, { admin = false } = {}) {
   return out
 }
 
+/** The state chip of a row in the scanning list and the review: {cls, text, title, icon, spin}. */
+export function rowChip(row) {
+  if (row.check === 'pending') return { cls: '', text: 'Checking…', title: 'Checking with QuickIMS', icon: 'refresh', spin: true }
+  if (row.check === 'exists') return { cls: 'err', text: 'In QuickIMS', title: row.exists ? `${row.exists.name} (${row.exists.code})` : '', icon: '' }
+  if (row.check === 'queued') return { cls: 'err', text: 'Waiting to be sent', title: 'Received earlier on this device - not sent yet', icon: '' }
+  if (isEmpty(keyValue(row))) {
+    const k = refKind(row.key_ref)
+    return { cls: 'warn', text: k === 'serial' ? 'Needs serial' : `Needs ${refLabel(row.key_ref, row.type_id).toLowerCase()}`, title: '', icon: '' }
+  }
+  if (row.flags.includes('ean')) return { cls: 'warn', text: 'Product barcode?', title: 'Looks like a product barcode', icon: '' }
+  if (row.check === 'unchecked') return { cls: '', text: 'offline', title: 'Checked on this device only', icon: 'cloud-off-outline' }
+  return { cls: 'ok', text: '', title: 'Not in QuickIMS yet', icon: 'check' }
+}
+
 /** Counts for the counter strip and the review: {total, ready, attention, skipped, blocked, create, repeats, exists, queued}. */
 export function summary(batch, wf, opts = {}) {
   const s = { total: batch.rows.length, ready: 0, attention: 0, skipped: 0, blocked: 0, create: 0, repeats: 0, exists: 0, queued: 0 }
@@ -848,15 +862,45 @@ export function dividers(batch) {
 export function changeContext(batch, key, value, { all = false, label = '' } = {}) {
   if (!CONTEXT_KEYS.includes(key)) throw new Error(`Unknown context key ${key}`)
   const entry = { current: clone(batch.current), label: label || key, rows: [] }
+  // the dictionaries (asked values, batch answers, same-for-all fields) change by the entries given; a row keeps its others
+  const dict = ['input', 'prompts', 'fields'].includes(key)
   const v = key === 'location' ? (value ? contextOf({ location: value }).location : null) : clone(value)
-  batch.current[key] = key.endsWith('_id') ? idOrNull(v) : v
+  batch.current[key] = dict ? { ...batch.current[key], ...(isDict(v) ? v : {}) } : key.endsWith('_id') ? idOrNull(v) : v
   if (all) {
     for (const r of batch.rows) {
       if (r.op) continue
       entry.rows.push({ key: r.key, before: rowState(r, [key]) })
-      r[key] = clone(batch.current[key])
+      r[key] = dict ? { ...r[key], ...clone(isDict(v) ? v : {}) } : clone(batch.current[key])
     }
   }
+  pushUndo(batch, entry)
+  return entry.label
+}
+
+/**
+ * A parcel's tracking number from the scanning screen's chip: for the scans from now on it is a new parcel (as if its
+ * label was scanned); with all, every row not sent yet is in this one parcel. -> undo label
+ */
+export function setParcel(batch, wf, number, { all = false } = {}) {
+  const tp = trackingPrompt(wf)
+  const value = String(number ?? '').trim()
+  if (!tp) return ''
+  const entry = { current: clone(batch.current), parcels: clone(batch.parcels), label: `Parcel ${value || 'none'}`, rows: [] }
+  if (all) {
+    batch.parcels = value ? [{ n: 1, tracking: value }] : []
+    for (const r of batch.rows) {
+      if (r.op) continue
+      entry.rows.push({ key: r.key, before: rowState(r, ['prompts', 'parcel']) })
+      r.prompts = { ...r.prompts, [tp.key]: value }
+      r.parcel = value ? 1 : 0
+    }
+    batch.current.parcel = value ? 1 : 0
+  } else if (value) {
+    const n = batch.parcels.reduce((m, x) => Math.max(m, x.n), 0) + 1
+    batch.parcels.push({ n, tracking: value })
+    batch.current.parcel = n
+  } else batch.current.parcel = 0
+  batch.current.prompts = { ...batch.current.prompts, [tp.key]: value }
   pushUndo(batch, entry)
   return entry.label
 }
