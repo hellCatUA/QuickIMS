@@ -82,7 +82,7 @@ function move(i, d) {
         <label class="check"><input type="checkbox" :checked="f.required" @change="update(i, { required: $event.target.checked })" /> Required</label>
         <label class="check" title="Scanning this value finds the item"><input type="checkbox" :checked="f.lookup" @change="update(i, { lookup: $event.target.checked })" /> Find by scanning</label>
         <label class="check"><input type="checkbox" :checked="f.list" @change="update(i, { list: $event.target.checked })" /> Show in lists</label>
-        <label v-if="allowUnique && canBeUnique(f)" class="check" data-testid="field-unique">
+        <label v-if="allowUnique && canBeUnique(f)" class="check fd-unique" data-testid="field-unique">
           <input type="checkbox" :checked="!!f.unique" @change="update(i, { unique: $event.target.checked || undefined })" /> Unique – warn when another item has the same value
         </label>
         <span class="spacer"></span>
@@ -95,3 +95,9 @@ function move(i, d) {
     <button class="btn" type="button" @click="add"><Icon name="plus" size="sm" /> Add field</button>
   </div>
 </template>
+
+<style scoped>
+/* a label that wraps on a phone keeps its checkbox full size, next to the first line */
+.fd-unique { align-items: flex-start; }
+.fd-unique input { flex-shrink: 0; margin-top: 2px; }
+</style>

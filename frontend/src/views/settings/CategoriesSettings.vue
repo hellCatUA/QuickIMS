@@ -74,7 +74,7 @@ async function remove(c) {
       <div v-for="c in sorted" :key="c.id" class="list-item">
         <span :style="{ paddingLeft: depth(c) * 1.2 + 'rem' }" class="grow cat-row">
           <span class="title"><Icon :name="c.icon || 'shape'" size="sm" /> {{ c.name }}<span v-if="c.short_name" class="code-tag cat-short" title="Short name">{{ c.short_name }}</span></span>
-          <span class="sub">{{ c.fields.length }} fields<template v-if="templateName(c.label_template_id)"> · <span class="chip tiny" data-testid="category-label-chip">label: {{ shortName(templateName(c.label_template_id)) }}</span></template></span>
+          <span class="sub cat-sub">{{ c.fields.length }} fields<template v-if="templateName(c.label_template_id)"> · <span class="chip tiny" data-testid="category-label-chip">label: {{ shortName(templateName(c.label_template_id)) }}</span></template></span>
         </span>
         <button class="btn ghost small" type="button" @click="open(null, c.id)"><Icon name="plus" size="sm" /> Sub</button>
         <button class="btn ghost icon-only small" type="button" @click="open(c)"><Icon name="pencil" size="sm" /></button>
@@ -115,4 +115,6 @@ async function remove(c) {
 <style scoped>
 .cat-row { min-width: 0; }
 .cat-short { margin-left: 0.4rem; font-size: 0.75rem; vertical-align: 1px; }
+/* the label chip wraps under the field count on a phone instead of being cut off */
+.list-item .cat-sub { white-space: normal; }
 </style>

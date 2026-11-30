@@ -86,8 +86,13 @@ async function move(s, d) {
     <div class="row mb"><p class="small muted grow mb0">The lifecycle of items. "Closed" statuses (e.g. Shipped) are hidden from item lists by default.</p><button class="btn primary" type="button" @click="open(null)"><Icon name="plus" size="sm" /> Status</button></div>
     <div class="card flush">
       <div v-for="s in store.statuses" :key="s.id" class="list-item">
-        <StatusChip :status="s" />
-        <span class="grow small muted st-sub">{{ s.description }}<span v-if="s.is_default" class="chip tiny info"> default</span><span v-if="s.is_closed" class="chip tiny"> closed</span><span v-if="templateName(s.label_template_id)" class="chip tiny" data-testid="status-label-chip">label: {{ shortName(templateName(s.label_template_id)) }}</span></span>
+        <span class="grow st-main">
+          <StatusChip :status="s" />
+          <span v-if="s.description" class="small muted st-desc">{{ s.description }}</span>
+          <span v-if="s.is_default" class="chip tiny info">default</span>
+          <span v-if="s.is_closed" class="chip tiny">closed</span>
+          <span v-if="templateName(s.label_template_id)" class="chip tiny st-label" data-testid="status-label-chip" :title="templateName(s.label_template_id)"><span class="st-label-text">label: {{ shortName(templateName(s.label_template_id)) }}</span></span>
+        </span>
         <button class="btn ghost icon-only small" type="button" @click="move(s, -1)"><Icon name="arrow-up" size="sm" /></button>
         <button class="btn ghost icon-only small" type="button" @click="move(s, 1)"><Icon name="arrow-down" size="sm" /></button>
         <button class="btn ghost icon-only small" type="button" @click="open(s)"><Icon name="pencil" size="sm" /></button>
@@ -125,6 +130,10 @@ async function move(s, d) {
 </template>
 
 <style scoped>
-.st-sub { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; }
+/* the status and its chips wrap onto a second line on a phone instead of running under the buttons */
+.st-main { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.45rem; min-width: 0; }
+.st-desc { min-width: 0; overflow-wrap: anywhere; }
+.st-label { min-width: 0; overflow: hidden; }
+.st-label-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .st-rma { align-self: flex-start; margin-top: 0.4rem; }
 </style>
