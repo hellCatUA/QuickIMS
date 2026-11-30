@@ -1,0 +1,695 @@
+{
+ "about": "SHA-256 of render_label(...).tobytes(); see tests/test_labels_regression.py",
+ "date": "2026-11-30",
+ "environment": {
+  "fonts": {
+   "condensed": [
+    "DejaVuSans.ttf",
+    "ae7b7855e115a5966d8b1b3f80f254ccc117ec86f9965e202ee2940453837280"
+   ],
+   "condensed-bold": [
+    "DejaVuSans-Bold.ttf",
+    "5c1247acef7f2b8522a31742c76d6adcb5569bacc0be7ceaa4dc39dd252ce895"
+   ],
+   "mono": [
+    "DejaVuSansMono.ttf",
+    "c805f9436dbc268644c1d9584f01a601a653e028e08fd74b9b949f6cf8304d88"
+   ],
+   "mono-bold": [
+    "DejaVuSansMono-Bold.ttf",
+    "3a3c502eeff669a231549e80df9f7c49de109bafe303170409e905d0b31a38fe"
+   ],
+   "sans": [
+    "DejaVuSans.ttf",
+    "ae7b7855e115a5966d8b1b3f80f254ccc117ec86f9965e202ee2940453837280"
+   ],
+   "sans-bold": [
+    "DejaVuSans-Bold.ttf",
+    "5c1247acef7f2b8522a31742c76d6adcb5569bacc0be7ceaa4dc39dd252ce895"
+   ]
+  },
+  "freetype": "2.14.3",
+  "pillow": "13.0.0",
+  "python_barcode": "0.16.1",
+  "segno": "1.6.6"
+ },
+ "org": "QuickIMS Golden",
+ "templates": {
+  "Blank QR 32x20 - 40 mm roll": {
+   "definition": "1e8416d2a57787d74e14f344fbc9c62dd1e19562cf15a4c5f004d81aba5b82ff",
+   "renders": {
+    "blank@203/gray": {
+     "sha256": "1d1e4c96f64355c594dd9b99f96fd14580701ca91bf89f4c92ff653907981090",
+     "size": [
+      256,
+      160
+     ]
+    },
+    "blank@203/mono": {
+     "sha256": "d939c3553ae3793244ee076fd593ff6084b772a6e3516451975d054012f0aa62",
+     "size": [
+      256,
+      160
+     ]
+    },
+    "blank@300/gray": {
+     "sha256": "58e7cff26923303fa7e75ba36b49f7e4ed44b3d4edd08ed85c6c0a91f131ff08",
+     "size": [
+      378,
+      236
+     ]
+    },
+    "blank@300/mono": {
+     "sha256": "7d80fd7d5a946811638d213bf63422fe5d8f4690094504c0ae7980bbf5cccad8",
+     "size": [
+      378,
+      236
+     ]
+    },
+    "sample@203/gray": {
+     "sha256": "24458b8f418d649c77337b3e1ac3aedc81c82ee5e7e2dd3187cd5cd008e4eefd",
+     "size": [
+      256,
+      160
+     ]
+    },
+    "sample@203/mono": {
+     "sha256": "24c1596d394a1c0d6cc8b478d975e4e540b0a18253c1bc90bb81602912833a6d",
+     "size": [
+      256,
+      160
+     ]
+    },
+    "sample@300/gray": {
+     "sha256": "84199474be189ef60eecba642a64128644a8fac41d4f612e6619052aeab60365",
+     "size": [
+      378,
+      236
+     ]
+    },
+    "sample@300/mono": {
+     "sha256": "dccd5ab2700fca0a29ec7a5e98a9c7b00cebf4bbd7fcd47999aef7f8b6d0a18e",
+     "size": [
+      378,
+      236
+     ]
+    }
+   }
+  },
+  "Blank QR 50x25": {
+   "definition": "45947328a6a1622d192b4f81127c84108b63bc8849efb7d764a03e7f7340fc2b",
+   "renders": {
+    "blank@203/gray": {
+     "sha256": "46e7fdc6fce0410045f7a992a864bd2f958869ddbc306ba130a1ce1e9d725d11",
+     "size": [
+      400,
+      200
+     ]
+    },
+    "blank@203/mono": {
+     "sha256": "8d8fb7d5d7e2fd71bc179f66063324cd8f7da582e20fcb5a6a1ffada587c429c",
+     "size": [
+      400,
+      200
+     ]
+    },
+    "blank@300/gray": {
+     "sha256": "41ccf3eeb9460fc40d8e4242938734cd5ac3615efff544f284c12f228549d000",
+     "size": [
+      591,
+      295
+     ]
+    },
+    "blank@300/mono": {
+     "sha256": "f079f9ba31e07b2857021b17081254bf92167fce044dd449e575a84a3695dfde",
+     "size": [
+      591,
+      295
+     ]
+    },
+    "sample@203/gray": {
+     "sha256": "57a5e5930dacd94bbe2e39a26b4c6fe8c38b2f7d8c0fcbe5325f8d88e4c0bbd4",
+     "size": [
+      400,
+      200
+     ]
+    },
+    "sample@203/mono": {
+     "sha256": "02f7b133d65811392bf5c786039a11cf1400610a5798cca4495487bf0a929c11",
+     "size": [
+      400,
+      200
+     ]
+    },
+    "sample@300/gray": {
+     "sha256": "75fac1bcd28f5d430edee29fe995f704979e5caec795229b62d84b47108c4c57",
+     "size": [
+      591,
+      295
+     ]
+    },
+    "sample@300/mono": {
+     "sha256": "7ddd5cf8666b2a7b0948e3f06aef397c65a25360171735107dbec072904645f3",
+     "size": [
+      591,
+      295
+     ]
+    }
+   }
+  },
+  "Item 32x20 - 40 mm roll": {
+   "definition": "df88b0b201cfddff8471e6a8067be258426371d7a9e1458a4f32a0e3d29254b1",
+   "renders": {
+    "item-1@203/gray": {
+     "sha256": "0c1ddaf1b5e9ca2f86f00ac905191646f023acef5fffb5b66465ebc9fa121a9f",
+     "size": [
+      256,
+      160
+     ]
+    },
+    "item-1@203/mono": {
+     "sha256": "fcf535419af0ebdb122c97e6c1ccd15e80d983bd1b632c141911c32d40767964",
+     "size": [
+      256,
+      160
+     ]
+    },
+    "item-1@300/gray": {
+     "sha256": "8e2a5159370297c0ce12bf82f4a07c7b9691cf4050d1fdf6e0e77e328aa1becb",
+     "size": [
+      378,
+      236
+     ]
+    },
+    "item-1@300/mono": {
+     "sha256": "a5e0b35c5dd0a11e700bf881cb0949ab8a677e5cc8750d1e603dbea938dd498f",
+     "size": [
+      378,
+      236
+     ]
+    },
+    "item-2@203/gray": {
+     "sha256": "afd5729616d02568912aca7a734c8041d6a9096a1e71cf1f3d542e3decbdadd0",
+     "size": [
+      256,
+      160
+     ]
+    },
+    "item-2@203/mono": {
+     "sha256": "37f64c95df40a7c8f8203d6d498d49d034e6c55ff30a4225e30a65a529f050f8",
+     "size": [
+      256,
+      160
+     ]
+    },
+    "item-2@300/gray": {
+     "sha256": "a71bb208a6d527460e181294279ae9ce4a3981ce711c567e16667467abe46eaa",
+     "size": [
+      378,
+      236
+     ]
+    },
+    "item-2@300/mono": {
+     "sha256": "0e8054ab61bc3d088de08c906d7cc73341c3d489ce993c6f4dcebbad808af106",
+     "size": [
+      378,
+      236
+     ]
+    },
+    "sample@203/gray": {
+     "sha256": "7e39700f342488d05a364405f2e46c32f7a83e044ca0fddbe712ce295dd35f16",
+     "size": [
+      256,
+      160
+     ]
+    },
+    "sample@203/mono": {
+     "sha256": "3bfdca4c585ab1f7981fc34895a8f581f7f73784b7ad22bdfd6217b7bade6fd0",
+     "size": [
+      256,
+      160
+     ]
+    },
+    "sample@300/gray": {
+     "sha256": "6dc07a7e28b58a15568c99a78f0232f0f68766fdcc64f230130ee3eaed7d7ccc",
+     "size": [
+      378,
+      236
+     ]
+    },
+    "sample@300/mono": {
+     "sha256": "74e35c8bbd3b1dcd383adf535a8ef84508350b20e80af66f367b9a634e45fdab",
+     "size": [
+      378,
+      236
+     ]
+    }
+   }
+  },
+  "Item 32x40 - 40 mm roll": {
+   "definition": "6b31c8f3d7aa2328d44ee7deb8578851a5b4da62888670c27770ce1ef4cb874e",
+   "renders": {
+    "item-1@203/gray": {
+     "sha256": "bebf8642093662556247c0d81692cab607f2d5f72630ec248cf70bf606557bfd",
+     "size": [
+      256,
+      320
+     ]
+    },
+    "item-1@203/mono": {
+     "sha256": "9dc7d58af129a486ea949dcda7ff62686cff5fd4f99bfe5af623dc5db179539a",
+     "size": [
+      256,
+      320
+     ]
+    },
+    "item-1@300/gray": {
+     "sha256": "4c87e71167024e09b687bd6cd7fea5807af4099758d1c6e9bd8bff1d14ece3a4",
+     "size": [
+      378,
+      472
+     ]
+    },
+    "item-1@300/mono": {
+     "sha256": "a9b277d01065948f6c9b0b00bb4042a702198f22ff74b07dcce9664895813e00",
+     "size": [
+      378,
+      472
+     ]
+    },
+    "item-2@203/gray": {
+     "sha256": "7aebb180f611128867e96b355a8188831e0b39c752caac73e6c3110cc704728d",
+     "size": [
+      256,
+      320
+     ]
+    },
+    "item-2@203/mono": {
+     "sha256": "7e0f66eec1a88480297da6f5d2e9a0454dbe3ed2b4f2d011c7b84b5fb1290b8c",
+     "size": [
+      256,
+      320
+     ]
+    },
+    "item-2@300/gray": {
+     "sha256": "13e8c7ad6f0333927df165a7a3fd3d0977be92c2e1b090886431922e4c26a1a5",
+     "size": [
+      378,
+      472
+     ]
+    },
+    "item-2@300/mono": {
+     "sha256": "1d3155413373cbddceb5ed36a8b882868e38cc3aa91d43d36059d805aeb8166c",
+     "size": [
+      378,
+      472
+     ]
+    },
+    "sample@203/gray": {
+     "sha256": "968d83ee6021d7c256c92f9f2b2e35be6058f9f49b31756833ecbebd65157bd6",
+     "size": [
+      256,
+      320
+     ]
+    },
+    "sample@203/mono": {
+     "sha256": "63172cfaef4a4fd14adbea6650c1d3b386a23ada602591d0997e004b1d718640",
+     "size": [
+      256,
+      320
+     ]
+    },
+    "sample@300/gray": {
+     "sha256": "f6ead1a68281b0bb446e90309aa072096f8e76a0bd36f790e13f7ff50661ff11",
+     "size": [
+      378,
+      472
+     ]
+    },
+    "sample@300/mono": {
+     "sha256": "04e961b26130c9cdd559797c227831a8e9319447ba35a4c3f367cf9366ef2989",
+     "size": [
+      378,
+      472
+     ]
+    }
+   }
+  },
+  "Item 50x25": {
+   "definition": "9582babc01c178760b94e24324ae302ae26eb8a4603315ddf0a7ceef3029b5da",
+   "renders": {
+    "item-1@203/gray": {
+     "sha256": "4dc67f2c24e824b19f41d9d1ffc79d65c9f4d6efb63dce4719e801f2637d455a",
+     "size": [
+      400,
+      200
+     ]
+    },
+    "item-1@203/mono": {
+     "sha256": "342b29b511a4fe22dae1298b84e3340ecb129869cd88e1b3580f615543430c6d",
+     "size": [
+      400,
+      200
+     ]
+    },
+    "item-1@300/gray": {
+     "sha256": "fe7f655ba64476d38821944dedc5986f37163f81025abc60f1e9af08e17aad87",
+     "size": [
+      591,
+      295
+     ]
+    },
+    "item-1@300/mono": {
+     "sha256": "4409a33ff05407094507fee57a6c6634d3f41e5659f4eafcd5eca912a1ccdd03",
+     "size": [
+      591,
+      295
+     ]
+    },
+    "item-2@203/gray": {
+     "sha256": "aed9dfbfb005ba289a0121d01680aa15d6249569e3336a452bc4ab4fb06573e6",
+     "size": [
+      400,
+      200
+     ]
+    },
+    "item-2@203/mono": {
+     "sha256": "88b121806b19eac118a0dbe24e996853a1492bc6b66428c6b9a1a966207cce2b",
+     "size": [
+      400,
+      200
+     ]
+    },
+    "item-2@300/gray": {
+     "sha256": "a33a8131bad0f43841e0c92395faada4d14ad9caf8e1cee22a3a2b6c9c70b3e1",
+     "size": [
+      591,
+      295
+     ]
+    },
+    "item-2@300/mono": {
+     "sha256": "3b00f63490728688d5a37d5e367e5e43e6693b943747ab5eb2cd391df1831c9d",
+     "size": [
+      591,
+      295
+     ]
+    },
+    "sample@203/gray": {
+     "sha256": "fa797ecc44a53ade4a883060f4c7262e6287cb414b800a3f0dbb714cb456a97d",
+     "size": [
+      400,
+      200
+     ]
+    },
+    "sample@203/mono": {
+     "sha256": "5232af834db8885a1f01621f69cb3078e3545b9d6234533d9454f370017864e0",
+     "size": [
+      400,
+      200
+     ]
+    },
+    "sample@300/gray": {
+     "sha256": "c581b3c6026deabd4e4974a35ae86f7dc631fd89692d3e5c0c4e8e6280627eb2",
+     "size": [
+      591,
+      295
+     ]
+    },
+    "sample@300/mono": {
+     "sha256": "24be3b007b670c5a67fc9fc34d221881255e934c9cdc542b7c64be2771d2db94",
+     "size": [
+      591,
+      295
+     ]
+    }
+   }
+  },
+  "Location 32x20 - 40 mm roll": {
+   "definition": "4ae3405efb562289c145e5c4b207dc4a226a107a21f7e1fd7dadc10477a82dd0",
+   "renders": {
+    "location@203/gray": {
+     "sha256": "48b01f92f1373c7cc486b898b6482c5bf965a942e32f14804b355d47b45792c2",
+     "size": [
+      256,
+      160
+     ]
+    },
+    "location@203/mono": {
+     "sha256": "99718edf2113fc08990596d6d0c8e63ab23b74a931d885123a1ecd86fe401c3e",
+     "size": [
+      256,
+      160
+     ]
+    },
+    "location@300/gray": {
+     "sha256": "a8f17d99945e2bfa6bca93f86c5b0d4b9d2261a6ffa277682b9dbcbf1a8e9f35",
+     "size": [
+      378,
+      236
+     ]
+    },
+    "location@300/mono": {
+     "sha256": "281dd5c400b58e65a5f1238eecd61467ad1ad54c235ce6fac823fd6be3cb4d0d",
+     "size": [
+      378,
+      236
+     ]
+    },
+    "sample@203/gray": {
+     "sha256": "f5bf10aa4a8aa158da6f22adf6c712669d1612cebcb8b673fbf9e99830b73c5b",
+     "size": [
+      256,
+      160
+     ]
+    },
+    "sample@203/mono": {
+     "sha256": "487bc16aaf6c5f9b864189c9eb6d123d7017e8ad08b162c0c6f2e691e1ee5803",
+     "size": [
+      256,
+      160
+     ]
+    },
+    "sample@300/gray": {
+     "sha256": "dc557f6a202ecb1d1f3cf911cf29b83c7345c1a1b9f35e8ee5a81eb50f7470a0",
+     "size": [
+      378,
+      236
+     ]
+    },
+    "sample@300/mono": {
+     "sha256": "8b2c744e258dfd11354a8e97d668efee0552dbd0aa487312afe76b615197cee5",
+     "size": [
+      378,
+      236
+     ]
+    }
+   }
+  },
+  "Location 50x25": {
+   "definition": "4dded0cd2d6418783f6b53156df0980cccdf6054c801d6560e971976b4d88e03",
+   "renders": {
+    "location@203/gray": {
+     "sha256": "b9fdcf1a4eacc0f924861e736f04a01c6c7dd757a94537547cd98f63704fc92e",
+     "size": [
+      400,
+      200
+     ]
+    },
+    "location@203/mono": {
+     "sha256": "0751d12ce6093b5a2c53c20c68dd253ccd546b4380e3c4ab5ec5f149177ddad6",
+     "size": [
+      400,
+      200
+     ]
+    },
+    "location@300/gray": {
+     "sha256": "ba0b3bf7894eaba0ad815d6bb866edbcab37d2c8dcb03fc625c5a5eea5af8cf2",
+     "size": [
+      591,
+      295
+     ]
+    },
+    "location@300/mono": {
+     "sha256": "8a20add8f98524d2246d70537eb6790d6d72621d7e7b806be353926acd9104c2",
+     "size": [
+      591,
+      295
+     ]
+    },
+    "sample@203/gray": {
+     "sha256": "0387a4d8781b3bc5273ccd58c32c7092676286f09eacd9c23b01fa5cd4f17bd7",
+     "size": [
+      400,
+      200
+     ]
+    },
+    "sample@203/mono": {
+     "sha256": "9434ce3960360d18de0ebbfeaed42be1ce62f0cd4ee81cb2b5568ff84a3b9462",
+     "size": [
+      400,
+      200
+     ]
+    },
+    "sample@300/gray": {
+     "sha256": "a4c09bf1d8f75ba8a69e90d2bf5654c11735f7d3253d687b1d7d99bfb09084a1",
+     "size": [
+      591,
+      295
+     ]
+    },
+    "sample@300/mono": {
+     "sha256": "ad53676718d0e9db3e8543fef8b21d888d2b392db83a2ee6aa82088a1f81a6ff",
+     "size": [
+      591,
+      295
+     ]
+    }
+   }
+  },
+  "Small 30x20": {
+   "definition": "931ccbc0f4a3af89f8012cd5e1d486adc6e6b346e04af0856ca57dcdc66e6701",
+   "renders": {
+    "blank@203/gray": {
+     "sha256": "4d073f18c4d70fbc300489432d4a2219edfae69856d38f570486c34994195fa2",
+     "size": [
+      240,
+      160
+     ]
+    },
+    "blank@203/mono": {
+     "sha256": "172e4ef2293a5fbcf56128d3972d09075668d6be76666dafefe56e51977d5f53",
+     "size": [
+      240,
+      160
+     ]
+    },
+    "blank@300/gray": {
+     "sha256": "6860c611a694322729a961d8f2c85ea290f320cfe113d531922ad25701bf2802",
+     "size": [
+      354,
+      236
+     ]
+    },
+    "blank@300/mono": {
+     "sha256": "faf53b445478908bf76042a87faf411d2b3219d99e4459d6e8284e5c11bf4cb6",
+     "size": [
+      354,
+      236
+     ]
+    },
+    "item-1@203/gray": {
+     "sha256": "9a4322d3d16bc17a94f02fd4d6147d5a68049e26c231ac63ea8f6cb5f1fbfdd2",
+     "size": [
+      240,
+      160
+     ]
+    },
+    "item-1@203/mono": {
+     "sha256": "fe61ba35567c0060670d2d91b516445091fa42b000a39bcca2a397b12ce87338",
+     "size": [
+      240,
+      160
+     ]
+    },
+    "item-1@300/gray": {
+     "sha256": "5f39a98973256e2176d97e717e9327f76a3c208e343818c5c86edc9fcff19ee4",
+     "size": [
+      354,
+      236
+     ]
+    },
+    "item-1@300/mono": {
+     "sha256": "702927ecc638554a940fe858bad4224535d90246c5e6167635a7ca57d68516a4",
+     "size": [
+      354,
+      236
+     ]
+    },
+    "item-2@203/gray": {
+     "sha256": "012f77bdce0eab7625465810002bf4b72a0844f75df6168108eae8d3ffeb4498",
+     "size": [
+      240,
+      160
+     ]
+    },
+    "item-2@203/mono": {
+     "sha256": "5e779a55b901ef4a0565601efd1f813bc8cdaeb86ba6df6db561202894390416",
+     "size": [
+      240,
+      160
+     ]
+    },
+    "item-2@300/gray": {
+     "sha256": "bcca37f77e81b13c4bda2569e2c3d7e8ce18824d9bd83f065ef605328d3ddfea",
+     "size": [
+      354,
+      236
+     ]
+    },
+    "item-2@300/mono": {
+     "sha256": "fe81340ba1132ea38b7163f1ffb0b2f9c749df923fa7d7e67dd415e12352dddd",
+     "size": [
+      354,
+      236
+     ]
+    },
+    "location@203/gray": {
+     "sha256": "c2677a0997decb593ab39baba38c2de59c67fc9e74085995d5b35a283993dc8d",
+     "size": [
+      240,
+      160
+     ]
+    },
+    "location@203/mono": {
+     "sha256": "358236c654b3602c81b9d0d8969ff67ecef951f8f44d46e431c3f08052ab4aff",
+     "size": [
+      240,
+      160
+     ]
+    },
+    "location@300/gray": {
+     "sha256": "53ca5713f399037cf18edea1cad9b4745b426d3e34542e04d3865d794412945a",
+     "size": [
+      354,
+      236
+     ]
+    },
+    "location@300/mono": {
+     "sha256": "1e2b542501be1d2adfe3178faf8a25a955de00f49819a631c32d885665b6129e",
+     "size": [
+      354,
+      236
+     ]
+    },
+    "sample@203/gray": {
+     "sha256": "5acb301a0c4abe62629cf02dfaca292c1d1b720410a534272a6d32a59c836fb2",
+     "size": [
+      240,
+      160
+     ]
+    },
+    "sample@203/mono": {
+     "sha256": "bc78a42dcc0c8a0f7e6090b0ebf49c8f4df33d092ae30b3a685f53fc3931342e",
+     "size": [
+      240,
+      160
+     ]
+    },
+    "sample@300/gray": {
+     "sha256": "15334c9901eb453dc69bd8572bde2410b41a0181d608626b0c5979f41a997c5b",
+     "size": [
+      354,
+      236
+     ]
+    },
+    "sample@300/mono": {
+     "sha256": "224599fbead5415729ab8709114efb8e8590ea01ad0c61576db11edfea1c7e0d",
+     "size": [
+      354,
+      236
+     ]
+    }
+   }
+  }
+ }
+}

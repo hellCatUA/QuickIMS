@@ -1,0 +1,473 @@
+{
+ "about": "Shared test vectors for the template renderers: backend/app/services/templating.py (pytest tests/test_templating.py) and frontend/src/lib/fields/template.js (node scripts/test-fields.mjs). Each case renders t with base, its optional ctx merged over base (top-level keys replace), in its mode. Cases with an id starting with legacy- were rendered by the renderer of the v2 base commit and must never change.",
+ "base": {
+  "id": 51,
+  "code": "7K3M9QX",
+  "qr": "7K3M9QX",
+  "name": "Ubiquiti U6-Lite access point",
+  "type": "Access point",
+  "category": "Network / Wi-Fi",
+  "status": "Received",
+  "location": "Shelf A-3",
+  "location_path": "Main warehouse / Rack A / Shelf A-3",
+  "location_code": "L-4KD2QH",
+  "quantity": 1,
+  "unit": "pcs",
+  "assignee": "",
+  "notes": "",
+  "f": {
+   "manufacturer": "Ubiquiti",
+   "model": "U6-Lite",
+   "serial": "SN123456789",
+   "pre": "",
+   "site": "",
+   "flag": true,
+   "off": false,
+   "ports": [
+    "a",
+    "b"
+   ],
+   "count": 5,
+   "ratio": 2.5,
+   "zero": 0,
+   "none": null,
+   "city": "straße",
+   "kyiv": "Київ",
+   "note": "{{code}}",
+   "tiny": 1e-05,
+   "mixed": [
+    true,
+    null,
+    1.5,
+    "x"
+   ],
+   "nested": [
+    [
+     "x",
+     "y"
+    ]
+   ],
+   "spaced": "  padded  "
+  },
+  "ident": {
+   "serial": "SN123456789",
+   "mac": "00:11:22:AA:BB:CC"
+  },
+  "date": "2026-11-30",
+  "org": "QuickIMS"
+ },
+ "cases": [
+  {
+   "id": "legacy-path",
+   "t": "{{code}}",
+   "mode": "label",
+   "out": "7K3M9QX"
+  },
+  {
+   "id": "legacy-path-spaces",
+   "t": "{{ code }}",
+   "mode": "label",
+   "out": "7K3M9QX"
+  },
+  {
+   "id": "legacy-path-tabs",
+   "t": "{{\tcode\t}}",
+   "mode": "label",
+   "out": "7K3M9QX"
+  },
+  {
+   "id": "legacy-path-newline",
+   "t": "{{\ncode}}",
+   "mode": "label",
+   "out": "7K3M9QX"
+  },
+  {
+   "id": "legacy-path-gs",
+   "t": "{{\u001dcode}}",
+   "mode": "label",
+   "out": "7K3M9QX"
+  },
+  {
+   "id": "legacy-triple-braces",
+   "t": "{{{f.serial}}}",
+   "mode": "label",
+   "out": "{SN123456789}"
+  },
+  {
+   "id": "legacy-not-a-token",
+   "t": "{{ not a token }}",
+   "mode": "label",
+   "out": "{{ not a token }}"
+  },
+  {
+   "id": "legacy-pipe-literal",
+   "t": "{{f.serial|upr}}",
+   "mode": "label",
+   "out": "{{f.serial|upr}}"
+  },
+  {
+   "id": "legacy-pipe-literal-2",
+   "t": "{{f.a|b}}",
+   "mode": "label",
+   "out": "{{f.a|b}}"
+  },
+  {
+   "id": "legacy-seeded-name",
+   "t": "{{f.manufacturer}} {{f.model}}",
+   "mode": "label",
+   "out": "Ubiquiti U6-Lite"
+  },
+  {
+   "id": "legacy-empty-middle",
+   "t": "{{f.manufacturer}} {{f.x}} {{f.model}}",
+   "mode": "label",
+   "out": "Ubiquiti  U6-Lite"
+  },
+  {
+   "id": "legacy-literal-separator",
+   "t": "{{f.pre}}-{{f.serial}}",
+   "mode": "label",
+   "out": "-SN123456789"
+  },
+  {
+   "id": "legacy-tab-between",
+   "t": "{{f.manufacturer}}\t{{f.model}}",
+   "mode": "label",
+   "out": "Ubiquiti\tU6-Lite"
+  },
+  {
+   "id": "legacy-type",
+   "t": "{{type}}",
+   "mode": "label",
+   "out": "Access point"
+  },
+  {
+   "id": "legacy-status",
+   "t": "{{status}}",
+   "mode": "label",
+   "out": "Received"
+  },
+  {
+   "id": "legacy-location",
+   "t": "{{location}}",
+   "mode": "label",
+   "out": "Shelf A-3"
+  },
+  {
+   "id": "legacy-location-path",
+   "t": "{{location_path}}",
+   "mode": "label",
+   "out": "Main warehouse / Rack A / Shelf A-3"
+  },
+  {
+   "id": "legacy-location-code",
+   "t": "{{location_code}}",
+   "mode": "label",
+   "out": "L-4KD2QH"
+  },
+  {
+   "id": "legacy-category",
+   "t": "{{category}}",
+   "mode": "label",
+   "out": "Network / Wi-Fi"
+  },
+  {
+   "id": "legacy-quantity-unit",
+   "t": "{{quantity}} {{unit}}",
+   "mode": "label",
+   "out": "1 pcs"
+  },
+  {
+   "id": "legacy-bool-true",
+   "t": "{{f.flag}}",
+   "mode": "label",
+   "out": "Yes"
+  },
+  {
+   "id": "legacy-bool-false",
+   "t": "{{f.off}}",
+   "mode": "label",
+   "out": "No"
+  },
+  {
+   "id": "legacy-list",
+   "t": "{{f.ports}}",
+   "mode": "label",
+   "out": "a, b"
+  },
+  {
+   "id": "legacy-int",
+   "t": "{{f.count}}",
+   "mode": "label",
+   "out": "5"
+  },
+  {
+   "id": "legacy-float",
+   "t": "{{f.ratio}}",
+   "mode": "label",
+   "out": "2.5"
+  },
+  {
+   "id": "legacy-zero",
+   "t": "{{f.zero}}",
+   "mode": "label",
+   "out": "0"
+  },
+  {
+   "id": "legacy-null",
+   "t": "{{f.none}}",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "legacy-small-float",
+   "t": "{{f.tiny}}",
+   "mode": "label",
+   "out": "1e-05"
+  },
+  {
+   "id": "legacy-mixed-list",
+   "t": "{{f.mixed}}",
+   "mode": "label",
+   "out": "True, None, 1.5, x"
+  },
+  {
+   "id": "legacy-nested-list",
+   "t": "{{f.nested}}",
+   "mode": "label",
+   "out": "['x', 'y']"
+  },
+  {
+   "id": "legacy-missing",
+   "t": "{{f.missing}}",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "legacy-missing-deep",
+   "t": "{{missing.deep.path}}",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "legacy-into-string",
+   "t": "{{f.serial.x}}",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "legacy-into-list",
+   "t": "{{f.ports.0}}",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "legacy-trim",
+   "t": "  {{code}}  ",
+   "mode": "label",
+   "out": "7K3M9QX"
+  },
+  {
+   "id": "legacy-value-not-trimmed-inside",
+   "t": "[{{f.spaced}}]",
+   "mode": "label",
+   "out": "[  padded  ]"
+  },
+  {
+   "id": "legacy-plain-text",
+   "t": "Hello",
+   "mode": "label",
+   "out": "Hello"
+  },
+  {
+   "id": "legacy-empty",
+   "t": "",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "legacy-only-spaces",
+   "t": "   ",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "legacy-twice",
+   "t": "{{code}}{{code}}",
+   "mode": "label",
+   "out": "7K3M9QX7K3M9QX"
+  },
+  {
+   "id": "legacy-multi-line",
+   "t": "{{name}}\n{{code}}",
+   "mode": "label",
+   "out": "Ubiquiti U6-Lite access point\n7K3M9QX"
+  },
+  {
+   "id": "legacy-case-sensitive",
+   "t": "{{CODE}}",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "legacy-unbalanced",
+   "t": "{{f.serial}",
+   "mode": "label",
+   "out": "{{f.serial}"
+  },
+  {
+   "id": "legacy-empty-braces",
+   "t": "{{}}",
+   "mode": "label",
+   "out": "{{}}"
+  },
+  {
+   "id": "legacy-dash-path",
+   "t": "{{f-x}}",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "legacy-ident-serial",
+   "t": "{{ident.serial}}",
+   "mode": "label",
+   "out": "SN123456789"
+  },
+  {
+   "id": "legacy-ident-mac",
+   "t": "{{ident.mac}}",
+   "mode": "label",
+   "out": "00:11:22:AA:BB:CC"
+  },
+  {
+   "id": "legacy-ident-missing",
+   "t": "{{ident.imei}}",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "legacy-qr",
+   "t": "{{qr}}",
+   "mode": "label",
+   "out": "7K3M9QX"
+  },
+  {
+   "id": "legacy-cyrillic",
+   "t": "Склад {{f.kyiv}}",
+   "mode": "label",
+   "out": "Склад Київ"
+  },
+  {
+   "id": "legacy-unicode-value",
+   "t": "{{f.city}}",
+   "mode": "label",
+   "out": "straße"
+  },
+  {
+   "id": "legacy-spaces-both",
+   "t": "{{ f.serial }}",
+   "mode": "label",
+   "out": "SN123456789"
+  },
+  {
+   "id": "legacy-closing-extra",
+   "t": "{{f.serial}}}}",
+   "mode": "label",
+   "out": "SN123456789}}"
+  },
+  {
+   "id": "legacy-quadruple",
+   "t": "{{{{code}}}}",
+   "mode": "label",
+   "out": "{{7K3M9QX}}"
+  },
+  {
+   "id": "legacy-no-recursion",
+   "t": "{{f.note}}",
+   "mode": "label",
+   "out": "{{code}}"
+  },
+  {
+   "id": "legacy-date-org",
+   "t": "{{date}} {{org}}",
+   "mode": "label",
+   "out": "2026-11-30 QuickIMS"
+  },
+  {
+   "id": "legacy-proto-1",
+   "t": "{{f.constructor}}",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "legacy-proto-2",
+   "t": "{{__proto__}}",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "legacy-proto-3",
+   "t": "{{toString}}",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "legacy-empty-segment",
+   "t": "{{f..serial}}",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "legacy-leading-dot",
+   "t": "{{.code}}",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "legacy-trailing-dot",
+   "t": "{{code.}}",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "legacy-strip-separators",
+   "t": "\u001d{{code}}\u001c",
+   "mode": "label",
+   "out": "7K3M9QX"
+  },
+  {
+   "id": "legacy-bom-kept",
+   "t": "﻿{{code}}",
+   "mode": "label",
+   "out": "﻿7K3M9QX"
+  },
+  {
+   "id": "legacy-strip-unicode-spaces",
+   "t": " {{code}}　",
+   "mode": "label",
+   "out": "7K3M9QX"
+  },
+  {
+   "id": "legacy-quantity-float",
+   "t": "{{quantity}}",
+   "mode": "label",
+   "ctx": {
+    "quantity": 2.5
+   },
+   "out": "2.5"
+  },
+  {
+   "id": "legacy-nested-dicts",
+   "t": "{{a.b.c}}",
+   "mode": "label",
+   "ctx": {
+    "a": {
+     "b": {
+      "c": "deep"
+     }
+    }
+   },
+   "out": "deep"
+  }
+ ]
+}
