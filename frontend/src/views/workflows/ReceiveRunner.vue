@@ -373,7 +373,11 @@ function onCodeScanned(value, source) {
 // Scans are handled one at a time, in arrival order (a lookup may wait for the network); the lines of a multi-line code
 // from the COM scanner are joined first (scan rules read them as one scan).
 let chain = Promise.resolve()
-const inOrder = (scan) => (chain = chain.then(() => onScanned(scan)))
+function inOrder(scan) {
+  const handled = chain.then(() => onScanned(scan))
+  chain = handled.catch(() => {}) // a scan that failed does not hold up the next ones
+  return handled // (joinBursts reports the error, as the scan bus does)
+}
 let off = null
 let joiner = null
 onMounted(() => {
