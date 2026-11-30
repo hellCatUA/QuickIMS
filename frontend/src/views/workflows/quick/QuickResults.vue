@@ -74,7 +74,7 @@ const itemOf = (id) => props.batch.rows.find((r) => r.op?.item?.id === id)
           </span>
           <div class="grow qres-main">
             <div class="truncate">
-              <span class="muted">#{{ r.n }}</span>
+              <span class="muted">#{{ r.n }}</span>{{ ' ' }}
               <RouterLink v-if="r.op.item" :to="`/items/${r.op.item.id}`" class="strong">{{ r.op.item.name }}</RouterLink>
               <span v-else class="strong mono">{{ rowTitle(r) }}</span>
               <span v-if="r.op.item" class="code-tag qres-code">{{ r.op.item.code }}</span>
@@ -124,8 +124,10 @@ const itemOf = (id) => props.batch.rows.find((r) => r.op?.item?.id === id)
 .qres-main { min-width: 0; }
 .qres-code { margin-left: 0.35rem; }
 .qres-act { flex-shrink: 0; }
+.qres-bar { flex-wrap: nowrap; }
+.qres-bar .btn { white-space: normal; line-height: 1.15; min-height: 44px; text-align: center; }
 @media (min-width: 960px) {
-  .qres-bar { position: static; background: transparent; color: inherit; box-shadow: none; padding: 0; }
+  .qres-bar { position: static; background: transparent; color: inherit; box-shadow: none; padding: 0; order: -1; margin-bottom: 1rem; }
   .qres-bar .btn { color: var(--text); border-color: var(--border-strong); background: var(--bg-elev); }
   .qres-bar .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
 }

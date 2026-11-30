@@ -10,9 +10,8 @@ import Icon from '@/components/Icon.vue'
 import LocationPicker from '@/components/LocationPicker.vue'
 import NameInputs from '@/components/fields/NameInputs.vue'
 import { askedInputsFor } from '@/lib/fields/naming'
-import { unitTypes, workflowTypes } from '@/lib/receive/batch'
+import { clock, unitTypes, workflowTypes } from '@/lib/receive/batch'
 import { categoryPath, find, itemFields, store } from '@/lib/store'
-import { fmtDate } from '@/lib/ui'
 import PromptFields from '../PromptFields.vue'
 
 const props = defineProps({
@@ -40,7 +39,7 @@ const asked = computed(() => askedInputsFor(askedIds.value))
 // "Same for every device": the chosen type's fields (with the category's) except code fields - those are scanned
 const sameFields = computed(() => (props.draft.type_id ? itemFields(props.draft.type_id, props.draft.category_id).filter((f) => f.type !== 'code') : []))
 const sameCount = computed(() => Object.values(props.draft.fields || {}).filter((v) => v !== '' && v !== null && v !== undefined).length)
-const savedWhen = computed(() => (props.saved ? fmtDate(props.saved.started_at) : ''))
+const savedWhen = computed(() => (props.saved ? clock(props.saved.started_at) : ''))
 const savedCount = computed(() => {
   const n = props.saved?.rows?.length || 0
   return n ? `${n} device${n === 1 ? '' : 's'}` : 'no devices yet'

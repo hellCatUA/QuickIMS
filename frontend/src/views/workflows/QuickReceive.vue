@@ -12,7 +12,7 @@ import { formIdentifiers, previewName, rememberInputs } from '@/lib/fields/namin
 import { lookupMany } from '@/lib/lookup'
 import { isReserved, localLookup, localLookupMany, queuedIdentities } from '@/lib/offline/codeindex'
 import { kvGet, kvSet, storageIsPersistent } from '@/lib/offline/idb'
-import { discardOp, discardedIds, opState, queue, submitOps } from '@/lib/offline/queue'
+import { discardOp, discardedIds, flush, opState, queue, submitOps } from '@/lib/offline/queue'
 import { errorText, printsDirectly, toastPrintError } from '@/lib/printing'
 import * as B from '@/lib/receive/batch'
 import { printInChunks } from '@/lib/receive/print'
@@ -20,7 +20,7 @@ import { prepareScan } from '@/lib/scan/rules'
 import { doubleScan } from '@/lib/scanner/session'
 import { can, devicePrinter, find, store } from '@/lib/store'
 import { readLocal, writeLocal } from '@/lib/storage'
-import { confirmDialog, feedback, fmtDate, toast, uuid } from '@/lib/ui'
+import { confirmDialog, feedback, toast, uuid } from '@/lib/ui'
 import QuickPicker from './quick/QuickPicker.vue'
 import QuickResults from './quick/QuickResults.vue'
 import QuickReview from './quick/QuickReview.vue'
@@ -405,7 +405,7 @@ async function runChecks({ all = false } = {}) {
 const checkText = computed(() => {
   const b = batch.value
   if (!net.online) return 'Not checked – offline'
-  return b?.checked_at ? `Checked with QuickIMS ${fmtDate(b.checked_at)}` : 'Not checked yet'
+  return b?.checked_at ? `Checked with QuickIMS ${B.clock(b.checked_at)}` : 'Not checked yet'
 })
 
 // ---- the scanning screen's context chips --------------------------------------------------------------------------
@@ -531,7 +531,7 @@ async function send(rows, { tap = false } = {}) {
 const appliedIds = () => (batch.value?.rows || []).filter((r) => r.op?.status === 'applied' && r.op.item && !r.skip).map((r) => r.op.item.id)
 const labelState = computed(() => {
   const b = batch.value
-  const printed = new Set(b?.printed || [])
+  const printed = new Set([...(b?.printed || []), ...(b?.print_skipped || []).map((x) => x.id)])
   const unprinted = appliedIds().filter((id) => !printed.has(id)).length
   const waiting = (b?.rows || []).filter((r) => r.op && ['new', 'queued'].includes(r.op.status) && !r.skip).length
   return { ...labels, mode: o.value.print?.mode || 'none', unprinted: labels.busy ? 0 : unprinted, waiting: o.value.print?.mode === 'none' ? 0 : waiting }
@@ -623,6 +623,7 @@ async function resumeOps() {
   const plan = B.resumePlan(b, { queue: new Map(queue.items.map((op) => [op.id, op])), state: opState, discarded })
   if (plan.changed) await saveNow()
   startFollowing()
+  if (plan.follow.length && net.online) flush() // ops still in the queue: send them now, not at the next retry
   if (plan.resend.length) {
     b.step = 'saving'
     await send(plan.resend.map(rowByKey).filter(Boolean))
@@ -820,5 +821,18 @@ defineExpose({ handleScan, typeId })
 /* Q2-Q4 use the width of a desktop: the scanning screen has two columns, the review a table */
 @media (min-width: 960px) {
   :global(.page.narrow.quick-wide) { max-width: 1100px; }
+}
+/* Quick scan's sheets scroll as a whole, with their buttons kept in view at the bottom (a sheet's body must not shrink
+   below its content: it would spill under the buttons) */
+:global(:is([data-testid='quick-row-sheet'], [data-testid='quick-picker'], [data-testid='quick-set-field']) .ps-body) { flex-shrink: 0; }
+:global(:is([data-testid='quick-row-sheet'], [data-testid='quick-picker'], [data-testid='quick-set-field']) .ps-foot) {
+  position: sticky; z-index: 1; background: var(--bg-elev); border-top: 1px solid var(--border);
+}
+:global(:is([data-testid='quick-row-sheet'], [data-testid='quick-picker'], [data-testid='quick-set-field']).ps-sheet .ps-foot) {
+  bottom: calc(-0.9rem - env(safe-area-inset-bottom));
+  margin: 0.8rem -1rem calc(-0.9rem - env(safe-area-inset-bottom)); padding: 0.6rem 1rem calc(0.9rem + env(safe-area-inset-bottom));
+}
+:global(:is([data-testid='quick-row-sheet'], [data-testid='quick-picker'], [data-testid='quick-set-field']).ps-pop .ps-foot) {
+  bottom: -0.75rem; margin: 0.8rem -0.75rem -0.75rem; padding: 0.6rem 0.75rem 0.75rem;
 }
 </style>

@@ -175,15 +175,17 @@ function onConfirm() {
           <thead>
             <tr>
               <th v-if="selecting"></th>
-              <th>#</th><th>{{ keyLabel }}</th><th>Other codes</th><th>Name</th><th>Type</th><th>Category</th><th>Status</th><th v-if="o.location.mode !== 'none'">Location</th><th>State</th>
+              <th>#</th><th>{{ keyLabel }}</th><th>Name</th><th>Type</th><th>Category</th><th>Status</th><th v-if="o.location.mode !== 'none'">Location</th><th>State</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="r in shown" :key="flash?.row === r.key ? `${r.key}-${flash.at}` : r.key" :data-review-row="r.key" :class="{ 'qr-flash': flash?.row === r.key, 'qr-skip': kindOf(r) === 'skipped' }">
               <td v-if="selecting"><input type="checkbox" :checked="selected.has(r.key)" :aria-label="`Select #${r.n}`" @change="toggle(r)" /></td>
               <td class="strong">{{ r.n }}</td>
-              <td><button class="linkish mono strong" type="button" @click="emit('edit', r.key)">{{ keyValue(r) || '—' }}</button></td>
-              <td><span v-for="x in codes(r)" :key="x.ref" class="chip tiny mono qr-code">{{ x.text }}</span></td>
+              <td class="qr-key-cell">
+                <button class="linkish mono strong" type="button" @click="emit('edit', r.key)">{{ keyValue(r) || '—' }}</button>
+                <div v-if="codes(r).length" class="qr-codes"><span v-for="x in codes(r)" :key="x.ref" class="chip tiny mono qr-code">{{ x.text }}</span></div>
+              </td>
               <td class="qr-name"><span :class="{ muted: nameOf(r).auto }">{{ nameOf(r).name }}</span><span v-if="nameOf(r).auto" class="qr-auto">auto</span></td>
               <td>
                 <select :value="r.type_id ?? ''" :aria-label="`Type of #${r.n}`" @change="inline(r, 'type', $event.target.value)">
@@ -204,13 +206,13 @@ function onConfirm() {
                 </select>
               </td>
               <td v-if="o.location.mode !== 'none'"><button class="btn small qr-locbtn" type="button" :disabled="o.location.mode === 'fixed'" @click="openPicker('location', [r.key])"><span class="truncate">{{ locationName(r) }}</span></button></td>
-              <td class="qr-state">
+              <td class="qr-state"><div class="qr-state-in">
                 <span v-if="problems.get(r.key).skipped" class="chip tiny err">{{ problems.get(r.key).skipped }}</span>
                 <span v-for="b in problems.get(r.key).blocking" :key="b" class="chip tiny err">{{ b }}</span>
                 <span v-for="w in problems.get(r.key).warnings" :key="w" class="chip tiny warn">{{ w }}</span>
                 <span v-if="!problems.get(r.key).skipped && !problems.get(r.key).blocking.length && !problems.get(r.key).warnings.length" class="chip tiny" :class="rowChip(r).cls" :title="rowChip(r).title"><Icon v-if="rowChip(r).icon" :name="rowChip(r).icon" size="sm" :class="{ spin: rowChip(r).spin }" />{{ rowChip(r).text }}</span>
                 <span v-if="r.repeats > 1" class="chip tiny">×{{ r.repeats }}</span>
-              </td>
+              </div></td>
             </tr>
           </tbody>
         </table>
@@ -310,11 +312,20 @@ function onConfirm() {
 .qr-code { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .qr-l4 { overflow-wrap: anywhere; }
 .qr-auto { margin-left: 0.35rem; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); }
-.qr-table select { min-width: 7.5rem; min-height: 34px; padding: 0.2rem 0.4rem; }
-.qr-table td { vertical-align: middle; }
-.qr-state { display: flex; flex-wrap: wrap; gap: 0.25rem; }
-.qr-name { max-width: 14rem; overflow-wrap: anywhere; }
-.qr-locbtn { max-width: 12rem; justify-content: flex-start; }
+.qr-table th, .qr-table td { padding: 0.4rem 0.4rem; vertical-align: middle; }
+.qr-table th { white-space: nowrap; }
+.qr-table select { width: 100%; min-width: 6rem; max-width: 9rem; min-height: 34px; padding: 0.2rem 0.3rem; }
+.qr-key-cell { min-width: 7rem; max-width: 12rem; overflow-wrap: anywhere; }
+.qr-codes { display: flex; flex-wrap: wrap; gap: 0.2rem; margin-top: 0.2rem; }
+.qr-state { min-width: 6.5rem; max-width: 10rem; }
+.qr-state-in { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+.qr-state .chip { white-space: normal; }
+.qr-name { min-width: 7rem; max-width: 12rem; overflow-wrap: break-word; }
+.qr-auto { white-space: nowrap; }
+.qr-locbtn { width: 100%; max-width: 9rem; justify-content: flex-start; }
+/* phones: both buttons in one row (their text wraps inside them) */
+.qr-bar { flex-wrap: nowrap; }
+.qr-bar .btn { white-space: normal; line-height: 1.15; min-height: 44px; text-align: center; }
 .linkish { border: 0; background: none; color: var(--accent); cursor: pointer; font: inherit; padding: 0; text-align: left; }
 .qr-confirm.blocked { background: var(--warning); border-color: var(--warning); color: #fff; }
 @media (min-width: 960px) {

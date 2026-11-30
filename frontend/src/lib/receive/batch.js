@@ -52,6 +52,13 @@ export const short = (v, n = 14) => {
   return s.length > n ? `${s.slice(0, n - 1)}…` : s
 }
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+/** A time as the screens show it: "10:42" today, else with its date. */
+export function clock(iso) {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  const time = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+  return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${time}`
+}
 
 // ---- prompts (workflow questions): one implementation for every runner (views/workflows/common.js re-exports) -----------
 
