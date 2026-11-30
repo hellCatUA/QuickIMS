@@ -248,8 +248,8 @@ function computerSound(kind, source = '') {
 }
 
 /**
- * The computer sound of an event ('ok', 'warn', 'error', 'read') at the level This device → Computer sounds sets, also
- * where the scanner plays QuickIMS confirmations instead (the Test button of that card).
+ * The computer sound of an event ('ok', 'warn', 'error', 'read', 'double') at the level This device → Computer sounds
+ * sets, also where the scanner plays QuickIMS confirmations instead (the Test button of that card).
  */
 export function testComputerSound(kind) {
   if (typeof feedback[kind] !== 'function' || kind === 'flash') return
@@ -261,9 +261,70 @@ export function testComputerSound(kind) {
   }
 }
 
+// "Already scanned" (double scan): something scanned again in the same scanning session (lib/scanner/session.js).
+// Its own sound, volume and the places it plays in, per device in qims.feedback.double.
+export const DOUBLE_TONES = [
+  { id: 'blip2', label: 'Double blip' },
+  { id: 'thud', label: 'Low thud' },
+  { id: 'ticks', label: 'Rapid ticks' },
+  { id: 'warn', label: 'Like “Needs attention”' },
+  { id: 'none', label: 'None' },
+]
+export const DOUBLE_VOLUMES = [
+  { id: 'low', label: 'Low', factor: 0.5 },
+  { id: 'medium', label: 'Medium', factor: 1 },
+  { id: 'high', label: 'High', factor: 1.6 },
+]
+/** Where a repeat plays the double sound (the keys of qims.feedback.double.where), in the order the settings list them. */
+export const DOUBLE_PLACES = [
+  { id: 'receive', label: 'Receive' },
+  { id: 'workflows', label: 'Status and move workflows' },
+  { id: 'audit', label: 'Audit' },
+  { id: 'count', label: 'Free mode' },
+  { id: 'item_form', label: 'Item form' },
+  { id: 'scan', label: 'Scan page' },
+]
+const DOUBLE_DEFAULTS = {
+  tone: 'blip2',
+  volume: 'medium',
+  where: { receive: true, workflows: true, audit: true, count: true, item_form: true, scan: false },
+}
+// [frequency Hz, length ms, start s, wave] per tone; gain = base × the volume factor, at most 0.15
+const DOUBLE_SOUNDS = {
+  blip2: { base: 0.06, notes: [[1320, 50, 0, 'square'], [1320, 50, 0.09, 'square']] },
+  thud: { base: 0.09, notes: [[330, 120, 0, 'triangle'], [247, 160, 0.13, 'triangle']] },
+  ticks: { base: 0.05, notes: [[2000, 25, 0, 'square'], [2000, 25, 0.07, 'square'], [2000, 25, 0.14, 'square'], [2000, 25, 0.21, 'square']] },
+  warn: { base: 0.09, notes: [[880, 160, 0, 'triangle']] },
+  none: { base: 0, notes: [] },
+}
+
+/** Stored double-scan settings over the defaults, one level deep (an unknown or missing value → its default). */
+function doubleSettings(saved) {
+  const d = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {}
+  const w = d.where && typeof d.where === 'object' && !Array.isArray(d.where) ? d.where : {}
+  const where = {}
+  for (const [k, v] of Object.entries(DOUBLE_DEFAULTS.where)) where[k] = typeof w[k] === 'boolean' ? w[k] : v
+  return {
+    tone: Object.prototype.hasOwnProperty.call(DOUBLE_SOUNDS, d.tone) ? d.tone : DOUBLE_DEFAULTS.tone,
+    volume: DOUBLE_VOLUMES.some((v) => v.id === d.volume) ? d.volume : DOUBLE_DEFAULTS.volume,
+    where,
+  }
+}
+
+/** Play a double-scan tone on the computer now, whatever the settings say (previews). -> false when nothing played */
+export function playDoubleTone(id = DOUBLE_DEFAULTS.tone, volume = DOUBLE_DEFAULTS.volume) {
+  const sound = Object.prototype.hasOwnProperty.call(DOUBLE_SOUNDS, id) ? DOUBLE_SOUNDS[id] : DOUBLE_SOUNDS[DOUBLE_DEFAULTS.tone]
+  const factor = (DOUBLE_VOLUMES.find((v) => v.id === volume) || DOUBLE_VOLUMES[1]).factor
+  const gain = Math.min(0.15, sound.base * factor)
+  let played = false
+  for (const [freq, ms, at, type] of sound.notes) played = tone(freq, ms, at, type, gain) || played
+  return played
+}
+
 export function feedbackSettings() {
   const saved = readLocalJSON('qims.feedback', {})
-  return { sound: 'all', vibrate: true, ...(typeof saved === 'object' ? saved : {}) }
+  const s = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {}
+  return { sound: 'all', vibrate: true, ...s, double: doubleSettings(s.double) }
 }
 function vibrate(pattern) {
   if (feedbackSettings().vibrate && navigator.vibrate) {
@@ -297,6 +358,16 @@ export const feedback = {
       tone(180, 260, 0.2, 'sawtooth', 0.08)
     }
     vibrate([150, 80, 150])
+  },
+  /**
+   * Already scanned: scanned again in the same session (lib/scanner/session.js doubleScan()). Routed like ok/warn/error
+   * (the scanner beeps in its modes, whatever the source); on the computer the chosen tone plays at the levels All and
+   * Errors only, like warn. source: the scan bus name of the repeated scan.
+   */
+  double(source = '') {
+    const s = feedbackSettings()
+    if (computerSound('double', source) && s.sound !== 'off') playDoubleTone(s.double.tone, s.double.volume)
+    vibrate([30, 40, 30, 40, 30])
   },
   flash(el, ok = true) {
     if (!el) return
