@@ -147,8 +147,19 @@ says about that window, and `?next=` staying on this site):
 node scripts/test-signin.mjs
 ```
 
+The field model of names and labels in the browser: the template renderer and the context builders
+against the same test vectors as the server's (`backend/tests/data/template_cases.json` and
+`context_cases.json`), and the field catalog:
+
+```bash
+node scripts/test-fields.mjs
+```
+
 Database changes: edit `backend/app/models.py`, then
 `alembic -c alembic.ini revision --autogenerate -m "…"` in `backend/`. Migrations run at start-up.
+Add columns with plain `op.add_column` (nullable or with a server default) and no database foreign key;
+never recreate a table that other tables reference. `PRAGMA foreign_keys` cannot change inside the
+transaction `run_migrations` opens.
 
 ### End-to-end tests
 
