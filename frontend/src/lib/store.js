@@ -1,9 +1,10 @@
 // Global app state: signed-in user, reference data (types, statuses, workflows, ...).
 // Reference data is cached in IndexedDB so the app can start without a connection.
 import { reactive } from 'vue'
-import { get, setCsrf } from './api'
-import { isFramed } from './embedded'
-import { kvGet, kvSet } from './offline/idb'
+// Relative imports carry their extension, so the field catalog (lib/fields) also loads in Node tests.
+import { get, setCsrf } from './api.js'
+import { isFramed } from './embedded.js'
+import { kvGet, kvSet } from './offline/idb.js'
 
 export const store = reactive({
   me: null,
@@ -15,23 +16,30 @@ export const store = reactive({
   workflows: [],
   templates: [],
   printers: [],
+  scanRules: [],
   ready: false,
   fromCache: false,
   // only inside a frame: a top-level tab opened at the External sites URL (?embedded=1) is a normal tab
   embedded: isFramed(),
 })
 
+// A bootstrap cached by an older QuickIMS lacks the v2 keys: read them with their defaults.
+const withNaming = (t) => ({ ...t, naming: { ...(t.naming || {}), inputs: Array.isArray(t.naming?.inputs) ? t.naming.inputs : [] } })
+const withCategoryV2 = (c) => ({ ...c, short_name: c.short_name ?? '', label_template_id: c.label_template_id ?? null })
+const withStatusV2 = (s) => ({ ...s, label_template_id: s.label_template_id ?? null })
+
 function apply(d) {
   store.me = d.me
   setCsrf(d.me?.csrf_token || null)
   store.config = d.config || {}
-  store.statuses = d.statuses || []
-  store.categories = d.categories || []
-  store.itemTypes = d.item_types || []
+  store.statuses = (d.statuses || []).map(withStatusV2)
+  store.categories = (d.categories || []).map(withCategoryV2)
+  store.itemTypes = (d.item_types || []).map(withNaming)
   store.locationTypes = d.location_types || []
   store.workflows = d.workflows || []
   store.templates = d.label_templates || []
   store.printers = d.printers || []
+  store.scanRules = Array.isArray(d.scan_rules) ? d.scan_rules : []
 }
 
 /** Returns true when signed in (online or from cache), false when the server says 401. */
@@ -93,6 +101,31 @@ export function categoryPath(id) {
     c = c.parent_id ? find.category(c.parent_id) : null
   }
   return parts.join(' / ')
+}
+
+/** The categories from ``id`` up to the root (cycle-safe). */
+function categoryChainUp(id) {
+  const out = []
+  const seen = new Set()
+  let c = find.category(id)
+  while (c && !seen.has(c.id)) {
+    seen.add(c.id)
+    out.push(c)
+    c = c.parent_id ? find.category(c.parent_id) : null
+  }
+  return out
+}
+
+/** The category's short name for names and labels: its own, else the nearest parent's, else ''. */
+export function categoryShortName(id) {
+  for (const c of categoryChainUp(id)) if (c.short_name) return String(c.short_name)
+  return ''
+}
+
+/** The label template the category chooses: its own, else the nearest parent's, else null. */
+export function categoryTemplateId(id) {
+  for (const c of categoryChainUp(id)) if (c.label_template_id != null) return c.label_template_id
+  return null
 }
 
 /** Effective custom fields for an item: category chain + item type (type wins). */
