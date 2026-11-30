@@ -144,6 +144,23 @@ export function lastChip(last, key, current) {
   return v && v !== str(current).trim() ? v : ''
 }
 
+// ---- text that becomes template text ------------------------------------------------------------------
+
+/** The message when {, } or | is typed into a text that becomes template text. */
+export const BRACES_MESSAGE = 'Braces and | are not allowed here'
+
+/**
+ * Text inputs that become template text (Text before/after, This text, Between prefix and serial number, a
+ * text part of the composer) refuse {, } and |: the text without them, and where the caret goes.
+ * -> {text, caret, refused}
+ */
+export function withoutBraces(text, caret = null) {
+  const s = str(text)
+  const at = caret === null || caret === undefined ? s.length : Math.min(Math.max(0, caret), s.length)
+  if (!/[{}|]/.test(s)) return { text: s, caret: at, refused: false }
+  return { text: s.replace(/[{}|]/g, ''), caret: at - (s.slice(0, at).match(/[{}|]/g) || []).length, refused: true }
+}
+
 // ---- the preview ---------------------------------------------------------------------------------
 
 function defaultStatusId(t) {

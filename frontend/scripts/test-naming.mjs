@@ -37,7 +37,7 @@ const { openLayer } = await import('../src/lib/layers.js')
 const {
   previewName, askedInputs, askedInputsFor, lastInputs, lastInputsFor, rememberInputs, lastChip, cleanInputs, nextAskKey,
   defaultQuestion, formIdentifiers, nameFromContext, sampleNameContext, requiredWarning, nameState, autoNameAction, typedName,
-  useAutoName, nameRequest, CODE_PLACEHOLDER,
+  useAutoName, nameRequest, withoutBraces, BRACES_MESSAGE, CODE_PLACEHOLDER,
 } = naming
 
 const TEMPLATES = JSON.parse(readFileSync(new URL('../../backend/tests/data/template_cases.json', import.meta.url), 'utf8'))
@@ -269,6 +269,15 @@ test('lastChip: offered when there is a last value that is not already entered',
   assert.equal(lastChip(last, 'prefix', 'LOT8'), 'LOT7')
   assert.equal(lastChip(last, 'lot', ''), '')
   assert.equal(lastChip(null, 'prefix', ''), '')
+})
+
+test('withoutBraces: text that becomes template text refuses {, } and |', () => {
+  assert.deepEqual(withoutBraces('S/N '), { text: 'S/N ', caret: 4, refused: false })
+  assert.deepEqual(withoutBraces('a{b|c}', 4), { text: 'abc', caret: 2, refused: true }, 'the caret after "a{b|" moves back by 2')
+  assert.deepEqual(withoutBraces('{{x}}'), { text: 'x', caret: 1, refused: true })
+  assert.deepEqual(withoutBraces(null), { text: '', caret: 0, refused: false })
+  assert.deepEqual(withoutBraces('ab', 9), { text: 'ab', caret: 2, refused: false })
+  assert.equal(BRACES_MESSAGE, 'Braces and | are not allowed here')
 })
 
 // ---- the Name field's states ----------------------------------------------------------------------------
