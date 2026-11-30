@@ -209,6 +209,11 @@ async function onScanned({ value, source = 'manual' }) {
     setSlot(focused, text)
     return feedback.ok()
   }
+  // an identity value received in this run is a repeat (the double-scan sound), not "already belongs to" (design F5)
+  if (step.value === 'items') {
+    const saved = [...IDENTITY_KINDS, ...uniqueKinds.value].map((k) => inRun(k, text)).find(Boolean)
+    if (saved) return refuse(`Already received in this run: #${saved.n} ${saved.label}`, source)
+  }
   let res = null
   try {
     res = await lookupCode(value)

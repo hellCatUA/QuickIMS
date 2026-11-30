@@ -320,6 +320,42 @@ export function describeRule(rule) {
   return [...(parts.length ? parts : ['No values']), types].join(' · ')
 }
 
+// ---- for the rule editor and the test box (people read these) ---------------------------------------------
+const CONTROL_NAMES = { 0x1d: 'GS', 0x1e: 'RS', 0x0d: 'CR', 0x0a: 'LF', 0x09: 'TAB', 0x04: 'EOT' }
+/** A scan with its control characters made visible: ⟨GS⟩ ⟨CR⟩ ⟨LF⟩ ⟨TAB⟩ by name, others as ⟨0x1c⟩. */
+export function showControls(s) {
+  // eslint-disable-next-line no-control-regex
+  return String(s ?? '').replace(/[\x00-\x1f\x7f]/g, (c) => `⟨${CONTROL_NAMES[c.charCodeAt(0)] || `0x${c.charCodeAt(0).toString(16).padStart(2, '0')}`}⟩`)
+}
+
+const short = (v, n = 24) => (v.length > n ? `${v.slice(0, n - 1)}…` : v)
+/**
+ * Where the values of a sample scan can come from, for the rule editor's "Found in the sample" chips:
+ * [{label, from, value}] - the whole scan, "Text after" a label at a line's start, GS1 elements, named values, the parts
+ * of a code with separators, and its lines. A tap on one sets "Where it is" of a value.
+ */
+export function sampleSources(prepared) {
+  const p = asPrepared(prepared)
+  if (!p.text) return []
+  const out = []
+  const add = (label, from, value) => {
+    if (value && !out.some((x) => x.label === label)) out.push({ label, from: { ...DEFAULT_OUTPUT.from, ...from }, value })
+  }
+  add('Whole scan', { kind: 'all' }, p.text)
+  for (const line of p.lines) {
+    const m = /^([A-Za-z][A-Za-z0-9/._ -]{0,15}?)\s*([:=#.])\s*(\S.*)$/.exec(line)
+    if (m) add(`Text after “${m[1]}${m[2]}”`, { kind: 'after', texts: [m[1]] }, textAfter([line], [m[1]], 'end'))
+  }
+  for (const [ai, v] of Object.entries(p.gs1 || {})) add(`GS1 ${ai}: ${short(v)}`, { kind: 'gs1', ai }, v)
+  for (const [name, v] of Object.entries(p.pairs || {})) add(`${name} = ${short(v)}`, { kind: 'key', key: name }, v)
+  if (p.lines.length > 1) p.lines.slice(0, 10).forEach((l, i) => add(`Line ${i + 1}: ${short(l)}`, { kind: 'part', index: i + 1, sep: 'newline' }, l))
+  else {
+    const { by, parts } = partsOf(p.body, 'auto')
+    if (by !== 'newline' && parts.length >= 2 && parts.length <= 10) parts.forEach((v, i) => add(`Part ${i + 1}: ${short(v)}`, { kind: 'part', index: i + 1, sep: 'auto' }, v))
+  }
+  return out
+}
+
 // ---- common rules and suggestions ------------------------------------------------------------------
 const out = (ref, from, { check = {}, clean = {}, optional = false } = {}) => normalizeOutput({ ref, from, check, clean, optional })
 const ruleOf = (name, outputs) => ({ name, enabled: true, type_ids: [], outputs })

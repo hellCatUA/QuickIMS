@@ -1,5 +1,5 @@
 <script setup>
-// Administration sections: a tab row that wraps onto a second line where the eleven tabs do not fit in one
+// Administration sections: a tab row that wraps onto a second line where the twelve tabs do not fit in one
 // (tablets, narrow windows; a scrolling row would hide Printers, Users, Import or Backup off to the right), and
 // on phones a select instead.
 import { computed } from 'vue'
@@ -10,6 +10,7 @@ const SECTIONS = [
   ['/settings/statuses', 'Statuses'],
   ['/settings/categories', 'Categories'],
   ['/settings/item-types', 'Item types'],
+  ['/settings/scan-rules', 'Scan rules'],
   ['/settings/location-types', 'Location types'],
   ['/settings/workflows', 'Workflows'],
   ['/settings/labels', 'Label templates'],
@@ -42,7 +43,7 @@ const current = computed(() => SECTIONS.find(([to]) => route.path === to || rout
 
 <style scoped>
 .settings-tabs { flex-wrap: wrap; overflow-x: visible; }
-.settings-tabs a { padding-left: 0.5rem; padding-right: 0.5rem; } /* all eleven in one row from about 1280 px */
+.settings-tabs a { padding-left: 0.45rem; padding-right: 0.45rem; } /* all twelve in one row from about 1280 px */
 .settings-section { display: none; margin-bottom: 1rem; }
 @media (max-width: 719px) {
   .settings-tabs { display: none; }
