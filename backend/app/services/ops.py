@@ -143,6 +143,7 @@ def _op_receive(db: Session, refs: Refs, user: User, p: dict, when: datetime, op
         attributes=p.get("attributes") or {}, notes=p.get("notes") or "",
         identifiers=identifiers, assignee_name=p.get("assignee_name"), merge=bool(p.get("merge", True)),
         workflow_id=wf.id if wf else None, op_id=op_id, occurred_at=when, event_note=p.get("note"),
+        name_input=p.get("name_input"),
     )
     return {"entity_type": "item", "item": item_dict(item, refs), "merged": merged}
 
