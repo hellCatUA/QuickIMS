@@ -111,7 +111,7 @@ defineExpose({ place })
 
 <template>
   <Teleport to="body">
-    <div class="ps-backdrop" :class="{ sheet: asSheet, center: centered }" @pointerdown="onDown" @click="onClick">
+    <div class="ps-backdrop" :class="{ sheet: asSheet, 'ps-center': centered }" @pointerdown="onDown" @click="onClick">
       <div
         ref="panel"
         v-lift-toasts:dialog
@@ -137,7 +137,7 @@ defineExpose({ place })
 <style scoped>
 .ps-backdrop { position: fixed; inset: 0; z-index: 100; }
 .ps-backdrop.sheet { background: rgba(2, 6, 23, 0.45); display: flex; align-items: flex-end; justify-content: center; }
-.ps-backdrop.center { display: flex; align-items: center; justify-content: center; padding: 1rem; background: rgba(2, 6, 23, 0.25); }
+.ps-backdrop.ps-center { display: flex; align-items: center; justify-content: center; padding: 1rem; background: rgba(2, 6, 23, 0.25); }
 .ps-panel { background: var(--bg-elev); color: var(--text); outline: none; display: flex; flex-direction: column; min-height: 0; }
 .ps-sheet {
   width: 100%; max-height: 88vh; border-radius: 16px 16px 0 0; box-shadow: var(--shadow-lg);
@@ -147,7 +147,7 @@ defineExpose({ place })
   position: fixed; border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow-lg);
   padding: 0.75rem; overflow-y: auto; overscroll-behavior: contain; max-height: calc(100vh - 16px);
 }
-.ps-backdrop.center .ps-pop { position: static; max-height: calc(100vh - 2rem); }
+.ps-backdrop.ps-center .ps-pop { position: static; max-height: calc(100vh - 2rem); }
 .ps-head { display: flex; align-items: center; gap: 0.4rem; margin-bottom: 0.6rem; }
 .ps-head :deep(.ps-title), .ps-head :deep(h3) { margin: 0; flex: 1; font-size: 1.02rem; min-width: 0; overflow-wrap: anywhere; }
 .ps-body { min-height: 0; }

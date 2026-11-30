@@ -186,7 +186,7 @@ test('sampleNameContext: the real type, category and status, sample fields, the 
   const ctx = sampleNameContext(1)
   assert.equal(ctx.code, CODE_PLACEHOLDER)
   assert.deepEqual([ctx.type.name, ctx.category.name, ctx.category.short, ctx.status.name, ctx.org], ['Device', 'Wi-Fi', 'AP', 'Received', ''])
-  assert.equal(nameFromContext('{{f.manufacturer}} {{f.model}}', ctx, 'Device').name, 'Manufacturer Model')
+  assert.equal(nameFromContext('{{f.manufacturer}} {{f.model}}', ctx, 'Device').name, 'Ubiquiti U6-Lite')
   assert.equal(render('{{ident.serial}}', ctx), 'SN123456789')
   assert.deepEqual(sampleNameContext(3).input, { prefix: 'LOT7' })
   assert.deepEqual(sampleNameContext(3, { input: { prefix: 'LOT9' } }).input, { prefix: 'LOT9' })

@@ -14,7 +14,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import Icon from '@/components/Icon.vue'
 import FieldOptionsSheet from './FieldOptionsSheet.vue'
 import FieldPicker from './FieldPicker.vue'
-import { describe } from '@/lib/fields/catalog'
+import { describe, SAMPLES } from '@/lib/fields/catalog'
 import { sampleContext } from '@/lib/fields/context'
 import { askedKeys, BRACES_MESSAGE, defaultQuestion, MAX_ASKED, nameFromContext, nextAskKey, sampleNameContext, withoutBraces } from '@/lib/fields/naming'
 import { check, parse, render, serialize } from '@/lib/fields/template'
@@ -227,7 +227,8 @@ function onRaw(e) {
 const typeName = computed(() => find.type(props.typeId)?.name || '')
 const sample = computed(() => {
   if (props.context) return props.context
-  if (naming.value) return sampleNameContext(props.typeId, { categoryId: props.categoryId })
+  // the values this template asks (not only the stored rule's) show as LOT7
+  if (naming.value) return sampleNameContext(props.typeId, { categoryId: props.categoryId, input: Object.fromEntries(askedNow.value.map((k) => [k, SAMPLES.input])) })
   if (props.target === 'location') return sampleContext('location', { fields: store.locationTypes.flatMap((t) => t.fields || []) })
   if (props.target === 'blank') return sampleContext('blank')
   return sampleContext('item', { fields: props.typeId ? itemFields(props.typeId, props.categoryId) : [] })

@@ -270,23 +270,40 @@ export function previewName(values = {}) {
   return { name: out.name, usesCode, emptyRequired: out.emptyRequired, codeUnknown: usesCode && !code, fallback: out.fallback, rule: true }
 }
 
+// Samples for the two fields of the seeded Device rule ({{f.manufacturer}} {{f.model}}), so its preview reads like a
+// real name ("Ubiquiti U6-Lite", the sample world of catalog.js SAMPLES); other fields show their default or label.
+const NAME_SAMPLES = Object.freeze({ manufacturer: 'Ubiquiti', model: 'U6-Lite' })
+
 /**
  * The context of a "Sample values" name preview for a type: its real type, category and default
- * status, sample field values (code fields SN123456789, other fields their default or label), the
- * code as ••••••• and "LOT7" for each asked value (or the given input), no organization (names have none).
+ * status, sample field values (code fields SN123456789, Manufacturer and Model "Ubiquiti U6-Lite", other fields their
+ * default or label), the code as ••••••• and "LOT7" for each asked value (or the given input), no organization (names
+ * have none). For a type being edited (not saved yet, or with unsaved fields) pass its effective `fields`, its
+ * `typeName` and its `statusId` (its default status) instead of the stored ones.
  */
-export function sampleNameContext(typeId, { categoryId = null, input = null } = {}) {
+export function sampleNameContext(typeId, { categoryId = null, input = null, fields = null, typeName = null, statusId = null } = {}) {
   const t = typeId === null || typeId === undefined ? null : find.type(typeId)
   const cat = categoryId ?? t?.category_id ?? null
-  const real = itemContext({ typeId: t?.id ?? null, categoryId: cat, statusId: defaultStatusId(t) }, storeLookups(), { org: '' })
-  const ctx = sampleContext('item', { fields: t ? itemFields(t.id, cat) : [] })
+  const status = statusId !== null && statusId !== undefined && find.status(statusId) ? statusId : defaultStatusId(t)
+  const real = itemContext({ typeId: t?.id ?? null, categoryId: cat, statusId: status }, storeLookups(), { org: '' })
+  const defs = Array.isArray(fields) ? fields : t ? itemFields(t.id, cat) : []
+  const ctx = sampleContext('item', { fields: defs })
+  for (const f of defs) {
+    if (!f || !Object.prototype.hasOwnProperty.call(NAME_SAMPLES, f.key) || f.type === 'code') continue
+    if (f.default !== null && f.default !== undefined && f.default !== '') continue
+    ctx.f = { ...ctx.f, [f.key]: NAME_SAMPLES[f.key] }
+    if (f.lookup && KIND_RE.test(f.key)) {
+      ctx.ident = { ...ctx.ident, [f.key]: NAME_SAMPLES[f.key] }
+      ctx.ident_new = { ...ctx.ident_new, [f.key]: NAME_SAMPLES[f.key] }
+    }
+  }
   const asked = Object.fromEntries(askedInputs(t?.id).map((i) => [i.key, SAMPLES.input]))
   return {
     ...ctx,
     code: CODE_PLACEHOLDER,
     qr: CODE_PLACEHOLDER,
     name: '',
-    type: real.type,
+    type: typeName === null || typeName === undefined ? real.type : { _: str(typeName), name: str(typeName) },
     category: real.category,
     status: real.status,
     input: { ...asked, ...cleanInputs(input, { dropEmpty: true }) },
