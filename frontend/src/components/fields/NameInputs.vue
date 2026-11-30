@@ -1,6 +1,6 @@
 <script setup>
 // The values a type's automatic name asks when scanning (design F1), e.g. "Name prefix": one scan field each, never
-// filled in by itself. A chip "Last: LOT7" under it - the value used last for this type on this device - fills it
+// filled in by itself (a scan into it is stored without AIM id and control characters). A chip "Last: LOT7" under it - the value used last for this type on this device - fills it
 // with one tap, so a new batch cannot silently inherit the previous batch's prefix. With `typeIds` (Quick scan's
 // "Set later") the asked values of all those types, each once. Renders nothing when no value is asked.
 //
@@ -9,6 +9,7 @@
 import { computed, ref } from 'vue'
 import ScanField from '@/components/ScanField.vue'
 import { askedInputsFor, cleanInputs, lastChip, lastInputsFor, MAX_INPUT } from '@/lib/fields/naming'
+import { prepareScan } from '@/lib/scan/rules'
 
 const model = defineModel({ type: Object, default: () => ({}) })
 const props = defineProps({
@@ -35,7 +36,7 @@ defineExpose({ values: () => cleanInputs(model.value), refresh: () => version.va
   <div v-if="asked.length" class="name-inputs" data-testid="name-inputs">
     <div v-for="a in asked" :key="a.key" class="field name-input" :data-scan-key="`input.${a.key}`" :data-testid="`name-input-${a.key}`">
       <label :for="`ni-${a.key}`">{{ a.label }}</label>
-      <ScanField :id="`ni-${a.key}`" :model-value="valueOf(a.key)" code-mode clearable @update:model-value="set(a.key, $event)" />
+      <ScanField :id="`ni-${a.key}`" :model-value="valueOf(a.key)" code-mode clearable @update:model-value="set(a.key, $event)" @scan="(v) => set(a.key, prepareScan(v).text)" />
       <button v-if="chip(a.key)" class="chip ni-last" type="button" :data-testid="`name-last-${a.key}`" :title="`Use ${chip(a.key)} again`" @click="set(a.key, chip(a.key))">
         Last: <span class="mono">{{ chip(a.key) }}</span>
       </button>
