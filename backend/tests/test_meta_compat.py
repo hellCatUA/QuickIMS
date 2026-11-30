@@ -79,7 +79,7 @@ def test_category_short_name_and_template_survive_a_put_without_them(admin):
 
 
 def test_short_name_validation(admin):
-    for bad in ("A{B", "A}", "A|B", "A\nB", "A\rB", "A B"):
+    for bad in ("A{B", "A}", "A|B", "A\nB", "A\rB", "A\u2028B"):
         r = admin.post("/api/categories", json={"name": "X", "short_name": bad})
         assert r.status_code == 400 and r.json()["detail"] == "Short name: braces, | and line breaks are not allowed", bad
     r = admin.post("/api/categories", json={"name": "X", "short_name": "A" * 17})

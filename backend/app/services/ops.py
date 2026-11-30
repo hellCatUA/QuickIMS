@@ -189,8 +189,21 @@ def _guard_duplicates(db: Session, refs: Refs, user: User, p: dict, type_id: int
     ).first()
     if hit is not None:
         kind, value = wanted[hit.value_norm]
-        label = labels.get(kind) or KIND_NAMES.get(kind) or kind
-        raise OpError(f"{label} {value} is already on {hit.name} ({hit.code})")
+        raise OpError(f"{_kind_label(refs, labels, kind)} {value} is already on {hit.name} ({hit.code})")
+
+
+def _kind_label(refs: Refs, labels: dict[str, str], kind: str) -> str:
+    """A kind as people know it: the label of the item's own field, the built-in name, else the label
+    of a field with that key in any item type or category, else the kind itself."""
+    if labels.get(kind):
+        return labels[kind]
+    if kind in KIND_NAMES:
+        return KIND_NAMES[kind]
+    for owner in list(refs.types.values()) + list(refs.categories.values()):
+        for f in owner.fields or []:
+            if isinstance(f, dict) and f.get("key") == kind and f.get("label"):
+                return str(f["label"])
+    return kind
 
 
 def _identifier_pairs(db: Session, item: Item) -> list[list[str]]:
