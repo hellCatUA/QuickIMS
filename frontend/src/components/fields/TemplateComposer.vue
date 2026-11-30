@@ -102,7 +102,7 @@ function onTextBlur() {
     commit()
   }
 }
-const widthOf = (p) => `${Math.min(Math.max(String(p.text || '').length + 1, 3), 40)}ch`
+const widthOf = (p) => `${Math.min(Math.max(...String(p.text || '').split('\n').map((l) => l.length + 1), 3), 40)}ch`
 
 // ---- adding -----------------------------------------------------------------------------------------------------------
 const adder = ref(null)
@@ -215,7 +215,9 @@ const hasCustom = computed(() => parts.value.some((p) => p.kind === 'field' && p
 const text = computed(() => model.value ?? '')
 const problems = computed(() => check(text.value, { mode: mode.value }))
 function onRaw(e) {
-  const t = e.target.value
+  // a name is one line: a line break (pasted) becomes a space; a label text keeps its line breaks
+  const t = naming.value ? e.target.value.replace(/\r\n|\r|\n/g, ' ') : e.target.value
+  if (t !== e.target.value) e.target.value = t
   mine = t
   parts.value = withIds(parse(t))
   model.value = t
@@ -242,10 +244,12 @@ const length = computed(() => text.value.length)
   <div class="tc" data-testid="template-composer">
     <div class="tc-parts" :class="{ empty: !parts.length }">
       <template v-for="p in parts" :key="p._id">
-        <input
+        <component
+          :is="p.text.includes('\n') ? 'textarea' : 'input'"
           v-if="p.kind === 'text'"
           :ref="(el) => setTextBox(p._id, el)"
           class="tc-text"
+          :rows="p.text.split('\n').length"
           :value="p.text"
           :style="{ width: widthOf(p) }"
           :title="p.text && !p.text.trim() ? 'Text: spaces' : undefined"
@@ -302,7 +306,18 @@ const length = computed(() => text.value.length)
 
     <div v-if="rawOpen" class="tc-raw">
       <p v-if="hasCustom && customNote" class="small muted mb0 tc-custom-note"><Icon name="lock" size="sm" /> A part with a lock can be changed only here.</p>
-      <input ref="rawInput" class="mono" :value="text" spellcheck="false" autocomplete="off" aria-label="Template as text" data-testid="composer-raw" @input="onRaw" />
+      <textarea
+        ref="rawInput"
+        class="mono"
+        rows="2"
+        :value="text"
+        spellcheck="false"
+        autocomplete="off"
+        aria-label="Template as text"
+        data-testid="composer-raw"
+        @keydown.enter="naming && $event.preventDefault()"
+        @input="onRaw"
+      ></textarea>
       <p class="small mb0 tc-check" :class="problems.length ? 'error' : 'ok'" data-testid="composer-check">
         <template v-if="problems.length">{{ problems.join(' · ') }}</template>
         <template v-else>OK</template>
@@ -363,7 +378,7 @@ const length = computed(() => text.value.length)
 .tc-flag { font-size: 0.7rem; font-weight: 800; color: var(--accent); }
 .tc-lock { color: var(--text-muted); }
 .tc-text {
-  min-height: 36px; padding: 0.2rem 0.4rem; border: 1px dashed var(--border-strong); border-radius: 6px; background: transparent;
+  min-height: 36px; resize: none; line-height: 1.3; padding: 0.2rem 0.4rem; border: 1px dashed var(--border-strong); border-radius: 6px; background: transparent;
   font-family: var(--mono); font-size: 0.9rem; max-width: 100%; min-width: 3ch; width: auto;
 }
 .tc-empty { padding: 0 0.3rem; }
@@ -371,7 +386,7 @@ const length = computed(() => text.value.length)
 .tc-add { margin-top: 0.5rem; }
 .tc-raw-toggle { padding-left: 0.3rem; padding-right: 0.3rem; }
 .tc-raw { margin-top: 0.5rem; display: flex; flex-direction: column; gap: 0.3rem; }
-.tc-raw input.mono { font-family: var(--mono); font-size: 0.88rem; }
+.tc-raw textarea.mono { font-family: var(--mono); font-size: 0.88rem; min-height: 0; resize: vertical; word-break: break-all; }
 .tc-check.ok { color: var(--success); }
 .tc-check.error { color: var(--danger); overflow-wrap: anywhere; }
 .tc-custom-note { display: flex; align-items: center; gap: 0.3rem; }
