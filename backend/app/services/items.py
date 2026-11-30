@@ -370,8 +370,9 @@ def update_item(
         if not has_rule(t):
             raise NoNameRule("This type has no automatic name")
         inputs = latest_name_input(db, item.id)
-        if given_input is not None:
-            inputs = {**inputs, **clean_name_input(given_input)}
+        given = clean_name_input(given_input)
+        if given:  # new values (an empty one too) win from now on: recorded with the rename
+            inputs = {**inputs, **given}
             recorded_input = inputs
         db.flush()  # the session does not autoflush: the render reads the stored identifiers
         new_name = _rule_name(db, refs, item, inputs, when)

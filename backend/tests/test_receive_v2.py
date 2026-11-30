@@ -117,7 +117,7 @@ def test_unique_fields_and_extra_kinds(admin, device):
         {"key": "imei2", "label": "Second IMEI", "type": "code", "lookup": True, "unique": True}]}))
     ok(admin.post("/api/items", json={"item_type_id": t["id"], "category_id": cat["id"], "attributes": {"imei2": "3569"}}))
     res = _one(admin, _receive(t, "SN-U6", identifiers=[{"kind": "imei2", "value": "3569"}]))
-    assert res["status"] == "error" and res["error"].startswith("imei2 3569 is already on")
+    assert res["status"] == "error" and res["error"].startswith("Second IMEI 3569 is already on")
 
 
 def test_allow_duplicate_is_for_administrators(app, admin, device):

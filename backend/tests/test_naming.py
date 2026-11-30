@@ -145,6 +145,11 @@ def test_auto_name_on_an_existing_item(admin, device):
     # an explicit empty value clears it
     r = ok(admin.patch(f"/api/items/{item['id']}", json={"auto_name": True, "name_input": {"prefix": ""}}))
     assert r["name"] == "SN-C2" and ok(admin.get(f"/api/items/{item['id']}"))["name_input"] == {"prefix": ""}
+    # no new values ({}): the newest recorded ones are used and nothing is recorded again
+    r = ok(admin.patch(f"/api/items/{item['id']}", json={"auto_name": True, "name_input": {}, "notes": "again"}))
+    upd = _event(admin, item["id"], "updated")
+    assert r["name"] == "SN-C2" and upd["data"]["changes"] == {"notes": ["relabelled", "again"]}
+    assert "name_input" not in upd["data"]
     # nothing to rename: no event
     before = len(_history(admin, item["id"]))
     ok(admin.patch(f"/api/items/{item['id']}", json={"auto_name": True}))
