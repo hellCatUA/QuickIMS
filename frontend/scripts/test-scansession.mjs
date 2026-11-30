@@ -425,6 +425,25 @@ test('BEL queue: nothing is sent without a connection or for 0 beeps; a write er
   hwSettings.feedback.gapMs = 150
 })
 
+test('BEL queue: patterns of a connection that closed are dropped, even when the port is back at once', async () => {
+  const fake = fakeTransport()
+  scannerReady(fake)
+  hwSettings.feedback.gapMs = 40
+  await sleep(100)
+  const playing = H.bel(3, 40)
+  const waiting = H.bel(2, 40)
+  await sleep(10)
+  H.handleDisconnected() // the port closed; the fake transport still answers, as a port opened again at once would
+  assert.equal(await waiting, false, 'the waiting pattern is dropped')
+  assert.equal(await playing, false, 'the rest of the playing pattern too')
+  await sleep(200)
+  assert.equal(fake.bels.length, 1, 'only the beep sent before the port closed')
+  scannerReady(fake)
+  assert.equal(await H.bel(1, 40), true, 'the next connection beeps again')
+  assert.equal(fake.bels.length, 2)
+  hwSettings.feedback.gapMs = 150
+})
+
 // ---- run ------------------------------------------------------------------------------------------
 let failed = 0
 const started = Date.now()

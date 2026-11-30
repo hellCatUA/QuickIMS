@@ -45,7 +45,8 @@ class FakeAudioContext {
     return Promise.resolve()
   }
   createOscillator() {
-    const o = { type: 'sine', frequency: { value: 0 }, connect() {}, stop() {}, start: (at) => tones.push({ freq: o.frequency.value, type: o.type, at }) }
+    const o = { type: 'sine', frequency: { value: 0 }, stop() {}, start: (at) => tones.push({ freq: o.frequency.value, type: o.type, at, gain: o.gain }) }
+    o.connect = (g) => (o.gain = g?.gain?.value) // ui.js connects each oscillator to its gain node
     return o
   }
   createGain() {
@@ -526,6 +527,45 @@ await step('serial.js: 64 KiB buffers or smaller, open errors in plain words per
   }
   sim.reconnect()
   await until(ready, 4000, 'ready after plugging in again')
+})
+
+await step('computer sounds: "Already scanned" plays Double blip at Medium, at All and Errors only, not at Off; the others unchanged', async () => {
+  // This device -> Feedback is read through lib/storage.js, which uses window.localStorage
+  window.localStorage = globalThis.localStorage
+  const feedbackOf = (v) => (v ? localStorage.setItem('qims.feedback', JSON.stringify(v)) : localStorage.removeItem('qims.feedback'))
+  const play = (kind, v) => {
+    feedbackOf(v)
+    tones.length = 0
+    ui.feedback[kind]()
+    return tones.map((x) => ({ freq: x.freq, type: x.type, at: x.at, gain: Math.round(x.gain * 10000) / 10000 }))
+  }
+  hwSettings.feedback.mode = 'computer'
+  try {
+    assert.deepEqual(play('double'), [{ freq: 1320, type: 'square', at: 0, gain: 0.06 }, { freq: 1320, type: 'square', at: 0.09, gain: 0.06 }])
+    assert.equal(play('double', { sound: 'errors' }).length, 2, 'Errors only: it plays, like Needs attention')
+    assert.equal(play('ok', { sound: 'errors' }).length, 0)
+    assert.deepEqual(play('double', { sound: 'off' }), [], 'Off: silent')
+    assert.deepEqual(play('double', { double: { volume: 'low' } }).map((x) => x.gain), [0.03, 0.03])
+    assert.deepEqual(play('double', { double: { volume: 'high' } }).map((x) => x.gain), [0.096, 0.096])
+    assert.deepEqual(play('double', { double: { tone: 'thud', volume: 'high' } }).map((x) => [x.freq, x.gain]), [[330, 0.144], [247, 0.144]])
+    assert.deepEqual(play('double', { double: { tone: 'none' } }), [])
+    // ok / warn / error / read as before
+    assert.deepEqual(play('ok').map((x) => [x.freq, x.type, x.gain]), [[1760, 'square', 0.06], [2349, 'square', 0.06]])
+    assert.deepEqual(play('warn').map((x) => [x.freq, x.type, x.gain]), [[880, 'triangle', 0.09]])
+    assert.deepEqual(play('error').map((x) => [x.freq, x.type, x.gain]), [[220, 'sawtooth', 0.08], [180, 'sawtooth', 0.08]])
+    assert.deepEqual(play('read').map((x) => [x.freq, x.type, x.gain]), [[2600, 'square', 0.05]])
+    // the Test of This device plays it on the computer also in the scanner modes
+    hwSettings.feedback.mode = 'scanner'
+    feedbackOf(null)
+    tones.length = 0
+    ui.testComputerSound('double')
+    assert.deepEqual(tones.map((x) => x.freq), [1320, 1320])
+  } finally {
+    hwSettings.feedback.mode = 'computer'
+    feedbackOf(null)
+    delete window.localStorage
+    tones.length = 0
+  }
 })
 
 // =================================================================================================

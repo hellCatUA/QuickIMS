@@ -719,19 +719,20 @@ export async function trigger(on = true) {
 // previous pattern's last beep (300 ms with the default 150 ms), so "1 beep" then "4 beeps" never sounds like 5. At most
 // BEL_WAITING patterns wait; a newer one drops the oldest waiting pattern (it resolves false).
 const BEL_WAITING = 3
-const belQueue = [] // waiting patterns: { n, gapMs, resolve }
+const belQueue = [] // waiting patterns: { n, gapMs, epoch, resolve }
 let belPlaying = false
 let belLastAt = -Infinity // performance.now() of the last beep sent
+let belEpoch = 0 // one per connection: patterns of a closed connection are dropped
 const belNow = () => (typeof performance !== 'undefined' ? performance.now() : Date.now())
 
-async function playBel(n, gapMs) {
+async function playBel({ n, gapMs, epoch }) {
   const spacing = 2 * Math.max(0, Number(hwSettings.feedback?.gapMs) || 0)
   const wait = belLastAt + spacing - belNow()
   if (wait > 0) await sleep(wait)
-  if (!transport.connected()) return false
-  hwLog('tx', `BEL × ${n}`, Uint8Array.of(BEL))
   for (let i = 0; i < n; i++) {
     if (i) await sleep(Math.max(0, Number(gapMs) || 0))
+    if (epoch !== belEpoch || !transport.connected()) return false
+    if (!i) hwLog('tx', `BEL × ${n}`, Uint8Array.of(BEL))
     try {
       await transport.write(Uint8Array.of(BEL))
     } catch (e) {
@@ -749,13 +750,19 @@ async function pumpBel() {
     const job = belQueue.shift()
     let ok = false
     try {
-      ok = await playBel(job.n, job.gapMs)
+      ok = await playBel(job)
     } catch (e) {
       hwLog('error', `Could not send BEL: ${e?.message || e}`)
     }
     job.resolve(ok)
   }
   belPlaying = false
+}
+
+/** The port went away: the patterns still waiting or playing confirmed scans of that connection - drop them. */
+function dropBels() {
+  belEpoch++
+  while (belQueue.length) belQueue.shift().resolve(false)
 }
 
 /**
@@ -766,7 +773,7 @@ export function bel(count = 1, gapMs = 150) {
   const n = Math.max(0, Math.min(9, Math.round(Number(count) || 0)))
   if (!n || !transport.connected()) return Promise.resolve(false)
   return new Promise((resolve) => {
-    belQueue.push({ n, gapMs, resolve })
+    belQueue.push({ n, gapMs, epoch: belEpoch, resolve })
     while (belQueue.length > BEL_WAITING + (belPlaying ? 0 : 1)) belQueue.shift().resolve(false)
     if (!belPlaying) pumpBel()
   })
@@ -996,6 +1003,7 @@ async function afterConnect() {
 /** The port went away: pending commands resolve 'disconnected'. */
 export function handleDisconnected() {
   router.reset()
+  dropBels() // confirmation beeps that have not played yet
   stopRetries() // pending restores wait for the next connection
   hw.status = 'disconnected'
   hw.identity = null
