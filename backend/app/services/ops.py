@@ -12,6 +12,7 @@ so that operations recorded offline can be resolved on the server.
 from __future__ import annotations
 
 import logging
+import threading
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -20,11 +21,12 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from ..auth.roles import has_role
 from ..models import ClientOp, Identifier, Item, ItemType, Location, Status, User, Workflow
-from .codes import identifier_variants, normalize_code
+from .codes import identifier_variants, normalize_code, normalize_identifier
 from .events import record
 from .fields import FieldError
-from .identifiers import add_identifier, clean_kind
+from .identifiers import IDENTITY_KINDS, KIND_RE, add_identifier, clean_kind
 from .items import ItemError, create_item, item_dict, split_item, update_item
 from .locations import LocationError, location_dict, move_location
 from .refs import Refs
@@ -32,6 +34,16 @@ from .tracking import detect, normalize_tracking
 
 log = logging.getLogger("quickims.ops")
 OP_TYPES = ("receive", "transition", "move", "adjust", "audit", "identify")
+
+# Receive ops with unique_check run their duplicate check, the handler and the commit under this lock,
+# so two requests cannot both find a serial free and both store it (QuickIMS runs one worker process;
+# POST /api/ops is a sync route that runs in a thread pool).
+_RECEIVE_LOCK = threading.Lock()
+MAX_UNIQUE_KINDS = 5
+# Shared by every device of a model or every parcel: never a duplicate (design 3.4).
+NOT_IDENTITY = ("mpn", "gtin", "model", "other", "tracking")
+KIND_NAMES = {"serial": "Serial number", "mac": "MAC address", "imei": "IMEI", "asset": "Asset tag",
+              "mpn": "Part number", "gtin": "Product barcode", "tracking": "Tracking number", "other": "Other code"}
 
 
 class OpError(ValueError):
@@ -123,6 +135,74 @@ def _location_from(db: Session, ref: Any) -> Location | None:
     return loc
 
 
+def checked_kinds(refs: Refs, extra: Any = None) -> set[str]:
+    """The identifier kinds a duplicate is judged by: serial, mac, imei, asset, the keys of every field
+    marked unique in any item type or category, and up to 5 extra kinds (a Quick scan batch's key)."""
+    kinds = set(IDENTITY_KINDS)
+    for owner in list(refs.types.values()) + list(refs.categories.values()):
+        for f in owner.fields or []:
+            if isinstance(f, dict) and f.get("unique") and KIND_RE.match(str(f.get("key") or "")):
+                kinds.add(f["key"])
+    for k in (extra if isinstance(extra, list) else [])[:MAX_UNIQUE_KINDS]:
+        if isinstance(k, str) and KIND_RE.match(k):
+            kinds.add(k)
+    return kinds - set(NOT_IDENTITY)
+
+
+def _guard_duplicates(db: Session, refs: Refs, user: User, p: dict, type_id: int, identifiers: list[dict]) -> None:
+    """unique_check: refuse a device whose identity value is already on another non-archived item. The
+    query runs before the op writes anything (and under _RECEIVE_LOCK)."""
+    if not p.get("unique_check"):
+        return
+    if p.get("allow_duplicate"):
+        if not has_role(user.role, "admin"):
+            raise OpError("Only an administrator can receive a duplicate serial number")
+        return
+    kinds = checked_kinds(refs, p.get("unique_kinds"))
+    t = refs.types.get(type_id)
+    category_id = p.get("category_id") if p.get("category_id") is not None else (t.category_id if t else None)
+    fields = refs.item_fields(type_id, category_id)
+    labels = {f["key"]: f.get("label") or f["key"] for f in fields}
+    wanted: dict[str, tuple[str, str]] = {}  # value_norm -> (kind, value as sent)
+    for ident in identifiers:
+        value = str(ident.get("value") or "").strip()
+        if ident["kind"] in kinds and value:
+            wanted.setdefault(normalize_identifier(value, ident["kind"]), (ident["kind"], value))
+    attrs = p.get("attributes") or {}
+    for f in fields:
+        if not f.get("lookup") or f["key"] not in kinds or not isinstance(attrs, dict):
+            continue
+        v = attrs.get(f["key"])
+        for one in v if isinstance(v, list) else [v]:
+            value = "" if one is None or isinstance(one, (dict, list)) else str(one).strip()
+            if value:
+                wanted.setdefault(normalize_identifier(value, f["key"]), (f["key"], value))
+    if not wanted:
+        return
+    hit = db.execute(
+        select(Identifier.value_norm, Item.code, Item.name)
+        .join(Item, Item.id == Identifier.entity_id)
+        .where(Identifier.entity_type == "item", Identifier.value_norm.in_(list(wanted)),
+               Identifier.kind.in_(sorted(kinds)), Item.is_archived.is_(False))
+        .order_by(Identifier.id)
+        .limit(1)
+    ).first()
+    if hit is not None:
+        kind, value = wanted[hit.value_norm]
+        label = labels.get(kind) or KIND_NAMES.get(kind) or kind
+        raise OpError(f"{label} {value} is already on {hit.name} ({hit.code})")
+
+
+def _identifier_pairs(db: Session, item: Item) -> list[list[str]]:
+    """[value_norm, kind] of every identifier of the item, by id (teaches the offline index)."""
+    rows = db.execute(
+        select(Identifier.value_norm, Identifier.kind)
+        .where(Identifier.entity_type == "item", Identifier.entity_id == item.id)
+        .order_by(Identifier.id)
+    ).all()
+    return [[r[0], r[1]] for r in rows]
+
+
 def _op_receive(db: Session, refs: Refs, user: User, p: dict, when: datetime, op_id: str) -> dict:
     wf = _workflow(db, p)
     type_id = p.get("item_type_id")
@@ -133,8 +213,9 @@ def _op_receive(db: Session, refs: Refs, user: User, p: dict, when: datetime, op
         raise OpError("Choose an item type")
     if wf and (wf.options or {}).get("item_type_ids") and int(type_id) not in wf.options["item_type_ids"]:
         raise OpError("This workflow does not receive that item type")
-    loc = _location_from(db, p.get("location"))
     identifiers = [{"kind": clean_kind(i.get("kind")), "value": i.get("value")} for i in (p.get("identifiers") or []) if i.get("value")]
+    _guard_duplicates(db, refs, user, p, int(type_id), identifiers)
+    loc = _location_from(db, p.get("location"))
     item, merged = create_item(
         db, refs, user,
         item_type_id=int(type_id), name=p.get("name"), code=p.get("code") or None,
@@ -145,7 +226,8 @@ def _op_receive(db: Session, refs: Refs, user: User, p: dict, when: datetime, op
         workflow_id=wf.id if wf else None, op_id=op_id, occurred_at=when, event_note=p.get("note"),
         name_input=p.get("name_input"),
     )
-    return {"entity_type": "item", "item": item_dict(item, refs), "merged": merged}
+    return {"entity_type": "item", "item": item_dict(item, refs), "merged": merged,
+            "identifiers": _identifier_pairs(db, item)}
 
 
 def _op_transition(db: Session, refs: Refs, user: User, p: dict, when: datetime, op_id: str) -> dict:
@@ -362,46 +444,59 @@ _HANDLERS = {
 }
 
 
+def _apply_one(db: Session, refs: Refs, user: User, op: dict, op_id: str, *, reread: bool) -> tuple[dict, Refs]:
+    """Apply one op and commit. Returns (its result entry, the Refs to go on with).
+
+    reread: read the op's ClientOp row from the database again (under _RECEIVE_LOCK another request may
+    have applied the same op id since this session first saw it)."""
+    op_type = op.get("type")
+    existing = db.get(ClientOp, op_id, populate_existing=True) if reread else db.get(ClientOp, op_id)
+    if existing is not None and existing.status == "applied":
+        return {"id": op_id, "status": "duplicate", "result": existing.result}, refs
+    if existing is not None:
+        db.delete(existing)
+        db.commit()
+    handler = _HANDLERS.get(op_type)
+    when = _parse_time(op.get("performed_at"))
+    if handler is None:
+        return {"id": op_id, "status": "error", "error": f"Unknown operation '{op_type}'"}, refs
+    try:
+        result = handler(db, refs, user, op.get("payload") or {}, when, op_id)
+        db.add(ClientOp(id=op_id, user_id=user.id, type=op_type, status="applied", result=result, performed_at=when))
+        db.commit()
+        return {"id": op_id, "status": "applied", "result": result}, refs
+    except (OpError, ItemError, LocationError, FieldError, ValueError, IntegrityError) as exc:
+        db.rollback()
+        refs = Refs(db)
+        message = str(exc.orig) if isinstance(exc, IntegrityError) else str(exc)
+        if isinstance(exc, IntegrityError):
+            message = "Conflicting data (duplicate code?) - " + message
+        db.add(ClientOp(id=op_id, user_id=user.id, type=op_type, status="error", result={"error": message}, performed_at=when))
+        db.commit()
+        return {"id": op_id, "status": "error", "error": message}, refs
+    except Exception:  # pragma: no cover - unexpected bug: keep processing the batch
+        db.rollback()
+        refs = Refs(db)
+        log.exception("Operation %s (%s) failed", op_id, op_type)
+        return {"id": op_id, "status": "error", "error": "Server error while applying this operation", "retry": True}, refs
+
+
 def apply_ops(db: Session, user: User, ops: list[dict]) -> list[dict]:
     results: list[dict] = []
     refs = Refs(db)
     for op in ops:
         op_id = str(op.get("id") or "").strip()
-        op_type = op.get("type")
         if not op_id or len(op_id) > 64:
             results.append({"id": op_id, "status": "error", "error": "Operation id missing or too long"})
             continue
-        existing = db.get(ClientOp, op_id)
-        if existing is not None and existing.status == "applied":
-            results.append({"id": op_id, "status": "duplicate", "result": existing.result})
-            continue
-        if existing is not None:
-            db.delete(existing)
-            db.commit()
-        handler = _HANDLERS.get(op_type)
-        when = _parse_time(op.get("performed_at"))
-        if handler is None:
-            results.append({"id": op_id, "status": "error", "error": f"Unknown operation '{op_type}'"})
-            continue
-        try:
-            result = handler(db, refs, user, op.get("payload") or {}, when, op_id)
-            db.add(ClientOp(id=op_id, user_id=user.id, type=op_type, status="applied", result=result, performed_at=when))
-            db.commit()
-            results.append({"id": op_id, "status": "applied", "result": result})
-        except (OpError, ItemError, LocationError, FieldError, ValueError, IntegrityError) as exc:
-            db.rollback()
-            refs = Refs(db)
-            message = str(exc.orig) if isinstance(exc, IntegrityError) else str(exc)
-            if isinstance(exc, IntegrityError):
-                message = "Conflicting data (duplicate code?) - " + message
-            db.add(ClientOp(id=op_id, user_id=user.id, type=op_type, status="error", result={"error": message}, performed_at=when))
-            db.commit()
-            results.append({"id": op_id, "status": "error", "error": message})
-        except Exception:  # pragma: no cover - unexpected bug: keep processing the batch
-            db.rollback()
-            refs = Refs(db)
-            log.exception("Operation %s (%s) failed", op_id, op_type)
-            results.append({"id": op_id, "status": "error", "error": "Server error while applying this operation", "retry": True})
+        payload = op.get("payload") or {}
+        if op.get("type") == "receive" and isinstance(payload, dict) and payload.get("unique_check"):
+            # check, handler and commit under the lock: closes the check-then-insert race between requests
+            with _RECEIVE_LOCK:
+                entry, refs = _apply_one(db, refs, user, op, op_id, reread=True)
+        else:
+            entry, refs = _apply_one(db, refs, user, op, op_id, reread=False)
+        results.append(entry)
     return results
 
 
