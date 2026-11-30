@@ -13,12 +13,13 @@ import StatusChip from '@/components/StatusChip.vue'
 import { get } from '@/lib/api'
 import { lookupCode, resolveOne } from '@/lib/lookup'
 import { onScan } from '@/lib/scanner/bus'
+import { doubleScan } from '@/lib/scanner/session'
 import { find } from '@/lib/store'
 import { detectTracking } from '@/lib/tracking'
 import { feedback, toast } from '@/lib/ui'
 import OpLog from './OpLog.vue'
 import PromptFields from './PromptFields.vue'
-import { applyPrompts, defaultsFor, missingRequired, recentPeople, rememberPerson, useOpLog } from './common'
+import { applyPrompts, defaultsFor, missingRequired, outcomeSound, recentPeople, rememberPerson, targetKey, useOpLog } from './common'
 
 const props = defineProps({ wf: { type: Object, required: true } })
 const route = useRoute()
@@ -30,12 +31,13 @@ const assignee = ref('')
 const dueDate = ref('')
 const note = ref('')
 const batch = ref(defaultsFor(o.value.prompts.filter((p) => p.scope === 'batch')))
-const pending = ref(null) // {ref, label} waiting for item questions
+const pending = ref(null) // {ref, label, key} waiting for item questions
 const itemValues = ref({})
 const manual = ref('')
 const message = ref('')
 const printFor = ref(null)
-const { rows, run, stateOf, counts } = useOpLog()
+// The run's session (design F5): an item changed in this run is not sent again; Change starts a new run.
+const { rows, run, stateOf, counts, repeatOf, clearRun } = useOpLog()
 
 const batchPrompts = computed(() => o.value.prompts.filter((p) => p.scope === 'batch'))
 const itemPrompts = computed(() => o.value.prompts.filter((p) => p.scope === 'item'))
@@ -71,6 +73,11 @@ function start() {
   if (missing.length) return toast(`Fill in: ${missing.join(', ')}`, 'err')
   if (assignee.value.trim()) rememberPerson(assignee.value.trim())
   step.value = 'scan'
+}
+function change() {
+  clearRun()
+  message.value = ''
+  step.value = 'setup'
 }
 
 async function onScanned({ value, source = 'manual' }) {
@@ -118,18 +125,25 @@ async function onScanned({ value, source = 'manual' }) {
     feedback.error()
     return (message.value = `${value} is not an item in QuickIMS`)
   }
+  // the same item again in this run (offline and not known here: the same code): not sent again
+  const key = targetKey(hit, value)
+  const again = repeatOf(key)
+  if (again) {
+    doubleScan('workflows', source, outcomeSound(again.state))
+    return (message.value = `Already done in this run: ${hit?.item ? `${hit.item.name} (${hit.item.code})` : value}`)
+  }
   if (itemPrompts.value.length) {
-    pending.value = { ref: ref_, label }
+    pending.value = { ref: ref_, label, key }
     itemValues.value = defaultsFor(itemPrompts.value)
     return feedback.read(source)
   }
-  submit(ref_, label, {})
+  submit(ref_, label, {}, key)
 }
 let off = null
 onMounted(() => (off = onScan(onScanned)))
 onBeforeUnmount(() => off?.())
 
-function submit(ref_, label, itemAnswers) {
+function submit(ref_, label, itemAnswers, key = '') {
   const payload = {
     workflow_id: props.wf.id, target: ref_, status_id: o.value.status_id || null,
     location_mode: o.value.location.mode === 'clear' ? 'clear' : o.value.location.mode === 'keep' ? 'keep' : 'set',
@@ -140,14 +154,14 @@ function submit(ref_, label, itemAnswers) {
   applyPrompts(batchPrompts.value, batch.value, payload)
   applyPrompts(itemPrompts.value, itemAnswers, payload)
   const sub = [targetStatus.value?.name, location.value && payload.location_mode === 'set' ? `→ ${location.value.name}` : '', payload.assignee?.name ? `→ ${payload.assignee.name}` : ''].filter(Boolean).join(' ')
-  run('transition', payload, label, sub)
+  run('transition', payload, label, sub, { keys: key ? [key] : [] })
 }
 function confirmItem() {
   const missing = missingRequired(itemPrompts.value, itemValues.value)
   if (missing.length) return toast(`Fill in: ${missing.join(', ')}`, 'err')
   const p = pending.value
   pending.value = null
-  submit(p.ref, p.label, itemValues.value)
+  submit(p.ref, p.label, itemValues.value, p.key)
 }
 // v: the field's text; source: where a scan came from ('keyboard', 'camera', 'serial'), none for Enter (typed)
 function typed(v, source = 'manual') {
@@ -186,7 +200,7 @@ function typed(v, source = 'manual') {
           <span v-if="location && o.location.mode !== 'keep'" class="chip"><Icon name="map-marker" size="sm" /> {{ location.path || location.name }}</span>
           <span v-if="assignee" class="chip"><Icon name="account" size="sm" /> {{ assignee }}</span>
           <span v-for="p in batchPrompts.filter((x) => batch[x.key])" :key="p.key" class="chip">{{ p.label }}: {{ batch[p.key] }}</span>
-          <button class="btn ghost small" type="button" @click="step = 'setup'">Change</button>
+          <button class="btn ghost small" type="button" @click="change">Change</button>
         </div>
         <div class="field mb0">
           <ScanField v-model="manual" placeholder="Scan items (QuickIMS label or serial number)" @scan="typed" @enter="typed" />

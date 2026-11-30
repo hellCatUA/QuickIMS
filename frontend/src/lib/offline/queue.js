@@ -26,6 +26,7 @@ const DISCARDED_KEY = 'queue.discarded' // IndexedDB kv: ids of ops discarded un
 const DISCARDED_MAX = 500
 
 const waiters = new Map() // op id -> [resolve]
+const discardedHere = new Set() // ops discarded under Sync since this page loaded (opState() says so)
 let retryTimer = null
 let backoff = 5000
 
@@ -151,6 +152,7 @@ export async function submitOps(list, { onStored, onResult, timeoutMs = SUBMIT_T
   if (fresh.length) {
     for (const op of fresh) queue.items.push(op)
     const ids = new Set(fresh.map((op) => op.id))
+    for (const id of ids) discardedHere.delete(id)
     await Promise.all([
       ...fresh.map((op) => queuePut(op).catch(() => {}).then(() => stored(op.id))),
       updateDiscarded((old) => (old.some((x) => ids.has(x)) ? old.filter((x) => !ids.has(x)) : null)),
@@ -161,12 +163,14 @@ export async function submitOps(list, { onStored, onResult, timeoutMs = SUBMIT_T
   return outcomes
 }
 
-/** Current state of an operation: 'pending' | 'error' | 'applied' | null (unknown). */
+/** Current state of an operation: 'pending' | 'error' | 'applied' | 'discarded' (under Sync, since this page loaded) |
+ * null (unknown). */
 export function opState(id) {
   const op = queue.items.find((o) => o.id === id)
   if (op) return { status: op.status, error: op.error }
   const done = queue.recent.find((o) => o.id === id)
   if (done) return { status: 'applied', result: done.result }
+  if (discardedHere.has(id)) return { status: 'discarded' }
   return null
 }
 
@@ -276,6 +280,7 @@ export async function discardedIds() {
 export async function discardOp(id) {
   const i = queue.items.findIndex((o) => o.id === id)
   if (i >= 0) queue.items.splice(i, 1)
+  discardedHere.add(id)
   await queueDelete(id).catch(() => {})
   await updateDiscarded((old) => [...old.filter((x) => x !== id), id])
 }

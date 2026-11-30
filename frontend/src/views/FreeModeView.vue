@@ -15,6 +15,7 @@ import { normalizeCode } from '@/lib/codes'
 import { lookupCode } from '@/lib/lookup'
 import { submitOp } from '@/lib/offline/queue'
 import { onScan } from '@/lib/scanner/bus'
+import { doubleScan } from '@/lib/scanner/session'
 import { can, categoryPath, find, store } from '@/lib/store'
 import { writeLocalJSON } from '@/lib/storage'
 import { confirmDialog, downloadBlob, feedback, fmtDate, toast } from '@/lib/ui'
@@ -47,14 +48,25 @@ function describe(res) {
     return {
       entity_type: 'item', id: m.id, code: it.code, name: it.name, type_id: it.type?.id, status_id: it.status?.id,
       category_id: it.category?.id ?? find.type(it.type?.id)?.category_id, location: it.location?.path || it.location?.name || '',
-      quantity: it.quantity, more: res.matches.length - 1,
+      quantity: it.quantity, more: res.matches.length - 1, via: m.identifier_kind || null,
     }
   }
   if (m.entity_type === 'location') return { entity_type: 'location', id: m.id, code: m.location.code, name: m.location.name, location: m.location.path }
   return { entity_type: 'item_type', id: m.id, name: find.type(m.id)?.name || 'Product', type_id: m.id }
 }
 
-async function add(value) {
+// A repeat is counted (+1) as always. Its sound is "Already scanned" (This device → Feedback), except where scanning again
+// is how things are counted: an item or product counted by quantity, and a product barcode or part number (the same on
+// every box of a model; never a double, design principle 7).
+const PRODUCT_KINDS = new Set(['gtin', 'mpn'])
+function countedByRepeats(match) {
+  if (!match) return false
+  if (match.entity_type === 'item_type') return true
+  if (match.entity_type !== 'item') return false
+  return find.type(match.type_id)?.tracking === 'bulk' || PRODUCT_KINDS.has(match.via)
+}
+
+async function add(value, source = '') {
   const key = normalizeCode(value)
   const row = rows.value.find((r) => r.key === key)
   const now = new Date().toISOString()
@@ -62,7 +74,8 @@ async function add(value) {
     row.count += 1
     row.lastAt = now
     rows.value = [row, ...rows.value.filter((r) => r !== row)]
-    feedback.ok()
+    if (countedByRepeats(row.match)) feedback.ok()
+    else doubleScan('count', source, 'ok')
     return
   }
   const fresh = { key, raw: value, count: 1, firstAt: now, lastAt: now, match: null, tracking: [], pending: true }
@@ -85,7 +98,7 @@ async function add(value) {
 }
 
 let off = null
-onMounted(() => (off = onScan(({ value }) => add(value), { allowRepeat: true })))
+onMounted(() => (off = onScan(({ value, source }) => add(value, source), { allowRepeat: true })))
 onBeforeUnmount(() => off?.())
 
 const shown = computed(() =>
@@ -182,7 +195,7 @@ async function setStatusAll(id) {
     </div>
     <CameraScanner v-if="camera" class="mb" @close="camera = false" />
     <div class="field">
-      <ScanField v-model="manual" placeholder="Scan or type codes - each scan counts" :camera="false" @scan="add($event); manual = ''" @enter="$event.trim() && add($event.trim()); manual = ''" />
+      <ScanField v-model="manual" placeholder="Scan or type codes - each scan counts" :camera="false" @scan="(v, src) => { add(v, src); manual = '' }" @enter="$event.trim() && add($event.trim(), 'manual'); manual = ''" />
     </div>
 
     <div class="row wrap mb">

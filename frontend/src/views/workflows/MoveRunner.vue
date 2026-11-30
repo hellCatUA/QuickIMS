@@ -9,10 +9,12 @@ import Modal from '@/components/Modal.vue'
 import ScanField from '@/components/ScanField.vue'
 import { get } from '@/lib/api'
 import { resolveOne } from '@/lib/lookup'
+import { normalizeCode } from '@/lib/codes'
 import { onScan } from '@/lib/scanner/bus'
+import { doubleScan } from '@/lib/scanner/session'
 import { feedback, fmtQty } from '@/lib/ui'
 import OpLog from './OpLog.vue'
-import { useOpLog } from './common'
+import { outcomeSound, targetKey, useOpLog } from './common'
 
 const props = defineProps({ wf: { type: Object, required: true } })
 const route = useRoute()
@@ -23,7 +25,11 @@ const manual = ref('')
 const message = ref('')
 const locChoice = ref(null) // scanned location while a destination is set
 const qtyFor = ref(null) // {hit, qty}
-const { rows, run, stateOf, counts } = useOpLog()
+// The run's session (design F5): an item moved to a destination in this run is not moved there again; a new destination
+// moves it (also back to an earlier one). A part of a stock moved (a quantity) can be moved again: the rest is still
+// where it was.
+const { rows, run, stateOf, counts, repeatOf } = useOpLog()
+const destKey = () => (dest.value.id ? `location:${dest.value.id}` : `code:${normalizeCode(dest.value.code)}`)
 
 onMounted(async () => {
   const id = o.value.location.mode === 'fixed' ? o.value.location.location_id : route.query.location_id
@@ -41,7 +47,8 @@ function moveItem(hit, value, quantity = null) {
   const where = dest.value.id ? { id: dest.value.id } : { code: dest.value.code }
   const payload = { workflow_id: props.wf.id, target: hit ? { type: 'item', id: hit.id } : { code: value }, location: where, status_id: o.value.status_id || null }
   if (quantity !== null) payload.quantity = quantity
-  run('move', payload, hit?.item?.name || value, `→ ${dest.value.path || dest.value.name}${quantity !== null ? ` (${quantity})` : ''}`)
+  const keys = quantity === null ? [targetKey(hit, value)] : []
+  run('move', payload, hit?.item?.name || value, `→ ${dest.value.path || dest.value.name}${quantity !== null ? ` (${quantity})` : ''}`, { keys, tag: destKey() })
 }
 
 async function onScanned({ value, source = 'manual' }) {
@@ -78,6 +85,11 @@ async function onScanned({ value, source = 'manual' }) {
   if (!hit && !res?.offline) {
     feedback.error()
     return (message.value = `${value} is not in QuickIMS`)
+  }
+  const again = repeatOf(targetKey(hit, value))
+  if (again && again.row.tag === destKey()) {
+    doubleScan('workflows', source, outcomeSound(again.state))
+    return (message.value = `Already moved to ${dest.value.name} in this run`)
   }
   if (hit?.item && o.value.ask_quantity && (hit.item.tracking === 'bulk' || (hit.item.quantity && hit.item.quantity !== 1))) {
     qtyFor.value = { hit, value, qty: hit.item.quantity }
