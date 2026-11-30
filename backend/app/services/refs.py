@@ -131,6 +131,20 @@ class Refs:
                     changed = True
         return out
 
+    def category_short_name(self, category_id: int | None) -> str:
+        """The nearest non-empty short name, walking up from this category ("" if none)."""
+        for c in reversed(self.category_chain(category_id)):
+            if c.short_name:
+                return c.short_name
+        return ""
+
+    def category_template_id(self, category_id: int | None) -> int | None:
+        """The nearest label template chosen for this category or one of its parents."""
+        for c in reversed(self.category_chain(category_id)):
+            if c.label_template_id is not None:
+                return c.label_template_id
+        return None
+
     def category_short(self, category_id: int | None) -> dict | None:
         c = self.categories.get(category_id) if category_id else None
         if c is None:

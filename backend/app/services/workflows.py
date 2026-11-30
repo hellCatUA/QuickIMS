@@ -39,6 +39,9 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "print": {**_PRINT, "mode": "auto"},
         "repeat": True,
         "merge_stock": True,
+        # Quick scan (v2): offered or not, the mode a device starts in, and where a scan that no scan
+        # rule recognizes is saved ("" = the type's first lookup code field, else ident.serial)
+        "quick": {"enabled": True, "default": "one", "key_ref": ""},
     },
     "transition": {
         "item_type_ids": [],
@@ -77,6 +80,40 @@ DEFAULTS: dict[str, dict[str, Any]] = {
 
 class WorkflowError(ValueError):
     pass
+
+
+# A field reference a scan can be saved into (design 3.1), without "ignore".
+KEY_REF_RE = re.compile(r"^(f\.[a-z][a-z0-9_]{0,63}|ident\.[a-z][a-z0-9_]{0,31})$")
+_TRUE = ("1", "true", "yes", "on")
+_FALSE = ("0", "false", "no", "off", "")
+
+
+def _flag(value: Any, default: bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        v = value.strip().lower()
+        if v in _TRUE:
+            return True
+        if v in _FALSE:
+            return False
+    return default
+
+
+def quick_options(value: Any) -> dict:
+    """The receive option "quick", coerced and never raising: a bad stored value must not break
+    /api/bootstrap. enabled: bool; default: one | quick; key_ref: a writable reference or ""."""
+    base = DEFAULTS["receive"]["quick"]
+    value = value if isinstance(value, dict) else {}
+    default = value.get("default")
+    key_ref = value.get("key_ref")
+    return {
+        "enabled": _flag(value.get("enabled", base["enabled"]), base["enabled"]),
+        "default": default if default in ("one", "quick") else "one",
+        "key_ref": key_ref if isinstance(key_ref, str) and KEY_REF_RE.match(key_ref) else "",
+    }
 
 
 def _ids(value: Any) -> list[int]:
@@ -145,6 +182,8 @@ def normalize_options(kind: str, options: dict | None) -> dict:
             opts[key].update({k: v for k, v in value.items() if k in opts[key]})
         else:
             opts[key] = value
+    if kind == "receive":
+        opts["quick"] = quick_options(opts.get("quick"))
     for key in ("item_type_ids", "from_status_ids"):
         if key in opts:
             opts[key] = _ids(opts[key])

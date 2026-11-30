@@ -19,7 +19,7 @@ from .auth.oidc import tls_verify as oidc_tls_verify
 from .config import BootSettings, load_boot_settings
 from .db import make_engine, make_sessionmaker, run_migrations
 from .deps import csrf_protect
-from .routers import admin, attachments, auth, bootstrap, items, labels, locations, lookup, meta, setup, workflows
+from .routers import admin, attachments, auth, bootstrap, items, labels, locations, lookup, meta, scan_rules, setup, workflows
 from .services.attachments import init_storage
 from .services.proxytrust import ProxyMonitor
 from .services.seed import seed_if_empty
@@ -182,7 +182,8 @@ def create_app(boot: BootSettings | None = None) -> FastAPI:
     app.add_middleware(HeadAsGet)  # outermost
 
     protected = [Depends(csrf_protect)]
-    for module in (auth, setup, bootstrap, meta, locations, items, lookup, attachments, labels, workflows, admin):
+    for module in (auth, setup, bootstrap, meta, locations, items, lookup, attachments, labels, workflows, scan_rules,
+                   admin):
         app.include_router(module.router, dependencies=protected)
 
     @app.get("/healthz", include_in_schema=False)

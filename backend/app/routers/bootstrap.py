@@ -11,10 +11,24 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..deps import AuthContext, get_auth, get_cfg, require_viewer
-from ..models import Category, Identifier, Item, ItemType, LabelTemplate, Location, LocationType, Printer, Status, User, Workflow
+from ..models import (
+    Category,
+    Identifier,
+    Item,
+    ItemType,
+    LabelTemplate,
+    Location,
+    LocationType,
+    Printer,
+    ScanRule,
+    Status,
+    User,
+    Workflow,
+)
 from ..routers.labels import printer_dict, template_dict
 from ..routers.meta import category_dict, item_type_dict, location_type_dict, status_dict
 from ..routers.workflows import workflow_dict
+from ..services.scan_rules import rule_dict
 from ..services.sysconfig import SystemConfig
 from ..services.users import user_dict
 
@@ -34,6 +48,8 @@ def bootstrap(db: Session = Depends(get_db), cfg: SystemConfig = Depends(get_cfg
         "workflows": [workflow_dict(w) for w in db.scalars(select(Workflow).order_by(Workflow.sort_order, Workflow.id))],
         "label_templates": [template_dict(t) for t in db.scalars(select(LabelTemplate).order_by(LabelTemplate.name))],
         "printers": [printer_dict(p) for p in db.scalars(select(Printer).where(Printer.is_active.is_(True)).order_by(Printer.name))],
+        # every rule (the runners skip disabled ones), so scans are parsed the same way offline
+        "scan_rules": [rule_dict(r) for r in db.scalars(select(ScanRule).order_by(ScanRule.sort_order, ScanRule.id))],
     }
 
 
