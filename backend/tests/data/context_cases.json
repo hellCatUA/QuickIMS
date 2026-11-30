@@ -1,0 +1,618 @@
+{
+ "about": "Shared vectors for the context builders: backend/app/services/fieldctx.py (pytest tests/test_fieldctx.py) and frontend/src/lib/fields/context.js (node scripts/test-fields.mjs). Each case builds a context from plain values and lookups; expect maps a path to what {{path}} renders (label mode). The first case of each list also gives the whole context (context). samples: the sample contexts without date and org.",
+ "look": {
+  "types": {
+   "3": {
+    "id": 3,
+    "name": "Device",
+    "unit": "pcs",
+    "category_id": 2
+   },
+   "6": {
+    "id": 6,
+    "name": "Cable",
+    "unit": "m",
+    "category_id": 5
+   }
+  },
+  "statuses": {
+   "1": {
+    "id": 1,
+    "name": "Received"
+   },
+   "3": {
+    "id": 3,
+    "name": "RMA"
+   }
+  },
+  "categories": {
+   "1": {
+    "id": 1,
+    "name": "Network",
+    "parent_id": null,
+    "short_name": "NET"
+   },
+   "2": {
+    "id": 2,
+    "name": "Wi-Fi",
+    "parent_id": 1,
+    "short_name": "AP"
+   },
+   "4": {
+    "id": 4,
+    "name": "Outdoor",
+    "parent_id": 2,
+    "short_name": ""
+   },
+   "5": {
+    "id": 5,
+    "name": "Consumables",
+    "parent_id": null,
+    "short_name": ""
+   },
+   "7": {
+    "id": 7,
+    "name": "Комутатори",
+    "parent_id": null,
+    "short_name": "КМ"
+   },
+   "8": {
+    "id": 8,
+    "name": "Loop A",
+    "parent_id": 9,
+    "short_name": ""
+   },
+   "9": {
+    "id": 9,
+    "name": "Loop B",
+    "parent_id": 8,
+    "short_name": "LB"
+   },
+   "10": {
+    "id": 10,
+    "name": "Old cache",
+    "parent_id": null
+   }
+  },
+  "location_types": {
+   "4": {
+    "id": 4,
+    "name": "Shelf"
+   }
+  }
+ },
+ "item_keys": [
+  "id",
+  "code",
+  "qr",
+  "name",
+  "quantity",
+  "unit",
+  "assignee",
+  "notes",
+  "item",
+  "type",
+  "category",
+  "status",
+  "location",
+  "location_path",
+  "location_code",
+  "f",
+  "ident",
+  "ident_new",
+  "input",
+  "date",
+  "org"
+ ],
+ "items": [
+  {
+   "id": "full",
+   "values": {
+    "id": 51,
+    "code": "7K3M9QX",
+    "name": "AP-2236K0012345",
+    "quantity": 1,
+    "unit": null,
+    "assignee": "Anna",
+    "notes": "Fragile",
+    "created": "2026-11-28T23:30:00+00:00",
+    "typeId": 3,
+    "categoryId": 2,
+    "statusId": 1,
+    "location": {
+     "name": "Shelf A-3",
+     "path": "Main / Rack A / Shelf A-3",
+     "code": "L-4KD2QH"
+    },
+    "attributes": {
+     "manufacturer": "Ubiquiti",
+     "serial": "2236K0012345",
+     "flag": true,
+     "off": false,
+     "ports": [
+      "a",
+      "b"
+     ],
+     "ratio": 2.5,
+     "count": 5,
+     "none": null
+    },
+    "identifiers": [
+     {
+      "kind": "serial",
+      "value": "2236K0012345"
+     },
+     {
+      "kind": "mac",
+      "value": "00:11:22:AA:BB:CC"
+     },
+     {
+      "kind": "tracking",
+      "value": "1Z999AA10123456784"
+     },
+     {
+      "kind": "tracking",
+      "value": "1Z999AA10123456791"
+     }
+    ],
+    "input": {
+     "prefix": "LOT7"
+    }
+   },
+   "org": "QuickIMS",
+   "today": "2026-11-30",
+   "expect": {
+    "id": "51",
+    "code": "7K3M9QX",
+    "qr": "7K3M9QX",
+    "name": "AP-2236K0012345",
+    "quantity": "1",
+    "unit": "pcs",
+    "assignee": "Anna",
+    "notes": "Fragile",
+    "item.created": "2026-11-28",
+    "type": "Device",
+    "type.name": "Device",
+    "category": "Network / Wi-Fi",
+    "category.name": "Wi-Fi",
+    "category.path": "Network / Wi-Fi",
+    "category.short": "AP",
+    "status": "Received",
+    "status.name": "Received",
+    "location": "Shelf A-3",
+    "location.name": "Shelf A-3",
+    "location.path": "Main / Rack A / Shelf A-3",
+    "location.code": "L-4KD2QH",
+    "location_path": "Main / Rack A / Shelf A-3",
+    "location_code": "L-4KD2QH",
+    "date": "2026-11-30",
+    "org": "QuickIMS",
+    "f.manufacturer": "Ubiquiti",
+    "f.serial": "2236K0012345",
+    "f.flag": "Yes",
+    "f.off": "No",
+    "f.ports": "a, b",
+    "f.ratio": "2.5",
+    "f.count": "5",
+    "f.none": "",
+    "f.missing": "",
+    "ident.serial": "2236K0012345",
+    "ident.mac": "00:11:22:AA:BB:CC",
+    "ident.tracking": "1Z999AA10123456784",
+    "ident_new.tracking": "1Z999AA10123456791",
+    "ident_new.serial": "2236K0012345",
+    "ident.imei": "",
+    "input.prefix": "LOT7",
+    "input.other": "",
+    "f": "",
+    "ident": "",
+    "input": "",
+    "item": ""
+   },
+   "context": {
+    "id": 51,
+    "code": "7K3M9QX",
+    "qr": "7K3M9QX",
+    "name": "AP-2236K0012345",
+    "quantity": 1,
+    "unit": "pcs",
+    "assignee": "Anna",
+    "notes": "Fragile",
+    "item": {
+     "created": "2026-11-28"
+    },
+    "type": {
+     "_": "Device",
+     "name": "Device"
+    },
+    "category": {
+     "_": "Network / Wi-Fi",
+     "name": "Wi-Fi",
+     "path": "Network / Wi-Fi",
+     "short": "AP"
+    },
+    "status": {
+     "_": "Received",
+     "name": "Received"
+    },
+    "location": {
+     "_": "Shelf A-3",
+     "name": "Shelf A-3",
+     "path": "Main / Rack A / Shelf A-3",
+     "code": "L-4KD2QH"
+    },
+    "location_path": "Main / Rack A / Shelf A-3",
+    "location_code": "L-4KD2QH",
+    "f": {
+     "manufacturer": "Ubiquiti",
+     "serial": "2236K0012345",
+     "flag": "Yes",
+     "off": "No",
+     "ports": "a, b",
+     "ratio": "2.5",
+     "count": "5",
+     "none": ""
+    },
+    "ident": {
+     "serial": "2236K0012345",
+     "mac": "00:11:22:AA:BB:CC",
+     "tracking": "1Z999AA10123456784"
+    },
+    "ident_new": {
+     "serial": "2236K0012345",
+     "mac": "00:11:22:AA:BB:CC",
+     "tracking": "1Z999AA10123456791"
+    },
+    "input": {
+     "prefix": "LOT7"
+    },
+    "date": "2026-11-30",
+    "org": "QuickIMS"
+   }
+  },
+  {
+   "id": "short-inherited",
+   "values": {
+    "code": "X1",
+    "typeId": 3,
+    "categoryId": 4,
+    "statusId": 3,
+    "identifiers": [],
+    "attributes": {}
+   },
+   "org": "Org",
+   "today": "2026-11-30",
+   "expect": {
+    "category": "Network / Wi-Fi / Outdoor",
+    "category.name": "Outdoor",
+    "category.path": "Network / Wi-Fi / Outdoor",
+    "category.short": "AP",
+    "status": "RMA"
+   }
+  },
+  {
+   "id": "short-none",
+   "values": {
+    "code": "X2",
+    "typeId": 6,
+    "categoryId": 5,
+    "quantity": 2.5,
+    "attributes": {}
+   },
+   "org": "Org",
+   "today": "2026-11-30",
+   "expect": {
+    "category": "Consumables",
+    "category.short": "",
+    "quantity": "2.5",
+    "unit": "m",
+    "type": "Cable"
+   }
+  },
+  {
+   "id": "nothing",
+   "values": {
+    "code": "",
+    "typeId": 99,
+    "categoryId": null,
+    "statusId": null,
+    "quantity": null
+   },
+   "org": "",
+   "today": "2026-11-30",
+   "expect": {
+    "code": "",
+    "qr": "",
+    "type": "",
+    "type.name": "",
+    "category": "",
+    "category.name": "",
+    "category.short": "",
+    "status": "",
+    "location": "",
+    "location.code": "",
+    "location_path": "",
+    "unit": "",
+    "quantity": "0",
+    "name": "",
+    "id": "",
+    "item.created": "2026-11-30",
+    "org": "",
+    "ident.serial": "",
+    "input.prefix": ""
+   }
+  },
+  {
+   "id": "new-item-preview",
+   "values": {
+    "id": null,
+    "code": "",
+    "name": "",
+    "quantity": 1,
+    "unit": "pcs",
+    "typeId": 3,
+    "categoryId": 2,
+    "attributes": {
+     "serial": "SN-A1"
+    },
+    "identifiers": [
+     {
+      "kind": "serial",
+      "value": "SN-A1"
+     }
+    ]
+   },
+   "org": "",
+   "today": "2026-11-30",
+   "expect": {
+    "item.created": "2026-11-30",
+    "ident.serial": "SN-A1",
+    "category.short": "AP",
+    "quantity": "1"
+   }
+  },
+  {
+   "id": "cyrillic",
+   "values": {
+    "code": "QG-CYR-2",
+    "name": "Точка доступу",
+    "typeId": 3,
+    "categoryId": 7,
+    "attributes": {
+     "місто": "Київ",
+     "city": "Київ"
+    },
+    "identifiers": [
+     {
+      "kind": "serial",
+      "value": "СН-1"
+     }
+    ]
+   },
+   "org": "Склад",
+   "today": "2026-11-30",
+   "expect": {
+    "name": "Точка доступу",
+    "category": "Комутатори",
+    "category.short": "КМ",
+    "f.city": "Київ",
+    "ident.serial": "СН-1",
+    "org": "Склад"
+   }
+  },
+  {
+   "id": "category-cycle",
+   "values": {
+    "code": "X3",
+    "typeId": 3,
+    "categoryId": 8
+   },
+   "org": "",
+   "today": "2026-11-30",
+   "expect": {
+    "category": "Loop B / Loop A",
+    "category.name": "Loop A",
+    "category.short": "LB"
+   }
+  },
+  {
+   "id": "old-cached-category",
+   "values": {
+    "code": "X4",
+    "typeId": 3,
+    "categoryId": 10
+   },
+   "org": "",
+   "today": "2026-11-30",
+   "expect": {
+    "category": "Old cache",
+    "category.short": ""
+   }
+  },
+  {
+   "id": "created-date-only",
+   "values": {
+    "code": "X5",
+    "typeId": 3,
+    "created": "2026-01-02"
+   },
+   "org": "",
+   "today": "2026-11-30",
+   "expect": {
+    "item.created": "2026-01-02"
+   }
+  },
+  {
+   "id": "unknown-kind-default",
+   "values": {
+    "code": "X6",
+    "typeId": 3,
+    "identifiers": [
+     {
+      "kind": "",
+      "value": "Z9"
+     }
+    ]
+   },
+   "org": "",
+   "today": "2026-11-30",
+   "expect": {
+    "ident.other": "Z9"
+   }
+  }
+ ],
+ "locations": [
+  {
+   "id": "shelf",
+   "values": {
+    "id": 12,
+    "code": "L-4KD2QH",
+    "name": "Shelf A-3",
+    "typeId": 4,
+    "path": "Main / Rack A",
+    "fullPath": "Main / Rack A / Shelf A-3",
+    "parent": "Rack A",
+    "attributes": {
+     "aisle": 3,
+     "cold": true
+    }
+   },
+   "org": "QuickIMS",
+   "today": "2026-11-30",
+   "expect": {
+    "id": "12",
+    "code": "L-4KD2QH",
+    "qr": "L-4KD2QH",
+    "name": "Shelf A-3",
+    "type": "Shelf",
+    "type.name": "Shelf",
+    "path": "Main / Rack A",
+    "full_path": "Main / Rack A / Shelf A-3",
+    "parent": "Rack A",
+    "f.aisle": "3",
+    "f.cold": "Yes",
+    "date": "2026-11-30",
+    "org": "QuickIMS"
+   },
+   "context": {
+    "id": 12,
+    "code": "L-4KD2QH",
+    "qr": "L-4KD2QH",
+    "name": "Shelf A-3",
+    "type": {
+     "_": "Shelf",
+     "name": "Shelf"
+    },
+    "path": "Main / Rack A",
+    "full_path": "Main / Rack A / Shelf A-3",
+    "parent": "Rack A",
+    "f": {
+     "aisle": "3",
+     "cold": "Yes"
+    },
+    "date": "2026-11-30",
+    "org": "QuickIMS"
+   }
+  },
+  {
+   "id": "top-level",
+   "values": {
+    "code": "S-1",
+    "name": "Main",
+    "typeId": null,
+    "path": "",
+    "fullPath": "Main",
+    "parent": ""
+   },
+   "org": "",
+   "today": "2026-11-30",
+   "expect": {
+    "type": "",
+    "path": "",
+    "full_path": "Main",
+    "parent": ""
+   }
+  }
+ ],
+ "samples": {
+  "item": {
+   "code": "7K3M9QX",
+   "qr": "7K3M9QX",
+   "name": "Ubiquiti U6-Lite access point",
+   "quantity": 1,
+   "unit": "pcs",
+   "assignee": "",
+   "notes": "",
+   "item": {
+    "created": ""
+   },
+   "type": {
+    "_": "Access point",
+    "name": "Access point"
+   },
+   "category": {
+    "_": "Network / Wi-Fi",
+    "name": "Wi-Fi",
+    "path": "Network / Wi-Fi",
+    "short": "AP"
+   },
+   "status": {
+    "_": "Received",
+    "name": "Received"
+   },
+   "location": {
+    "_": "Shelf A-3",
+    "name": "Shelf A-3",
+    "path": "Main warehouse / Rack A / Shelf A-3",
+    "code": "L-4KD2QH"
+   },
+   "location_path": "Main warehouse / Rack A / Shelf A-3",
+   "location_code": "L-4KD2QH",
+   "f": {
+    "serial": "SN123456789",
+    "model": "U6-Lite"
+   },
+   "ident": {
+    "serial": "SN123456789"
+   },
+   "ident_new": {
+    "serial": "SN123456789"
+   },
+   "input": {}
+  },
+  "location": {
+   "code": "L-4KD2QH",
+   "qr": "L-4KD2QH",
+   "name": "Shelf A-3",
+   "type": {
+    "_": "Shelf",
+    "name": "Shelf"
+   },
+   "path": "Main warehouse / Rack A",
+   "full_path": "Main warehouse / Rack A / Shelf A-3",
+   "parent": "Rack A",
+   "f": {}
+  },
+  "blank": {
+   "code": "7K3M9QX",
+   "qr": "7K3M9QX",
+   "name": "",
+   "f": {},
+   "ident": {},
+   "ident_new": {}
+  }
+ },
+ "location_keys": [
+  "id",
+  "code",
+  "qr",
+  "name",
+  "type",
+  "path",
+  "full_path",
+  "parent",
+  "f",
+  "date",
+  "org"
+ ]
+}
