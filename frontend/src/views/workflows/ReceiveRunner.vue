@@ -25,7 +25,7 @@ import { askedInputs, cleanInputs, formIdentifiers, nameRequest, rememberInputs 
 import { lookupCode } from '@/lib/lookup'
 import { codeIndex } from '@/lib/offline/codeindex'
 import { printLabels, printsDirectly, toastPrintError } from '@/lib/printing'
-import { modeKey, quickOffer, startMode, typeKey } from '@/lib/receive/batch'
+import { modeKey, quickOffer, refShort, startMode, typeKey } from '@/lib/receive/batch'
 import { identityOf, materialize } from '@/lib/scan/materialize'
 import { applyRules, prepareScan } from '@/lib/scan/rules'
 import { onScan } from '@/lib/scanner/bus'
@@ -537,7 +537,7 @@ resetItem()
             </div>
             <FieldInputs v-if="fields.length" v-model="form.attributes" :fields="fields" :errors="errors" :armed-key="armed.startsWith('f:') ? armed.slice(2) : ''" @scanned="onFieldScanned" />
             <PromptFields v-if="itemPrompts.length" v-model="form.prompts" :prompts="itemPrompts" :armed-key="armed.startsWith('p:') ? armed.slice(2) : ''" @scanned="onPromptScanned" />
-            <div v-if="form.extra.length" class="small mb">Extra codes: <span v-for="(x, i) in form.extra" :key="i" class="chip">{{ x.value }} <a href="#" @click.prevent="form.extra.splice(i, 1)">×</a></span></div>
+            <div v-if="form.extra.length" class="small mb">Extra codes: <span v-for="(x, i) in form.extra" :key="i" class="chip"><span v-if="x.kind && x.kind !== 'other'" class="muted">{{ refShort(`ident.${x.kind}`, typeId) }}</span> {{ x.value }} <a href="#" @click.prevent="form.extra.splice(i, 1)">×</a></span></div>
             <div v-if="message" class="notice warn small">{{ message }}</div>
             <button class="btn primary large block" type="submit"><Icon name="check" /> Save item</button>
           </form>
