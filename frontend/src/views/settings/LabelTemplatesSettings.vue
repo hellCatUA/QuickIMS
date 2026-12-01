@@ -547,7 +547,7 @@ async function save() {
               :names="names"
               :warned="warned"
               @select="selected = $event"
-              @change="(i, el) => setElement(i, el)"
+              @change="(i, el, how) => setElement(i, el, { commit: !how?.settle })"
               @remove="removeAt"
               @duplicate="duplicateAt"
               @undo="undo"

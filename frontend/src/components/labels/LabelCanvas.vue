@@ -303,7 +303,8 @@ function onKey(e) {
     e.preventDefault()
     const step = nudgeStep(props.snap, props.dpi, e.shiftKey)
     const [dx, dy] = ARROWS[e.key]
-    emit('change', i, nudgeElement(props.template.elements[i], dx * step, dy * step, { W: W.value, H: H.value }))
+    // { settle: true }: arrow keys held down or pressed in a row become one undo step
+    emit('change', i, nudgeElement(props.template.elements[i], dx * step, dy * step, { W: W.value, H: H.value }), { settle: true })
   }
 }
 
