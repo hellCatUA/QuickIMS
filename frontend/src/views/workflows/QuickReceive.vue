@@ -47,7 +47,20 @@ const persistent = ref(true)
 const draft = reactive(B.contextOf({})) // the setup's context, for the next batch
 const setupMsg = ref(null)
 const banner = ref(null)
+// the row that pulses once: a scan found it (Q2, Q3). Cleared when its pulse has run and when the screen changes, so a
+// screen that opens later does not replay an old pulse
 const flash = ref(null)
+let flashTimer = null
+function flashRow(row) {
+  clearTimeout(flashTimer)
+  flash.value = { row, at: Date.now() }
+  flashTimer = setTimeout(() => (flash.value = null), 1500)
+}
+function unflash() {
+  clearTimeout(flashTimer)
+  flash.value = null
+}
+watch(() => batch.value?.step, unflash)
 const editing = ref(null) // {key, before, fix}
 const chipPicker = ref(null) // {kind}
 const printFor = ref(null) // item ids for the print dialog
@@ -137,6 +150,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', onHide)
   document.removeEventListener('visibilitychange', onVisible)
   clearTimeout(checkTimer)
+  clearTimeout(flashTimer)
   stopFollowing()
   releaseLock()
   widen(false)
@@ -282,7 +296,7 @@ function scrollToRow(rowKey, attr = 'data-row') {
 function answer(out, source) {
   banner.value = { ...out, at: Date.now() }
   if (out.row) {
-    flash.value = { row: out.row, at: Date.now() }
+    flashRow(out.row)
     scrollToRow(out.row)
   }
   play(out.sound, source)
@@ -330,7 +344,7 @@ function reviewScan(value, source) {
   const env = envNow()
   const cls = B.classifyScan(b, value, env)
   if (['double', 'add', 'conflict'].includes(cls.kind)) {
-    flash.value = { row: cls.row, at: Date.now() }
+    flashRow(cls.row)
     scrollToRow(cls.row, 'data-review-row')
     return feedback.ok()
   }
@@ -352,7 +366,7 @@ function addFromReview(value, source) {
   if (!out) return
   toast(out.text, out.tone === 'red' ? 'err' : out.tone === 'amber' ? 'warn' : 'ok')
   if (out.row) {
-    flash.value = { row: out.row, at: Date.now() }
+    flashRow(out.row)
     scrollToRow(out.row, 'data-review-row')
   }
   saveSoon()
@@ -395,7 +409,7 @@ async function runChecks({ all = false } = {}) {
   for (const e of events) {
     if (b.step === 'scan') {
       banner.value = { ...e, action: null, at: Date.now() }
-      if (e.row) flash.value = { row: e.row, at: Date.now() }
+      if (e.row) flashRow(e.row)
     } else toast(e.text, e.tone === 'red' ? 'err' : 'warn')
     play(e.sound, '')
   }
