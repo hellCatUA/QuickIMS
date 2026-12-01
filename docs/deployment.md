@@ -207,7 +207,8 @@ docker compose up -d
 
 `quickims.db-wal` and `quickims.db-shm` hold the latest changes of the database you are replacing
 (they stay in `./data` after QuickIMS stops). Left in place, SQLite would apply them to the restored
-database, and the restore would not take effect. The archive has no such files.
+database: the restore would not take effect, or the database would be damaged. The archive has no such
+files.
 
 Older `.tar.gz` backups unpack with `tar -xzf`. Files unpacked with `sudo` belong to root: the
 container gives everything in `./data` to `PUID:PGID` when it starts. Keep `data/secret_key`
@@ -237,8 +238,8 @@ it starts; there is nothing to run by hand. An older version cannot start on a d
 one has upgraded: its log ends with `Can't locate revision identified by '0002'` (or another number),
 and the container keeps restarting.
 
-To go back, put the data from before the update back and start the older version. Changes made since the
-update are lost; they stay in `data-after-update`.
+To go back, put the data from before the update back and start the older version. Changes made after the
+update do not come along; they stay in `data-after-update`.
 
 ```bash
 docker compose stop quickims
