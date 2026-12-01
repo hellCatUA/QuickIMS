@@ -374,10 +374,14 @@ async function save() {
         try {
           item = await post('/api/items', { ...payload(), ...names })
         } catch (e) {
-          // No connection, or the proxy answered 502/503 (QuickIMS is stopped or restarting): the request did not
-          // reach QuickIMS, so the item waits in the queue, as when the app knew it was offline. A 504 (the server
-          // did not answer in time) may have created it: that stays an error rather than risk a second item.
-          if (!e.offline || e.httpStatus === 504) throw e
+          // The proxy answered 502/503 itself (QuickIMS is stopped or restarting): the request did not reach QuickIMS,
+          // so the item waits in the queue, as when the app knew it was offline. A connection that broke, or a 504
+          // (no answer in time), may have reached QuickIMS and created the item before the answer was lost; the direct
+          // POST has no op id that would stop a queued copy from making a second item, so that stays an error.
+          if (!e.offline) throw e
+          if (e.httpStatus !== 502 && e.httpStatus !== 503) {
+            throw new Error(`${e.message}. The item may have been created - check the Items list before you create it again.`)
+          }
         }
       }
       if (!item) {

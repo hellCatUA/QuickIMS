@@ -82,7 +82,10 @@ get, e.g. `Automatic: AP-2236K0012345`. It follows the form as you fill it in.
   filled in when the item is saved.").
 - The server makes the final name when the item is saved, after its code, codes and fields are stored,
   so the saved name equals the preview.
-- **Offline**, the item is saved on this device and named when the queued change reaches the server.
+- **Offline** (also while QuickIMS restarts behind the proxy), the item is saved on this device and named
+  when the queued change reaches the server. When the connection breaks while an item is being created,
+  the form says so and keeps what you entered: the item may have been created, so look for it before you
+  create it again.
 - Items created by the CSV/Excel import are named by the rule too (without asked values).
 
 ## Renaming items
