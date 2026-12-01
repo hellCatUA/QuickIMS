@@ -1,0 +1,302 @@
+// End-to-end test of automatic names (design v2, F1) through the item type editor, the item form and the items list:
+//   1. Administration → Item types → Device → Auto-name → the quick setup "Prefix + serial number…" with "Ask when
+//      scanning" (question "Name prefix") → Use this → Save: the rule {{input.prefix|after:"-"}}{{ident.serial|required}}
+//      with the asked value "Name prefix", shown as chips and previewed with sample values - no {{…}} typed.
+//   2. Items → New → Device: the Name box reads "Automatic: <serial>" and, once the prefix LOT7 is entered,
+//      "Automatic: LOT7-<serial>"; Create → the item is named exactly as the preview said, its prefix LOT7 recorded.
+//   3. The next New item: the prefix box is empty (never filled in by itself) and the chip "Last: LOT7" fills it with
+//      one tap; that item is named LOT7-<its serial>.
+//   4. Edit an item named by hand → Auto-name → "New name: …" (a prefix entered for it) → Use it → Save: the name the
+//      server renders is stored, the prefix recorded and the change is in the item's history.
+//   5. Items → select three Devices named by hand and a Consumable → Auto-name: the dry run "Code · Now · New" lists
+//      the three with their new names, "Kept: 1 item (Consumable has no automatic name)"; a prefix entered there
+//      changes the dry run; "Rename 3 items" → "3 renamed", and the names are changed (the Consumable keeps its own).
+//
+//   BASE=http://127.0.0.1:8000 QUICKIMS_USER=admin PASS=correct-horse-1 SHOTS=/tmp/shots node e2e/naming.cjs
+//
+// It signs in with QUICKIMS_USER (default admin) / PASS (default correct-horse-1), like tour.cjs; it does not read $USER,
+// which shells set to your own login name. A fresh instance needs that account: run e2e/smoke.cjs on it first, or start
+// the server on a new data directory with ADMIN_USERNAME / ADMIN_PASSWORD (it then marks First Setup as complete itself,
+// as e2e/scanner.cjs does). The items it creates get new names and serial numbers on every run and stay; at the end it
+// puts the Device type's automatic name back, so it can run again on the same instance and the other E2E scripts find
+// the seeded rule ("Ubiquiti U6-Lite"). Fails on any JavaScript error.
+const { chromium } = require('playwright')
+const assert = require('node:assert/strict')
+const fs = require('fs')
+const path = require('path')
+
+const BASE = (process.env.BASE || 'http://127.0.0.1:8000').replace(/\/+$/, '')
+const USER = process.env.QUICKIMS_USER || 'admin'
+const PASS = process.env.PASS || 'correct-horse-1'
+const SHOTS = process.env.SHOTS || ''
+const RUN = Date.now().toString(36).toUpperCase() // makes this run's names and serial numbers unique
+const RULE = '{{input.prefix|after:"-"}}{{ident.serial|required}}'
+const SN1 = `SN-NM1-${RUN}`
+const SN2 = `SN-NM2-${RUN}`
+const SN_EDIT = `SN-NME-${RUN}`
+const BULK = `Bulk-${RUN}` // the names of the items Auto-name renames in bulk start with this
+
+const log = (...a) => console.log('•', ...a)
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const tid = (id) => `[data-testid="${id}"]`
+const norm = (t) => String(t || '').replace(/\s+/g, ' ').trim()
+const errors = []
+let current = null // the page of the running step (screenshot on failure)
+
+async function step(name, fn) {
+  const t0 = Date.now()
+  try {
+    await fn()
+  } catch (e) {
+    if (current) await shot(current, `FAIL-${name.replace(/[^a-z0-9]+/gi, '-').slice(0, 50)}`, true).catch(() => {})
+    e.message = `${name}: ${e.message}`
+    throw e
+  }
+  log(`${name} (${((Date.now() - t0) / 1000).toFixed(1)} s)`)
+}
+
+async function shot(page, name, fullPage = false) {
+  if (!SHOTS) return
+  fs.mkdirSync(SHOTS, { recursive: true })
+  await page.screenshot({ path: path.join(SHOTS, `naming-${name}.png`), fullPage })
+}
+
+function watch(page) {
+  page.on('pageerror', (e) => errors.push(`${page.url()}: ${e.message}`))
+  // 401: the app asks for the session before signing in
+  page.on('console', (m) => m.type() === 'error' && !/401|ERR_INTERNET/.test(m.text()) && errors.push(`${page.url()}: ${m.text()}`))
+}
+
+// ---- browser helpers -----------------------------------------------------------------------------------------------
+/** fetch() as the signed-in user, with the CSRF token -> {status, json}. */
+async function api(page, method, url, body) {
+  return page.evaluate(async ({ method, url, body }) => {
+    const me = await (await fetch('/api/me')).json()
+    const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': me.csrf_token }, body: body ? JSON.stringify(body) : undefined })
+    return { status: r.status, json: await r.json().catch(() => null) }
+  }, { method, url, body })
+}
+async function apiOk(page, method, url, body) {
+  const r = await api(page, method, url, body)
+  assert.ok(r.status < 300, `${method} ${url}: ${r.status} ${JSON.stringify(r.json)}`)
+  return r.json
+}
+async function waitFor(what, fn, timeout = 10000) {
+  const end = Date.now() + timeout
+  for (;;) {
+    if (await fn()) return
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`)
+    await sleep(100)
+  }
+}
+
+async function signIn(page) {
+  await page.goto(BASE + '/login?manual=1') // the local form also where single sign-on signs in automatically
+  await page.fill('#u', USER)
+  await page.fill('#p', PASS)
+  await page.click('button[type=submit]')
+  await page.waitForFunction(() => !location.pathname.startsWith('/login') || !!document.querySelector('[data-testid="login-local"] .error'), null, { timeout: 15000 }).catch(() => {})
+  const state = await page.evaluate(async () => ({
+    signedIn: (await fetch('/api/me')).ok,
+    status: await fetch('/api/setup/status').then((r) => r.json()).catch(() => null),
+  }))
+  if (!state.signedIn) {
+    if (state.status?.has_admin === false) throw new Error(`${BASE} has no administrator yet: run e2e/smoke.cjs on it first, or start the server with ADMIN_USERNAME and ADMIN_PASSWORD`)
+    throw new Error(`Sign-in as "${USER}" failed: set QUICKIMS_USER and PASS (the script does not read $USER)`)
+  }
+}
+
+// ---- the item form -----------------------------------------------------------------------------------------------------
+const placeholder = (page) => page.getAttribute(tid('name-input'), 'placeholder')
+/** The Name box reads `want` (its placeholder: the name the item will get) - the preview follows the form as it changes. */
+async function nameBoxReads(page, want) {
+  try {
+    await page.waitForFunction(([sel, w]) => document.querySelector(sel)?.getAttribute('placeholder') === w, [tid('name-input'), want], { timeout: 5000 })
+  } catch {
+    throw new Error(`the Name box reads "${await placeholder(page)}", expected "${want}"`)
+  }
+}
+async function newDeviceForm(page) {
+  await page.goto(BASE + '/items/new')
+  await page.waitForSelector(tid('name-field'))
+  await page.selectOption('form select >> nth=0', { label: 'Device' })
+  await page.waitForSelector(tid('name-input-prefix')) // the asked value of the Device's rule
+}
+/** Create the item of the form -> its detail (GET /api/items/{id}). */
+async function create(page) {
+  await page.click('button:has-text("Create")')
+  await page.waitForURL(/\/items\/\d+$/, { timeout: 15000 })
+  return apiOk(page, 'GET', `/api/items/${page.url().split('/').pop()}`)
+}
+
+;(async () => {
+  const browser = await chromium.launch()
+  const context = await browser.newContext({ viewport: { width: 1280, height: 860 }, deviceScaleFactor: 1 })
+  const page = await context.newPage()
+  page.setDefaultTimeout(15000)
+  watch(page)
+  current = page
+  const restore = [] // what to put back at the end, newest first
+
+  try {
+    await signIn(page)
+    log('signed in as', USER, '- this run:', RUN)
+    let device
+    let consumable
+
+    await step('setup: First Setup done; the Device and Consumable types', async () => {
+      await apiOk(page, 'POST', '/api/setup/complete') // a fresh instance started with ADMIN_USERNAME / ADMIN_PASSWORD
+      const types = await apiOk(page, 'GET', '/api/item-types')
+      device = types.find((t) => t.name === 'Device')
+      consumable = types.find((t) => t.name === 'Consumable')
+      assert.ok(device && consumable, 'the seeded Device and Consumable types')
+      assert.ok(device.fields.some((f) => f.key === 'serial' && f.type === 'code' && f.lookup), 'the Device has its Serial number field')
+      restore.unshift(() => api(page, 'PUT', `/api/item-types/${device.id}`, device))
+    })
+
+    // ---- 1. the quick setup ---------------------------------------------------------------------------------------------
+    await step('1. Item types → Device → Auto-name → "Prefix + serial number…" → Ask when scanning → Use this → Save', async () => {
+      await page.goto(BASE + '/settings/item-types')
+      await page.locator('.list-item', { has: page.locator('.title', { hasText: /^\s*Device\s*(archived)?\s*$/ }) }).locator('button').first().click()
+      await page.waitForSelector(tid('name-rule-card'))
+      assert.equal(await page.getAttribute(tid('name-rule-on'), 'aria-pressed'), 'true', 'the Device names its items')
+      await page.click(tid('quick-prefix'))
+      await page.waitForSelector(tid('prefix-setup'))
+      await page.check(`${tid('prefix-setup')} input[value=ask]`)
+      assert.equal(await page.inputValue('#px-question'), 'Name prefix', 'the question')
+      assert.equal(await page.inputValue('#px-sep'), '-', 'between prefix and serial number')
+      assert.equal(norm(await page.innerText(tid('prefix-example'))), 'Example: LOT7-SN123456789')
+      await shot(page, '1-prefix-setup')
+      await page.click(tid('prefix-use'))
+      await page.waitForSelector(tid('prefix-setup'), { state: 'detached' })
+      const parts = (await page.locator(`${tid('name-rule-card')} .tc-chip`).allInnerTexts()).map(norm)
+      assert.ok(parts.some((p) => p.includes('Name prefix')) && parts.some((p) => p.includes('Serial number')), `the parts: ${parts.join(' | ')}`)
+      assert.match(norm(await page.innerText(tid('composer-preview'))), /LOT7-SN123456789/, 'the preview with sample values')
+      const saved = page.waitForResponse((r) => new URL(r.url()).pathname === `/api/item-types/${device.id}` && r.request().method() === 'PUT')
+      await page.click('.modal-foot button:has-text("Save")')
+      assert.equal((await saved).status(), 200, 'Save')
+      await page.waitForSelector('.toast.ok:has-text("Saved")')
+      await shot(page, '1-card')
+      await page.click('.modal-foot button:has-text("Close")')
+      await page.waitForSelector(tid('name-rule-card'), { state: 'detached' })
+      const t = (await apiOk(page, 'GET', '/api/item-types')).find((x) => x.id === device.id)
+      assert.equal(t.name_template, RULE, 'the stored rule')
+      assert.deepEqual(t.naming, { inputs: [{ key: 'prefix', label: 'Name prefix' }] }, 'the asked value')
+    })
+
+    // ---- 2. New item: the preview follows the prefix; the saved name is the preview ---------------------------------------
+    let first
+    await step('2. New item: "Automatic: <serial>", the prefix LOT7 → "Automatic: LOT7-<serial>"; Create → named as the preview said', async () => {
+      await newDeviceForm(page)
+      assert.equal(await page.inputValue('#ni-prefix'), '', 'the prefix box starts empty')
+      assert.equal(await page.locator(tid('name-last-prefix')).count(), 0, 'no "Last:" chip on a browser that never used it')
+      await page.fill('#f-manufacturer', 'Ubiquiti')
+      await page.fill('#f-model', 'U6-Lite')
+      await page.fill('#f-serial', SN1)
+      await nameBoxReads(page, `Automatic: ${SN1}`)
+      await page.fill('#ni-prefix', 'LOT7')
+      await nameBoxReads(page, `Automatic: LOT7-${SN1}`)
+      assert.equal(await page.inputValue(tid('name-input')), '', 'the box itself stays empty (linked)')
+      assert.equal(norm(await page.locator(`${tid('name-field')} > span.help`).first().innerText()), 'Automatic – type to use your own name.')
+      await shot(page, '2-new-item', true)
+      const preview = (await placeholder(page)).replace(/^Automatic: /, '')
+      first = await create(page)
+      assert.equal(first.name, preview, 'the created item is named as the preview said')
+      assert.equal(first.name, `LOT7-${SN1}`)
+      assert.deepEqual(first.name_input, { prefix: 'LOT7' }, 'the prefix is recorded with the item')
+    })
+
+    // ---- 3. the next New item: empty, and "Last: LOT7" fills it ------------------------------------------------------------
+    await step('3. the next New item: the prefix box is empty; the chip "Last: LOT7" fills it; the item is LOT7-<serial>', async () => {
+      await newDeviceForm(page)
+      assert.equal(await page.inputValue('#ni-prefix'), '', 'never filled in by itself')
+      await page.waitForSelector(tid('name-last-prefix'))
+      assert.equal(norm(await page.textContent(tid('name-last-prefix'))), 'Last: LOT7')
+      await page.fill('#f-serial', SN2)
+      await nameBoxReads(page, `Automatic: ${SN2}`)
+      await shot(page, '3-last-chip', true)
+      await page.click(tid('name-last-prefix'))
+      assert.equal(await page.inputValue('#ni-prefix'), 'LOT7', 'one tap fills it')
+      await nameBoxReads(page, `Automatic: LOT7-${SN2}`)
+      const it = await create(page)
+      assert.equal(it.name, `LOT7-${SN2}`)
+    })
+
+    // ---- 4. Edit → Auto-name → Use it → Save ------------------------------------------------------------------------------
+    await step('4. Edit an item named by hand → Auto-name → "New name: …" with a prefix → Use it → Save: renamed, recorded, in the history', async () => {
+      const handNamed = await apiOk(page, 'POST', '/api/items', { item_type_id: device.id, name: `Hand-named ${RUN}`, attributes: { manufacturer: 'Ubiquiti', model: 'U6-Pro', serial: SN_EDIT } })
+      assert.equal(handNamed.name, `Hand-named ${RUN}`, 'a typed name wins over the rule')
+      await page.goto(`${BASE}/items/${handNamed.id}/edit`)
+      await page.waitForSelector(tid('name-field'))
+      await page.waitForFunction(([sel, v]) => document.querySelector(sel)?.value === v, [tid('name-input'), `Hand-named ${RUN}`])
+      await page.click(tid('auto-name'))
+      await page.waitForSelector(tid('auto-name-new'))
+      assert.match(norm(await page.innerText(tid('auto-name-new'))), new RegExp(`^New name: ${SN_EDIT}\\b`), 'the rule without a recorded prefix')
+      await page.fill('#ni-prefix', 'LOT9') // the asked value, offered while renaming
+      await waitFor('the new name with the prefix', async () => norm(await page.innerText(tid('auto-name-new'))).startsWith(`New name: LOT9-${SN_EDIT}`), 5000)
+      await shot(page, '4-edit-new-name', true)
+      await page.click(tid('auto-name-use'))
+      await page.waitForSelector(tid('auto-name-new'), { state: 'detached' })
+      assert.equal(await page.inputValue(tid('name-input')), `LOT9-${SN_EDIT}`, 'Use it puts the new name into the box')
+      const saved = page.waitForResponse((r) => new URL(r.url()).pathname === `/api/items/${handNamed.id}` && r.request().method() === 'PATCH')
+      await page.click('button[type=submit]:has-text("Save")')
+      assert.equal((await saved).status(), 200, 'Save')
+      await page.waitForURL(new RegExp(`/items/${handNamed.id}$`))
+      const it = await apiOk(page, 'GET', `/api/items/${handNamed.id}`)
+      assert.equal(it.name, `LOT9-${SN_EDIT}`, 'the name the server rendered')
+      assert.deepEqual(it.name_input, { prefix: 'LOT9' }, 'the prefix given for the rename is recorded')
+      const events = await apiOk(page, 'GET', `/api/history?entity_type=item&entity_id=${handNamed.id}`)
+      const renamed = events.find((e) => e.action === 'updated' && JSON.stringify(e.data || {}).includes(`LOT9-${SN_EDIT}`))
+      assert.ok(renamed, `the rename is in the history: ${JSON.stringify(events.map((e) => [e.action, e.summary]))}`)
+    })
+
+    // ---- 5. bulk Auto-name ------------------------------------------------------------------------------------------------
+    await step('5. Items → 3 Devices + a Consumable → Auto-name: the dry run, "Kept: 1 item", a prefix; Rename 3 items → "3 renamed"', async () => {
+      const ids = []
+      for (const n of [1, 2, 3]) {
+        ids.push((await apiOk(page, 'POST', '/api/items', { item_type_id: device.id, name: `${BULK} device ${n}`, attributes: { manufacturer: 'Ubiquiti', model: 'U6-Lite', serial: `SN-NMB${n}-${RUN}` } })).id)
+      }
+      const cable = await apiOk(page, 'POST', '/api/items', { item_type_id: consumable.id, name: `${BULK} cable`, quantity: 5, attributes: { part_number: `CAT6-NM-${RUN}` } })
+      await page.goto(`${BASE}/items?q=${encodeURIComponent(BULK)}`)
+      await page.waitForFunction(() => document.querySelectorAll('table tbody tr').length === 4, null, { timeout: 10000 })
+      await page.click('table thead input[type=checkbox]')
+      await page.waitForSelector('.selbar:has-text("4 selected")')
+      const bar = (await page.locator('.selbar .btn').allInnerTexts()).map(norm)
+      assert.equal(bar.indexOf('Auto-name'), bar.indexOf('Status') + 1, `Auto-name comes after Status: ${bar.join(' | ')}`)
+      await page.click(tid('bulk-auto-name'))
+      await page.waitForSelector('.modal:has-text("Auto-name 4 items")')
+      await page.waitForSelector(tid('auto-name-preview'))
+      assert.deepEqual((await page.locator(`${tid('auto-name-preview')} thead th`).allTextContents()).map(norm), ['Code', 'Now', 'New'])
+      // the rows as "<now> → <new>" (the codes are the server's), sorted
+      const dryRun = () => page.$$eval(`${tid('auto-name-preview')} tbody tr`, (trs) => trs.map((tr) => [...tr.cells].slice(1).map((c) => c.textContent.replace(/\s+/g, ' ').trim()).join(' → ')).sort())
+      const renames = (prefix) => [1, 2, 3].map((n) => `${BULK} device ${n} → ${prefix}SN-NMB${n}-${RUN}`).sort()
+      assert.deepEqual(await dryRun(), renames(''), 'the dry run: each item keeps its own (no) prefix')
+      assert.equal(norm(await page.innerText(tid('auto-name-kept'))), 'Kept: 1 item (Consumable has no automatic name)')
+      assert.equal(await page.getAttribute('#an-prefix', 'placeholder'), "Keep each item's own")
+      await page.fill('#an-prefix', 'LOT8')
+      await waitFor('the dry run with the prefix LOT8', async () => JSON.stringify(await dryRun()) === JSON.stringify(renames('LOT8-')), 8000)
+      await page.waitForFunction(() => {
+        const b = document.querySelector('[data-testid="auto-name-run"]')
+        return b && !b.disabled && b.textContent.replace(/\s+/g, ' ').trim() === 'Rename 3 items'
+      }, null, { timeout: 8000 })
+      await shot(page, '5-bulk')
+      await page.click(tid('auto-name-run'))
+      await page.waitForSelector('.toast.ok:has-text("3 renamed")')
+      await page.waitForSelector('.modal', { state: 'detached' })
+      for (const [i, id] of ids.entries()) assert.equal((await apiOk(page, 'GET', `/api/items/${id}`)).name, `LOT8-SN-NMB${i + 1}-${RUN}`, `device ${i + 1} renamed`)
+      assert.equal((await apiOk(page, 'GET', `/api/items/${cable.id}`)).name, `${BULK} cable`, 'the Consumable keeps its name')
+    })
+  } finally {
+    for (const undo of restore) await undo().catch(() => {})
+    await browser.close()
+  }
+
+  if (errors.length) {
+    console.log('JavaScript errors:\n  ' + errors.join('\n  '))
+    process.exit(1)
+  }
+  log('NAMING OK')
+})().catch((e) => {
+  console.error('NAMING FAILED:', e.message)
+  process.exit(1)
+})
