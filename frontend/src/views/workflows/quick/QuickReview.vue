@@ -32,7 +32,11 @@ const selected = ref(new Set())
 const picker = ref(null) // {kind, keys, value, typeId}
 const setField = ref(null) // {path, value}
 const types = computed(() => unitTypes(props.wf))
-const categories = computed(() => store.categories.map((c) => ({ id: c.id, path: categoryPath(c.id) })).sort((a, b) => a.path.localeCompare(b.path)))
+// The table's category select is narrow: its options name the category first, then where it sits ("Wi-Fi (Network)"), so
+// the cut-off text still tells two sub-categories apart; the list stays sorted by path and the full path is the title.
+const categories = computed(() => store.categories
+  .map((c) => ({ id: c.id, path: categoryPath(c.id), label: c.parent_id ? `${c.name} (${categoryPath(c.parent_id)})` : c.name }))
+  .sort((a, b) => a.path.localeCompare(b.path)))
 
 const WIDE = '(min-width: 960px)'
 const media = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(WIDE) : null
@@ -194,9 +198,9 @@ function onConfirm() {
                 </select>
               </td>
               <td>
-                <select :value="r.category_id ?? ''" :aria-label="`Category of #${r.n}`" @change="inline(r, 'category', $event.target.value)">
+                <select :value="r.category_id ?? ''" :aria-label="`Category of #${r.n}`" :title="r.category_id ? categoryPath(r.category_id) : 'Type default'" @change="inline(r, 'category', $event.target.value)">
                   <option value="">Type default</option>
-                  <option v-for="c in categories" :key="c.id" :value="c.id">{{ c.path }}</option>
+                  <option v-for="c in categories" :key="c.id" :value="c.id">{{ c.label }}</option>
                 </select>
               </td>
               <td>
