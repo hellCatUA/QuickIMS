@@ -585,7 +585,8 @@ async function printNow(page, printerName) {
 
     // ---- 10. the RMA workflow prints the RMA label by itself ---------------------------------------------------------------
     const tracking = UPS
-    const rmaNumber = `R-${RUN.slice(-4)}` // short like a vendor's RMA number: it fits its line on the label
+    // short, digits only: the RMA template's line holds "RMA " and about 6 characters at 7 pt ("RMA R-4711")
+    const rmaNumber = `R-${String(Date.now() % 10000).padStart(4, '0')}`
     const fault = `No power ${RUN.slice(-4)}`
     let printsAfter = false // the workflow editor offers "Print label after the change" (and the runner prints)
     await step('10. Administration → Workflows → RMA: "Print label after the change" = Automatically, template Automatic (where the editor has it)', async () => {
