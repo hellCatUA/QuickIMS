@@ -538,12 +538,15 @@ async function labelAlone(page, printerId, itemId) {
       assert.ok(item, `${E3} was created`)
       assert.equal(item.item.name, `AP-${E3}`)
 
-      // no connection at all: this device's copy of the index knows the new serial (from the receive result)
+      // no connection at all: on the Scan page the COM scanner's scan is looked up on this device, whose copy of the
+      // code index learned the new serial number from the receive result
       await context.setOffline(true)
       try {
-        await page.fill('.topbar .search input', E3)
-        await page.press('.topbar .search input', 'Enter')
-        await page.waitForSelector(`a[href="/items/${item.id}"]`, { timeout: 10000 })
+        await page.click('nav.sidebar a[href="/scan"]')
+        await page.waitForURL(BASE + '/scan')
+        await scan(page, E3)
+        await page.waitForSelector(`main a.list-item[href="/items/${item.id}"]`, { timeout: 10000 })
+        await waitText(page, 'main', /offline lookup/)
       } finally {
         await context.setOffline(false)
         await page.evaluate(() => window.dispatchEvent(new Event('online')))
@@ -665,25 +668,35 @@ async function labelAlone(page, printerId, itemId) {
       }
       await page.click(tid('quick-review'))
       await waitText(page, tid('quick-check'), /Checked with QuickIMS \d/)
-      // the server applies the operations, but its answer never reaches this page: it reloads first
+      // the server applies the operations, but its answer never reaches this page: it reloads first. The route stays
+      // until the end (removing it would let the held request through to the old page); the page after the reload
+      // sends the same operations again, and those go through.
+      let calls = 0
       const lost = async (route) => {
+        if (calls++) return route.continue()
         const res = await route.fetch()
-        await sleep(6000)
+        await sleep(8000)
         await route.fulfill({ response: res }).catch(() => {})
       }
       await page.route('**/api/ops', lost)
       const mark = fake.seq
       await page.click(tid('quick-confirm'))
       await waitFor('the server to create both devices', async () => (await itemsBy(page, E5)).length === 1 && (await itemsBy(page, E6)).length === 1, 15000)
-      await page.unroute('**/api/ops', lost)
       await page.reload()
       await page.waitForSelector(tid('quick-resume'))
       assert.match(await page.innerText(tid('quick-resume')), /A batch from .* is not finished \(2 devices\)\./)
+      const prints = printBodies.length
       await page.click(tid('quick-continue'))
       await waitText(page, tid('quick-results-line'), /^2 created$/, 30000)
+      assert.ok(calls >= 2, 'the operations were sent again after the reload')
       for (const v of [E5, E6]) assert.equal((await itemsBy(page, v)).length, 1, `${v} exists once`)
       const job = await fake.onePrint(mark, 'the labels after the reload', 30000)
       checkLabels(job, { count: 2, rows: 160, window: [160, 415], what: 'the labels after the reload' })
+      const sent = printBodies.slice(prints)
+      assert.equal(sent.length, 1, 'one print request')
+      const ids = await Promise.all([E5, E6].map(async (v) => (await itemsBy(page, v))[0].id))
+      assert.deepEqual(sent[0].targets, ids.map((id) => ({ type: 'item', id })), 'in scan order')
+      await page.unroute('**/api/ops', lost)
       await page.click(tid('quick-done'))
       await page.waitForURL(BASE + '/workflows')
     })
