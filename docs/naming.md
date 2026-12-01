@@ -143,4 +143,5 @@ only as text.
   and runs of spaces become one space.
 - Types without a rule keep naming items after the type.
 
-See also: [Labels and printers](printing.md) (the same fields on labels), [Scanners](scanners.md).
+See also: [Receiving](receiving.md) (asked values in One by one and Quick scan, names in the review),
+[Labels and printers](printing.md) (the same fields on labels), [Scanners](scanners.md).

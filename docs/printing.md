@@ -479,7 +479,8 @@ dimensions.
 Labels → *Pre-printed QR labels*: print a stack of labels with new codes (prefix and numbering
 taken from an item or location type) on any printer above. The codes are reserved. Stick one on the
 item or box and scan it while receiving (or on the *Scan* page → *New item / New location with this
-code*).
+code*). In Receive, pair them *One by one*: *Quick scan* makes new codes and prints the labels of the
+whole batch after *Confirm*, in scan order (see [Receiving](receiving.md#4-confirm-and-labels)).
 
 ## Sources
 

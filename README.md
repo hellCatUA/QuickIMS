@@ -32,6 +32,17 @@ shown inside Nextcloud.
 - **Workflows** (configurable buttons): Receive, Install, RMA, Ship, Move, Check out/in, Audit
   (what is missing / what does not belong here), Consume. Each can ask extra questions (RMA number,
   tracking number…) and store answers as fields, searchable codes or history notes.
+- **Quick scan in Receive**: scan a parcel's tracking label, the shelf and then every device's serial
+  number without touching the screen, review the list (a category, type or status per device or for
+  many at once) and confirm; the items are created and their labels print in scan order. Repeats,
+  devices already in QuickIMS and duplicates from another phone are caught.
+- **Scan rules** read device labels: the serial number after `S/N`, the MAC address, the part number,
+  GS1 codes, QR codes with several named values - set up with buttons from a scanned sample label.
+- **Automatic names** per item type, set up with buttons: e.g. the category's short name and the
+  serial number (`AP-2236K0012345`), a fixed prefix, a field, or a value asked when scanning (a lot
+  number). *Auto-name* renames one item or many selected items, showing the new names first.
+- **"Already scanned"**: scanning the same device twice in one session plays its own sound (on the
+  computer, or as beeps on the 1960g) and adds nothing twice.
 - **Free mode**: scan anything, see each code once with a counter, known/new, type, category,
   status and location; export CSV or act on the list (move, status, labels, audit).
 - **Offline queue**: workflow actions are stored on the device when the server is unreachable and
@@ -42,7 +53,8 @@ shown inside Nextcloud.
   printers (40 mm roll) get ESC/POS images with a calibrated position and a cut after each label -
   over the network, USB on the server or USB on your computer (BIXOLON Web Print SDK); ZPL label
   printers get ZPL over TCP 9100 (BIXOLON BPL-Z emulation); other printers print a PDF sized to the
-  label. Pre-printed blank labels reserve their codes.
+  label. Pre-printed blank labels reserve their codes. A status (e.g. RMA) or a category can have its
+  own label template.
 - **Import / export:** CSV or XLSX import with column mapping and a test run; CSV export;
   one-click backup (database + files).
 - **Single sign-on** with Nextcloud (OIDC app or built-in OAuth2) or any OIDC provider, roles from
@@ -76,6 +88,8 @@ Administration → Backup.
 - [Deployment: Docker, Nginx Proxy Manager, Tailscale](docs/deployment.md)
 - [Nextcloud: sign-in and showing QuickIMS inside Nextcloud](docs/nextcloud.md)
 - [Scanners: keyboard mode vs. COM port, the Honeywell 1960g in USB Serial mode, camera](docs/scanners.md)
+- [Receiving: One by one, Quick scan, scan rules](docs/receiving.md)
+- [Automatic names: rules per item type, prefixes, values asked when scanning, Auto-name](docs/naming.md)
 - [Labels and printers: BIXOLON SRP-S300 (ESC/POS), ZPL label printers, PDF](docs/printing.md)
 
 ## Development
@@ -155,6 +169,43 @@ against the same test vectors as the server's (`backend/tests/data/template_case
 node scripts/test-fields.mjs
 ```
 
+Automatic names in the browser (the name preview, values asked when scanning and the "Last:" chip, the
+Name field's states, the name-mode vectors shared with the server) and the Escape order of sheets
+opened over dialogs:
+
+```bash
+node scripts/test-naming.mjs
+```
+
+Printing from the browser (`printLabels()` against a fake server and a fake Web Print SDK: the
+fallback template, labels left out of a job with `skip_errors`):
+
+```bash
+node scripts/test-printing.mjs
+```
+
+Scan rules (every way a rule finds, checks and cleans up a value), what scanned values become (fields,
+codes, the identity values that count as repeats) and the joining of multi-line COM scans:
+
+```bash
+node scripts/test-scanrules.mjs
+```
+
+Scanning sessions and the "Already scanned" sound: the computer tones, the scanner beeps and the queue
+that keeps beep patterns apart:
+
+```bash
+node scripts/test-scansession.mjs
+```
+
+Quick scan in Receive: the operation queue (the caller's operation ids, discarded operations), the
+offline index (reserved codes, codes learned from receive results), `lookupMany()`, the batch logic
+(scan classification, devices, Undo, review, the receive operations, resuming) and printing in chunks:
+
+```bash
+node scripts/test-quickbatch.mjs
+```
+
 Database changes: edit `backend/app/models.py`, then
 `alembic -c alembic.ini revision --autogenerate -m "…"` in `backend/`. Migrations run at start-up.
 Add columns with plain `op.add_column` (nullable or with a server default) and no database foreign key;
@@ -209,6 +260,10 @@ BASE=http://127.0.0.1:8000 QUICKIMS_USER=admin PASS=correct-horse-1 node e2e/sca
 BASE=http://127.0.0.1:8000 QUICKIMS_USER=admin PASS=correct-horse-1 node e2e/proxy-down.cjs
 ```
 
+```bash
+BASE=http://127.0.0.1:8000 QUICKIMS_USER=admin PASS=correct-horse-1 PRINTER_PORT=8896 node e2e/quick-receive.cjs
+```
+
 - `tour.cjs` opens every page and runs Receive, Audit, Consume and a CSV import. It names what it adds
   (a location, items, an unreachable printer, which it deletes again) anew on every run, so it can run
   again on the same instance.
@@ -229,6 +284,21 @@ BASE=http://127.0.0.1:8000 QUICKIMS_USER=admin PASS=correct-horse-1 node e2e/pro
   `inv.test` to a `BASE` on 127.0.0.1, `fixes` texts and controls checked against the User Guide),
   `VARIANT=0` skips the second run with the other reply framing, `SIM_OPTS='{"chunkSize":1}'` passes
   simulator options.
+- `quick-receive.cjs` runs Quick scan in Receive from setup to printed labels with COM scans from the
+  simulated 1960g (its beeps counted) and a fake SRP-S300 on `PRINTER_HOST:PRINTER_PORT` (default
+  127.0.0.1:8896, on the machine that runs the server) that decodes every label: repeats, a device
+  already in QuickIMS, a reload, the review, Confirm with labels in scan order, offline and back, two
+  browsers confirming the same serial number, a phone, and a reload while saving. It names what it adds
+  anew on every run and puts back the settings it changes, so it can run again on the same instance;
+  `SIM_OPTS` as for `scanner.cjs`, `COLOR_SCHEME=dark` for the dark theme, `SHOTS=<folder>` for
+  screenshots.
+
+The fake SRP-S300 that `quick-receive.cjs` uses (`e2e/fake-srp.cjs`) tests itself when run alone (it
+listens on `PRINTER_PORT`, default 8891):
+
+```bash
+PRINTER_PORT=8896 node e2e/fake-srp.cjs
+```
 
 Sign-in and First Setup paths that must not be a dead end (an administrator that already exists,
 Sign out with "Sign in automatically", the local account during automatic sign-in), on another
