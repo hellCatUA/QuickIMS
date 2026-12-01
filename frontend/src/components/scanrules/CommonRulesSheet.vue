@@ -6,14 +6,15 @@
 import { computed, ref } from 'vue'
 import PopSheet from '@/components/fields/PopSheet.vue'
 import { post } from '@/lib/api'
-import { COMMON_RULES } from '@/lib/scan/rules'
+import { COMMON_RULES, sameRule } from '@/lib/scan/rules'
 import { store } from '@/lib/store'
 import { toast, toastError } from '@/lib/ui'
 
 const emit = defineEmits(['close', 'added'])
 const ticked = ref(new Set())
 const busy = ref(false)
-const have = computed(() => new Set(store.scanRules.map((r) => r.name)))
+// the common rules the list has already: by what they do, not by name (the rule editor suggests the same names)
+const have = computed(() => new Set(COMMON_RULES.filter((c) => store.scanRules.some((r) => sameRule(r, c.rule))).map((c) => c.id)))
 const n = computed(() => ticked.value.size)
 
 function toggle(id) {
@@ -50,7 +51,7 @@ async function add() {
         <span class="cr-text">
           <span class="cr-label">{{ c.label }}</span>
           <span v-if="c.help" class="small muted">{{ c.help }}</span>
-          <span v-if="have.has(c.rule.name)" class="small muted">In the list already</span>
+          <span v-if="have.has(c.id)" class="small muted">In the list already</span>
         </span>
       </label>
     </div>

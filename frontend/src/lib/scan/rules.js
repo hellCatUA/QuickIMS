@@ -357,6 +357,26 @@ export function sampleSources(prepared) {
 }
 
 // ---- common rules and suggestions ------------------------------------------------------------------
+/** JSON with the keys of every object sorted, so two equal values give the same text whatever their key order. */
+const canonical = (v) => JSON.stringify(v, (_, x) => (x && typeof x === 'object' && !Array.isArray(x)
+  ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]]))
+  : x))
+/** What a rule does, without its name and switch: its values (texts of "Text after" in any order and case) and types. */
+function ruleKey(rule) {
+  const outputs = (Array.isArray(rule?.outputs) ? rule.outputs : []).map((o) => {
+    const n = normalizeOutput(o)
+    const texts = (Array.isArray(n.from.texts) ? n.from.texts : []).map((t) => String(t ?? '').trim().toLowerCase()).sort()
+    return { ...n, from: { ...n.from, texts } }
+  })
+  const types = (Array.isArray(rule?.type_ids) ? rule.type_ids : []).map(Number).sort((a, b) => a - b)
+  return canonical({ outputs, types })
+}
+/** Two rules do the same: the same values from the same places, with the same checks and clean-up, for the same types
+ *  (their names and On/Off do not count). "Add common rules" marks a common rule that is in the list already. */
+export function sameRule(a, b) {
+  return ruleKey(a) === ruleKey(b)
+}
+
 const out = (ref, from, { check = {}, clean = {}, optional = false } = {}) => normalizeOutput({ ref, from, check, clean, optional })
 const ruleOf = (name, outputs) => ({ name, enabled: true, type_ids: [], outputs })
 

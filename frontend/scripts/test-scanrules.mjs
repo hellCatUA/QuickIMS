@@ -578,6 +578,29 @@ test('sampleSources(): the places of a sample a value can come from, each ready 
   assert.deepEqual(R.sampleSources(''), [])
 })
 
+test('sameRule: rules that do the same, whatever their names; a hand-made rule named like a common one is not it', () => {
+  const sn = common('sn-after')
+  // as the server stores it: every key filled, in its own key order, another name, switched off
+  const stored = {
+    id: 9, name: 'Serials', enabled: false, sort_order: 3, type_ids: [],
+    outputs: [{
+      optional: false, ref: 'ident.serial',
+      clean: { mac: '', nosep: false, upper: false, nospace: true },
+      check: { max: 0, min: 0, text: '', kind: 'any' },
+      from: { case: false, pattern: '', sep: 'auto', index: 1, key: '', ai: '', stop: 'end', texts: ['serial', 'S/N', 'sn'], kind: 'after' },
+    }],
+  }
+  assert.ok(R.sameRule(stored, sn), 'the same values, texts in another order and case')
+  // the rule editor names a hand-made "Text after S/N" rule like the common rule, but it reads only "S/N"
+  const handMade = { name: sn.name, enabled: true, type_ids: [], outputs: [{ ref: 'ident.serial', from: { kind: 'after', texts: ['S/N'] } }] }
+  assert.equal(handMade.name, sn.name)
+  assert.ok(!R.sameRule(handMade, sn), 'same name, other texts: not the same rule')
+  assert.ok(!R.sameRule({ ...stored, type_ids: [2] }, sn), 'only for one type: not the same rule')
+  assert.ok(!R.sameRule({ ...stored, outputs: [{ ...stored.outputs[0], optional: true }] }, sn), 'an optional value: not the same rule')
+  assert.ok(R.sameRule(common('named'), JSON.parse(JSON.stringify(common('named')))))
+  assert.ok(!R.sameRule(common('mac-after'), common('mac-bare')))
+})
+
 // ---- run ------------------------------------------------------------------------------------------
 let failed = 0
 const started = Date.now()
