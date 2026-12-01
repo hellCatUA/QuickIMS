@@ -20,8 +20,8 @@ import { describe, SAMPLES, sourcesFor } from '@/lib/fields/catalog'
 import { itemContext, locationContext, sampleContext, storeLookups } from '@/lib/fields/context'
 import { refsOf } from '@/lib/fields/template'
 import {
-  changeKey, createHistory, duplicateElement, elementBox, elementName, newElement, outsideWarning, round3, sameBox, snapshotOf, SNAPS,
-  stripElements,
+  changeKey, createHistory, duplicateElement, elementBox, elementName, isShrinkNote, newElement, outsideWarning, round3, sameBox,
+  snapshotOf, SNAPS, stripElements,
 } from '@/lib/labels/geom'
 import { resolveOne } from '@/lib/lookup'
 import { isEscpos, rollLayout } from '@/lib/printing'
@@ -146,9 +146,11 @@ function entryOf(i) {
   const outside = W.value && H.value ? outsideWarning(box, W.value, H.value) : ''
   return outside ? { warnings: [outside], error: null } : null
 }
+// A text that shrank to fit and prints whole (down to its "Shrink long text down to" size) is a note in the inspector,
+// not a problem marked in red: a fresh preset previewed with Sample data shrinks its long sample name.
 const warned = computed(() => els.value.map((_, i) => {
   const e = entryOf(i)
-  return !!(e && (e.error || e.warnings?.length))
+  return !!(e && (e.error || (e.warnings || []).some((w) => !isShrinkNote(e, w))))
 }))
 
 function setElement(i, el, { commit = true } = {}) {

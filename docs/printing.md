@@ -87,10 +87,11 @@ dot). Each element has a box over the drawing.
   - barcode (Code 128): the content and its box; line and box: thickness, *Filled* for boxes;
   - *Duplicate*, *Forward* and *Back* (which element is drawn on top), *Delete*.
 - **Warnings**: after each change QuickIMS checks every element and marks problems in red on the label,
-  on the element's chip and in the inspector: *Text is cut off*, *Text shrunk to 6.5 pt*, *Outside the
-  label - 1.5 mm past the right edge*, *QR code too small for 23 characters - make it bigger*, *QR code
-  modules are 1 dot wide …*, *Bars are 1 dot wide and may not scan - make it wider or use a QR code*,
-  *Cannot encode … as Code 128*. Fix them before printing.
+  on the element's chip and in the inspector: *Text is cut off*, *Outside the label - 1.5 mm past the
+  right edge*, *QR code too small for 23 characters - make it bigger*, *QR code modules are 1 dot wide …*,
+  *Bars are 1 dot wide and may not scan - make it wider or use a QR code*, *Cannot encode … as Code 128*.
+  Fix them before printing. A text that shrinks to fit - down to its *Shrink long text down to* size -
+  prints whole: the inspector only notes it (*Text shrunk to 6.5 pt to fit - it prints whole*).
 - **Preview with**: *Sample data* fills every field the template uses (code fields `SN123456789`, MAC
   fields `78:45:58:AA:BB:CC`, other fields their default or their name), or *Item…* (*Location…* for
   location templates): scan or type an item's code (the box has a camera button), or search by name. While

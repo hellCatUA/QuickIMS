@@ -66,6 +66,10 @@ export function elementBox(el, W, H) {
 /** Two boxes are the same (within 1 µm). */
 export const sameBox = (a, b) => !!a && !!b && ['x', 'y', 'w', 'h'].every((k) => Math.abs((a[k] ?? 0) - (b[k] ?? 0)) < 0.0015)
 
+/** The layout check's "Text shrunk to 6.4 pt" for a text that shrank to fit and prints whole (down to its "Shrink long
+ * text down to" size): a note, not a problem. With "Text is cut off" it stays a warning. */
+export const isShrinkNote = (entry, warning) => !!entry?.shrunk && !entry?.cut && /^Text shrunk to /.test(String(warning || ''))
+
 /** "Outside the label – 1.5 mm past the right edge" for a box that leaves the label, else ''. */
 export function outsideWarning(box, W, H) {
   const past = [['left', -box.x], ['top', -box.y], ['right', box.x + box.w - W], ['bottom', box.y + box.h - H]]

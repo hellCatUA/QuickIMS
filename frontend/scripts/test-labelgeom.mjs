@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict'
 import {
   changeKey, clampStart, createHistory, duplicateElement, elementBox, elementName, fieldElement, fieldToken, freeSpot,
-  guideLines, handlesOf, HISTORY_LIMIT, moveElement, newElement, nudgeElement, nudgeStep, outsideWarning, qrSizeFor,
+  guideLines, handlesOf, HISTORY_LIMIT, isShrinkNote, moveElement, newElement, nudgeElement, nudgeStep, outsideWarning, qrSizeFor,
   resizeElement, round3, sameBox, snapAxis, snapEdge, snapshotOf, snapStep, snapToGrid, stripElements,
 } from '../src/lib/labels/geom.js'
 
@@ -364,6 +364,17 @@ test('chip names by content', () => {
   assert.equal(elementName({ type: 'text', text: '{{f.unknown}}' }, describe), 'f.unknown', 'an unknown path shows itself')
   assert.equal(elementName({ type: 'line' }), 'Line')
   assert.equal(elementName({ type: 'rect' }), 'Box')
+})
+
+test('a text that shrank to fit and prints whole is a note, not a warning', () => {
+  const shrunk = { type: 'text', shrunk: true, cut: false, font_pt: 6.4, warnings: ['Text shrunk to 6.4 pt'] }
+  assert.equal(isShrinkNote(shrunk, 'Text shrunk to 6.4 pt'), true)
+  const cut = { ...shrunk, cut: true, font_pt: 6, warnings: ['Text shrunk to 6 pt', 'Text is cut off'] }
+  assert.equal(isShrinkNote(cut, 'Text shrunk to 6 pt'), false, 'cut off: the shrink stays a warning')
+  assert.equal(isShrinkNote(cut, 'Text is cut off'), false)
+  assert.equal(isShrinkNote(shrunk, 'Outside the label - 1 mm past the right edge'), false, 'other warnings stay warnings')
+  assert.equal(isShrinkNote({ ...shrunk, shrunk: false }, 'Text shrunk to 6.4 pt'), false)
+  assert.equal(isShrinkNote(null, 'Text shrunk to 6.4 pt'), false)
 })
 
 console.log(`labelgeom: ${passed} passed, ${failed} failed`)

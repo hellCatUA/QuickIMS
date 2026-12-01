@@ -9,7 +9,7 @@ import Icon from '@/components/Icon.vue'
 import FieldPicker from '@/components/fields/FieldPicker.vue'
 import TemplateComposer from '@/components/fields/TemplateComposer.vue'
 import { check, parse } from '@/lib/fields/template'
-import { elementBox, fieldToken, num, round3 } from '@/lib/labels/geom'
+import { elementBox, fieldToken, isShrinkNote, num, round3 } from '@/lib/labels/geom'
 
 const props = defineProps({
   element: { type: Object, required: true },
@@ -87,7 +87,11 @@ function pickContent(path) {
 const notes = computed(() => {
   const e = props.entry
   if (!e) return []
-  return [...(e.error ? [{ text: e.error, error: true }] : []), ...(e.warnings || []).map((text) => ({ text, error: false }))]
+  // a text that shrank to fit and prints whole is a muted note; everything else is a problem to fix
+  return [
+    ...(e.error ? [{ text: e.error, kind: 'error' }] : []),
+    ...(e.warnings || []).map((text) => (isShrinkNote(e, text) ? { text: `${text} to fit - it prints whole`, kind: 'info' } : { text, kind: 'warn' })),
+  ]
 })
 </script>
 
@@ -99,7 +103,7 @@ const notes = computed(() => {
       <span class="muted small">{{ TITLES[kind] }}</span>
     </div>
     <ul v-if="notes.length" class="ei-notes" data-testid="inspector-warnings">
-      <li v-for="(n, i) in notes" :key="i" :class="n.error ? 'error' : 'warn'"><Icon name="alert-outline" size="sm" /> {{ n.text }}</li>
+      <li v-for="(n, i) in notes" :key="i" :class="n.kind"><Icon :name="n.kind === 'info' ? 'information-outline' : 'alert-outline'" size="sm" /> {{ n.text }}</li>
     </ul>
 
     <!-- text -->
@@ -231,6 +235,7 @@ const notes = computed(() => {
 .ei-notes li { display: flex; gap: 0.35rem; align-items: flex-start; font-size: 0.85rem; padding: 0.35rem 0.5rem; border-radius: var(--radius-sm); }
 .ei-notes li.error { background: var(--danger-soft); color: var(--danger); }
 .ei-notes li.warn { background: var(--warning-soft); color: var(--warning); }
+.ei-notes li.info { background: var(--bg-sunken); color: var(--text-muted); }
 .ei-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 0.75rem; }
 .ei-wide { grid-column: 1 / -1; }
 .ei-check-field { justify-content: flex-end; }
