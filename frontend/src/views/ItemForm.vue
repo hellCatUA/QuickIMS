@@ -5,8 +5,8 @@
 // name. Edit item: Auto-name → Use it renames from the rule on Save.
 // Scans (design F2 "One by one", F3a, F5), in this order: a scan while one of the form's scan fields has focus goes into
 // that field (COM scans too); a scan rule that fits fills its fields (never over a filled one); else the highlighted
-// field takes it - the QuickIMS label first for a new item, except that with known reserved codes (online) a plain
-// serial number goes to the first empty code field. A value already in another code field of this form is not
+// field takes it - the QuickIMS label first for a new item, except that with known reserved codes (online, or offline
+// once this device's code index has their list) a plain serial number goes to the first empty code field. A value already in another code field of this form is not
 // filled again: the "Already scanned" sound and "Already in this form: …". Values are stored without AIM ids and
 // control characters. Lines of one multi-line code from the COM scanner are joined (lib/scanner/burst.js).
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
@@ -21,6 +21,7 @@ import { normalizeIdentifier } from '@/lib/codes'
 import { KIND_LABELS } from '@/lib/fields/catalog'
 import { cleanInputs, formIdentifiers, nameRequest, rememberInputs } from '@/lib/fields/naming'
 import { lookupCode } from '@/lib/lookup'
+import { codeIndex } from '@/lib/offline/codeindex'
 import { submitOp } from '@/lib/offline/queue'
 import { printLabels, printsDirectly, toastPrintError } from '@/lib/printing'
 import { materialize } from '@/lib/scan/materialize'
@@ -172,22 +173,22 @@ const isCodeSlot = (key) => key === '__code' || key.startsWith('x:') || (key.sta
 /** The highlighted field: what a scan goes into when no field has focus and no scan rule fits it. */
 const armedKey = computed(() => {
   const empty = fields.value.find((f) => f.type === 'code' && !hasValue(form.attributes[f.key]))?.key || ''
-  if (!editing.value && !form.code) return net.online && empty ? empty : '__code'
+  if (!editing.value && !form.code) return (net.online || codeIndex.reservedKnown) && empty ? empty : '__code'
   return empty
 })
 
 /**
  * Whether the QuickIMS label slot should take this scan: reserved pre-printed codes are known online (the lookup
- * says), so a plain serial number goes on to the code fields; offline the routing is as before (the slot takes it).
+ * says) and offline when this device's code index has their list (lookupCode() answers from it), so a plain serial
+ * number goes on to the code fields; when they are not known the routing is as before (the slot takes it).
  * -> {take, code}
  */
 async function labelSlotTakes(text) {
   const prefix = String(type.value?.code_prefix || '').trim()
   if (prefix && text.toUpperCase().startsWith(prefix.toUpperCase())) return { take: true, code: text }
-  if (!net.online) return { take: true, code: text }
   try {
     const res = await lookupCode(text)
-    if (!res || res.offline) return { take: true, code: text }
+    if (!res || (res.offline && !res.reserved_known)) return { take: true, code: text }
     return res.reserved_code ? { take: true, code: res.internal_candidate || text } : { take: false }
   } catch {
     return { take: true, code: text }
