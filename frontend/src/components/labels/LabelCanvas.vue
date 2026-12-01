@@ -186,6 +186,9 @@ const DRAG_PX = { mouse: 3, pen: 5, touch: 8 }
 // An axis follows the pointer (with its grid and guides) once the pointer has moved this far along it in this drag;
 // until then it keeps its value, so a drag to the side does not also snap the element up or down onto a guide
 const AXIS_PX = { mouse: 6, pen: 8, touch: 12 }
+// ... or this far, when the drag goes clearly along that axis (at least twice as far as along the other): a finger can
+// then move an element by about 1 mm (10 px on a phone) straight up, down or to the side in one drag
+const MAIN_AXIS_PX = { mouse: 6, pen: 8, touch: 8 }
 function focusCanvas() {
   labelEl.value?.focus({ preventScroll: true })
 }
@@ -195,7 +198,7 @@ function begin(e, d) {
   drag.value = {
     ...d, pointerId: e.pointerId, sx: e.clientX, sy: e.clientY, origin: JSON.parse(JSON.stringify(el)), current: null,
     moved: false, guides: { x: null, y: null }, touch: e.pointerType === 'touch', slop: DRAG_PX[e.pointerType] ?? 4,
-    axisPx: AXIS_PX[e.pointerType] ?? 8, free: { x: false, y: false },
+    axisPx: AXIS_PX[e.pointerType] ?? 8, mainPx: MAIN_AXIS_PX[e.pointerType] ?? 8, free: { x: false, y: false },
   }
   try {
     e.currentTarget?.setPointerCapture?.(e.pointerId)
@@ -233,8 +236,10 @@ function onMove(e) {
   const dy = e.clientY - d.sy
   if (!d.moved && Math.hypot(dx, dy) < d.slop) return
   d.moved = true
-  if (Math.abs(dx) >= d.axisPx) d.free.x = true
-  if (Math.abs(dy) >= d.axisPx) d.free.y = true
+  const ax = Math.abs(dx)
+  const ay = Math.abs(dy)
+  if (ax >= d.axisPx || (ax >= d.mainPx && ax >= 2 * ay)) d.free.x = true
+  if (ay >= d.axisPx || (ay >= d.mainPx && ay >= 2 * ax)) d.free.y = true
   const opts = {
     W: W.value, H: H.value, elements: props.template.elements, index: d.index,
     step: snapStep(props.snap, props.dpi), tol: d.touch ? GUIDE_TOUCH_MM : GUIDE_MM, hold: { x: !d.free.x, y: !d.free.y },
