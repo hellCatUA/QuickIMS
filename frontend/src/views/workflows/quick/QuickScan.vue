@@ -184,7 +184,13 @@ function onEnter(value) {
 .qrow-auto { margin-left: 0.35rem; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; }
 .qrow-state { display: flex; flex-direction: column; align-items: flex-end; gap: 0.2rem; flex-shrink: 0; }
 .qs-divider { display: flex; align-items: center; gap: 0.35rem; font-size: 0.8rem; font-weight: 700; color: var(--text-muted); padding: 0.15rem 0.2rem; }
-.qs-bar { grid-area: bar; }
+/* the bottom bar in the page's own colors (the inverted .selbar turns light gray in dark mode), its main button in the
+   accent color */
+.qs-bar { grid-area: bar; background: var(--bg-elev); color: var(--text); border: 1px solid var(--border-strong); }
+.qs-bar .btn { color: var(--text); border-color: var(--border-strong); background: var(--bg-elev); }
+.qs-bar .btn:not(.primary):hover:not(:disabled) { background: var(--bg-hover); }
+.qs-bar .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
+.qs-bar .btn.primary:hover:not(:disabled) { background: var(--accent-strong); }
 @media (min-width: 960px) {
   .qscan {
     grid-template-columns: 360px minmax(0, 1fr); align-items: start;
@@ -192,8 +198,6 @@ function onEnter(value) {
     grid-template-rows: auto auto auto auto auto 1fr;
   }
   .qs-count { position: static; }
-  .qs-bar { position: static; background: transparent; color: inherit; box-shadow: none; padding: 0; }
-  .qs-bar .btn { color: var(--text); border-color: var(--border-strong); background: var(--bg-elev); }
-  .qs-bar .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
+  .qs-bar { position: static; background: transparent; color: inherit; box-shadow: none; padding: 0; border: 0; }
 }
 </style>

@@ -126,11 +126,13 @@ const itemOf = (id) => props.batch.rows.find((r) => r.op?.item?.id === id)
 .qres-main { min-width: 0; }
 .qres-code { margin-left: 0.35rem; }
 .qres-act { flex-shrink: 0; }
-.qres-bar { flex-wrap: nowrap; }
-.qres-bar .btn { white-space: normal; line-height: 1.15; min-height: 44px; text-align: center; }
+/* the bottom bar in the page's own colors (the inverted .selbar turns light gray in dark mode), Done in the accent color */
+.qres-bar { flex-wrap: nowrap; background: var(--bg-elev); color: var(--text); border: 1px solid var(--border-strong); }
+.qres-bar .btn { white-space: normal; line-height: 1.15; min-height: 44px; text-align: center; color: var(--text); border-color: var(--border-strong); background: var(--bg-elev); }
+.qres-bar .btn:not(.primary):hover:not(:disabled) { background: var(--bg-hover); }
+.qres-bar .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
+.qres-bar .btn.primary:hover:not(:disabled) { background: var(--accent-strong); }
 @media (min-width: 960px) {
-  .qres-bar { position: static; background: transparent; color: inherit; box-shadow: none; padding: 0; order: -1; margin-bottom: 1rem; }
-  .qres-bar .btn { color: var(--text); border-color: var(--border-strong); background: var(--bg-elev); }
-  .qres-bar .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
+  .qres-bar { position: static; background: transparent; color: inherit; box-shadow: none; padding: 0; border: 0; order: -1; margin-bottom: 1rem; }
 }
 </style>

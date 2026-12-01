@@ -327,16 +327,17 @@ function onConfirm() {
 .qr-name { min-width: 7rem; max-width: 12rem; overflow-wrap: break-word; }
 .qr-auto { white-space: nowrap; }
 .qr-locbtn { width: 100%; max-width: 9rem; justify-content: flex-start; }
-/* phones: both buttons in one row (their text wraps inside them) */
-.qr-bar { flex-wrap: nowrap; }
-.qr-bar .btn { white-space: normal; line-height: 1.15; min-height: 44px; text-align: center; }
+/* phones: both buttons in one row (their text wraps inside them); the bar in the page's own colors (the inverted .selbar
+   turns light gray in dark mode), its main button in the accent color - amber while devices need fixing (the page
+   background on amber reads well in both themes: light on dark amber, dark on light amber) */
+.qr-bar { flex-wrap: nowrap; background: var(--bg-elev); color: var(--text); border: 1px solid var(--border-strong); }
+.qr-bar .btn { white-space: normal; line-height: 1.15; min-height: 44px; text-align: center; color: var(--text); border-color: var(--border-strong); background: var(--bg-elev); }
+.qr-bar .btn:not(.primary):hover:not(:disabled) { background: var(--bg-hover); }
+.qr-bar .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
+.qr-bar .btn.primary:not(.blocked):hover:not(:disabled) { background: var(--accent-strong); }
+.qr-bar .btn.primary.blocked { background: var(--warning); border-color: var(--warning); color: var(--bg); }
 .linkish { border: 0; background: none; color: var(--accent); cursor: pointer; font: inherit; padding: 0; text-align: left; }
-/* the page background on amber reads well in both themes (light on dark amber, dark on light amber) */
-.qr-confirm.blocked { background: var(--warning); border-color: var(--warning); color: var(--bg); }
 @media (min-width: 960px) {
-  .qr-bar { position: static; background: transparent; color: inherit; box-shadow: none; padding: 0; }
-  .qr-bar .btn { color: var(--text); border-color: var(--border-strong); background: var(--bg-elev); }
-  .qr-bar .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
-  .qr-bar .btn.primary.blocked { background: var(--warning); border-color: var(--warning); color: var(--bg); }
+  .qr-bar { position: static; background: transparent; color: inherit; box-shadow: none; padding: 0; border: 0; }
 }
 </style>
