@@ -186,7 +186,7 @@ The labels follow the workflow's *Print label after saving*:
   **Print alone** (the print dialog for that item). A Web Print SDK printer may need a tap before the
   browser lets it print; labels it refused stay under *Print N labels*.
 - **Ask**, or *Automatically* without such a printer (none, or a PDF printer): the print dialog opens with
-  all the labels.
+  all the labels, on the workflow's *Label template* and *Copies*.
 - **No**: a *Print N labels* button.
 - Devices still waiting for the connection get their labels when they are created, while this screen is
   open; otherwise *Print N labels* is offered the next time. Printed labels are remembered, so nothing

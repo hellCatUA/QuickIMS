@@ -235,6 +235,7 @@ function typed(v, source = 'manual') {
       </template>
     </Modal>
     <LocationPicker v-if="pickLoc" @pick="location = $event; pickLoc = false" @close="pickLoc = false" />
-    <PrintDialog v-if="printFor" :targets="[{ type: 'item', id: printFor.id }]" @close="printFor = null" />
+    <PrintDialog v-if="printFor" :targets="[{ type: 'item', id: printFor.id }]"
+      :default-template="o.print?.template_id ?? null" :default-copies="o.print?.copies || 1" @close="printFor = null" />
   </div>
 </template>

@@ -142,6 +142,9 @@ The print dialog opens on **Automatic** and says what the server chose for the f
 *Automatic – Item RMA 32x40 (status RMA)*, *… (category Switches)*, *… (this device's default)*, *…
 (printer default)*, *… (type Device)*; with several labels *Automatic (each label by its status, category
 or type)*. Its preview is the label that prints. A template picked in the dialog wins over everything.
+When a workflow opens the dialog (its print option *Ask*, or *Automatically* without a printer that prints
+by itself), the dialog starts on the workflow's *Label template* and *Copies* instead - on *Automatic* when
+the workflow's template is *Automatic*.
 
 Status changes can print by themselves: Administration → Workflows → a status workflow (Install, RMA,
 Ship, …) → *Print label after the change*: *No* (the default), *Automatically (on the device's label

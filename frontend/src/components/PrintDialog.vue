@@ -6,6 +6,8 @@
 // (inherited), this device's default ("Use as default on this device", sent as fallback_template_id), the printer's
 // default, the type's - and the first option names what it chose for the first label and why. A template chosen
 // here wins over all of them. The preview asks with the same template, fallback and printer as the print.
+// A workflow that prints with "Ask" passes its own Label template and Copies, so the dialog opens on them (a workflow's
+// template is chosen like one picked here); with its template on Automatic the dialog opens on Automatic.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import Modal from './Modal.vue'
@@ -17,12 +19,15 @@ import { toast } from '@/lib/ui'
 const props = defineProps({
   targets: { type: Array, required: true }, // [{type: 'item'|'location', id}]
   title: { type: String, default: 'Print label' },
+  defaultTemplate: { type: Number, default: null }, // a workflow's Label template (null = Automatic)
+  defaultCopies: { type: Number, default: 1 }, // a workflow's Copies
 })
 const emit = defineEmits(['close', 'printed'])
 
 const kind = computed(() => props.targets[0]?.type || 'item')
 const templates = computed(() => store.templates.filter((t) => t.target === kind.value || t.target === 'any'))
-const templateId = ref(null) // null = Automatic; the dialog always opens on it
+// null = Automatic: the dialog opens on it, or on the template of the workflow that opened it
+const templateId = ref(templates.value.some((t) => t.id === props.defaultTemplate) ? props.defaultTemplate : null)
 // this device's default ("Use as default on this device"): below the status and category templates
 const fallbackId = computed(() => {
   const id = kind.value === 'location' ? device.templateLocation : device.templateItem
@@ -31,7 +36,7 @@ const fallbackId = computed(() => {
 const reported = ref(null) // {id, reason} the server chose for the first label (headers of the preview)
 const entity = ref(null) // the first target's item / location (for "status RMA", "category Switches", "type Device")
 const printerId = ref(devicePrinter()?.id ?? 'pdf')
-const copies = ref(1)
+const copies = ref(Math.min(100, Math.max(1, Math.round(Number(props.defaultCopies)) || 1)))
 const busy = ref(false)
 const previewUrl = ref('')
 const remember = ref(false)

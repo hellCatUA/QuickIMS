@@ -812,7 +812,8 @@ defineExpose({ handleScan, typeId })
       @apply="applyChip"
       @close="chipPicker = null"
     />
-    <PrintDialog v-if="printFor" :targets="printFor.map((id) => ({ type: 'item', id }))" :title="printFor.length === 1 ? 'Print label' : `Print ${printFor.length} labels`" @printed="onPrinted" @close="printFor = null" />
+    <PrintDialog v-if="printFor" :targets="printFor.map((id) => ({ type: 'item', id }))" :title="printFor.length === 1 ? 'Print label' : `Print ${printFor.length} labels`"
+      :default-template="o.print?.template_id ?? null" :default-copies="o.print?.copies || 1" @printed="onPrinted" @close="printFor = null" />
   </div>
 </template>
 
