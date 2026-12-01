@@ -66,8 +66,9 @@ dot). Each element has a box over the drawing.
   element cannot be dragged off the label; numbers typed in the inspector can place it anywhere.
 - **Snap**: *0.5 mm* (the default), *1 dot* (one printer dot: 0.125 mm at 203 dpi) or *Off*. Edges and
   centers also snap to guides - the label's edges and center lines and the other elements' edges and
-  centers - within 1 mm (1.5 mm with a finger), drawn as lines while you drag. The choice is kept on this
-  device.
+  centers - within 1 mm (1.5 mm with a finger), drawn as lines while you drag. A direction snaps only once
+  you drag along it, so a drag straight to the side keeps the element's height on the label (and its
+  margin to the edge). The choice is kept on this device.
 - **Keyboard** (click the label first): arrows move the selected element by the snap step (0.5 mm while
   snapping is off), Shift+arrows by 2 mm; Delete removes it; Ctrl+D (Cmd+D) duplicates it; Ctrl+Z undoes,
   Ctrl+Shift+Z or Ctrl+Y redoes; Escape deselects (it does not close the editor).
