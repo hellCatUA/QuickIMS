@@ -131,8 +131,8 @@ def test_auto_name_on_an_existing_item(admin, device):
     assert upd["data"]["changes"]["name"] == ["Ubiquiti U6-Lite", "SN-C1"] and "name_input" not in upd["data"]
     # new values are recorded in the same updated event and win the next time
     r = ok(admin.patch(f"/api/items/{item['id']}", json={"auto_name": True, "name_input": {"prefix": "LOT9"},
-                                                         "notes": "relabelled"}))
-    assert r["name"] == "LOT9-SN-C1" and r["notes"] == "relabelled" and r["name_input"] == {"prefix": "LOT9"}
+                                                         "notes": "relabeled"}))
+    assert r["name"] == "LOT9-SN-C1" and r["notes"] == "relabeled" and r["name_input"] == {"prefix": "LOT9"}
     upd = _event(admin, item["id"], "updated")
     assert upd["data"]["changes"]["name"] == ["SN-C1", "LOT9-SN-C1"] and upd["data"]["name_input"] == {"prefix": "LOT9"}
     assert "notes" in upd["data"]["changes"]
@@ -148,7 +148,7 @@ def test_auto_name_on_an_existing_item(admin, device):
     # no new values ({}): the newest recorded ones are used and nothing is recorded again
     r = ok(admin.patch(f"/api/items/{item['id']}", json={"auto_name": True, "name_input": {}, "notes": "again"}))
     upd = _event(admin, item["id"], "updated")
-    assert r["name"] == "SN-C2" and upd["data"]["changes"] == {"notes": ["relabelled", "again"]}
+    assert r["name"] == "SN-C2" and upd["data"]["changes"] == {"notes": ["relabeled", "again"]}
     assert "name_input" not in upd["data"]
     # nothing to rename: no event
     before = len(_history(admin, item["id"]))
