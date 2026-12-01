@@ -194,7 +194,7 @@ The labels follow the workflow's *Print label after saving*:
 
 The template is the workflow's *Label template*; *Automatic (status, category or type)* uses the template of
 the item's status, else its category's, else the printer's default template, else the type's (see
-[Labels and printers](printing.md)).
+[A label per status or category](printing.md#a-label-per-status-or-category)).
 
 **New batch** keeps the type, category, location, status and the *Same for every device* fields, and clears
 the devices, the asked values and the parcel. **Done** clears the batch and goes back to Workflows.

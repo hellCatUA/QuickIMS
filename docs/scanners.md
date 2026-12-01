@@ -570,7 +570,9 @@ lists the scans that arrive while it is open, on the Connection tab. Administrat
 *Test a scan* shows what the scan rules read from a device label (see [Receiving](receiving.md#scan-rules)).
 
 `frontend/e2e/scanner.cjs` drives the Scanner pages with the simulated 1960g of `e2e/honeywell-sim.js`,
-and `frontend/e2e/quick-receive.cjs` runs Quick scan in Receive with it (see the README).
+`frontend/e2e/quick-receive.cjs` runs Quick scan in Receive with it, and `frontend/e2e/label-editor.cjs`
+previews a label with an item whose QuickIMS label it scans in the label editor
+([Designing labels](printing.md#designing-labels)); see the README.
 
 ## Sources
 

@@ -26,7 +26,7 @@ picker (source, then field: *Category → Category short name*, *Codes → Seria
 never typed as `{{…}}`. Underneath, the template stores placeholders, which *Edit as text* shows and API
 users can write: `{{code}}`, `{{name}}`, `{{type}}`, `{{category}}`, `{{status}}`, `{{location_path}}`,
 `{{f.<field>}}`, `{{ident.serial}}`, `{{ident_new.tracking}}` (the newest tracking number),
-`{{category.short}}`, `{{date}}`, `{{org}}`… with options such as `{{ident.serial|before:"S/N "}}` (the
+`{{category.short}}` (the category's [short name](naming.md#category-short-names)), `{{date}}`, `{{org}}`… with options such as `{{ident.serial|before:"S/N "}}` (the
 text before it is printed only when the value is there); [Automatic names](naming.md#the-rule-as-text)
 describes the syntax. The QR code encodes the item's or location's **QuickIMS code** (not a URL).
 
@@ -93,8 +93,8 @@ dot). Each element has a box over the drawing.
 - **Preview with**: *Sample data* fills every field the template uses (code fields `SN123456789`, MAC
   fields `78:45:58:AA:BB:CC`, other fields their default or their name), or *Item…* (*Location…* for
   location templates): scan or type an item's code (the box has a camera button), or search by name. While
-  the editor is open, scanning an item's QuickIMS label with a keyboard-mode scanner or the COM scanner
-  previews the label with that item too.
+  the editor is open, scanning an item's QuickIMS label with a keyboard-mode scanner or the
+  [COM scanner](scanners.md#the-1960g-in-usb-serial-mode) previews the label with that item too.
 - **Used by** lists what prints the template: statuses, categories, item and location types, workflows and
   printers (as their default), or *nothing yet*.
 - **Closing** with changes that are not saved asks *Discard changes to this template?* (*Discard* · *Keep
@@ -145,8 +145,10 @@ or type)*. Its preview is the label that prints. A template picked in the dialog
 
 Status changes can print by themselves: Administration → Workflows → a status workflow (Install, RMA,
 Ship, …) → *Print label after the change*: *No* (the default), *Automatically (on the device's label
-printer)* or *Ask*, with *Label template* *Automatic (status, category or type)* or a template. Prints
-started by a workflow do not use this device's default template.
+printer)* or *Ask*, with *Label template* *Automatic (status, category or type)* or a template. Receive
+has the same choice (*Print label after saving*): after each item in *One by one*, after *Confirm* in *Quick
+scan* (see [Receiving](receiving.md#4-confirm-and-labels)). Prints started by a workflow do not use this
+device's default template.
 
 The RMA template's last line, `To vendor` and an 18-character UPS tracking number at 6 pt, does not fit
 on one line of 30.8 mm: it prints `To vendor…`, and the editor marks it *Text is cut off*. Two lines fit
@@ -425,8 +427,8 @@ ls -l /dev/usb/lp*
 ```
 
 The line for the printer starts like `crw-rw---- 1 root lp 180, 0`: character device 180, number
-0 for `lp0` (1 for `lp1`, ...). In `docker-compose.yml`, uncomment `USB_PRINTER` and
-`device_cgroup_rules`:
+0 for `lp0` (1 for `lp1`, ...). In `docker-compose.yml` (see [Deployment](deployment.md#docker-compose)),
+uncomment `USB_PRINTER` and `device_cgroup_rules`:
 
 ```yaml
 services:
@@ -566,9 +568,12 @@ Good to know:
 `frontend/e2e/printer.cjs` drives Administration → Printers, the calibration wizard and the print
 dialog against a fake SRP-S300 (a small TCP server that answers like the printer) and checks every
 byte that reaches it. At the end it deletes every printer that points at the fake printer's address,
-also ones it did not create. `frontend/scripts/test-webprint.mjs` tests the Web Print SDK client
-against a fake SDK, and `frontend/scripts/test-rollfit.mjs` the print dialog's rotation notes. The
-commands are in the README (*Development*); details in each file's header.
+also ones it did not create. `frontend/e2e/label-editor.cjs` drives the label editor and prints the RMA
+label of a status change on such a fake printer, and `frontend/e2e/quick-receive.cjs` the labels of a
+Quick scan batch in scan order. `frontend/scripts/test-webprint.mjs` tests the Web Print SDK client
+against a fake SDK, `frontend/scripts/test-rollfit.mjs` the print dialog's rotation notes and
+`frontend/scripts/test-labelgeom.mjs` the label editor's snapping, moving and resizing. The commands
+are in the README (*Development*); details in each file's header.
 
 ## ZPL label printers over the network
 

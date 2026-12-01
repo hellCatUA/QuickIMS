@@ -184,6 +184,13 @@ fallback template, labels left out of a job with `skip_errors`):
 node scripts/test-printing.mjs
 ```
 
+The label editor's geometry (element boxes as the server computes them, snapping to the grid and to guides,
+moving, resizing and nudging on the label, the elements the add buttons insert, Undo):
+
+```bash
+node scripts/test-labelgeom.mjs
+```
+
 Scan rules (every way a rule finds, checks and cleans up a value), what scanned values become (fields,
 codes, the identity values that count as repeats) and the joining of multi-line COM scans:
 
@@ -264,6 +271,14 @@ BASE=http://127.0.0.1:8000 QUICKIMS_USER=admin PASS=correct-horse-1 node e2e/pro
 BASE=http://127.0.0.1:8000 QUICKIMS_USER=admin PASS=correct-horse-1 PRINTER_PORT=8896 node e2e/quick-receive.cjs
 ```
 
+```bash
+BASE=http://127.0.0.1:8000 QUICKIMS_USER=admin PASS=correct-horse-1 PRINTER_PORT=8897 node e2e/label-editor.cjs
+```
+
+```bash
+BASE=http://127.0.0.1:8000 QUICKIMS_USER=admin PASS=correct-horse-1 node e2e/naming.cjs
+```
+
 - `tour.cjs` opens every page and runs Receive, Audit, Consume and a CSV import. It names what it adds
   (a location, items, an unreachable printer, which it deletes again) anew on every run, so it can run
   again on the same instance.
@@ -292,9 +307,24 @@ BASE=http://127.0.0.1:8000 QUICKIMS_USER=admin PASS=correct-horse-1 PRINTER_PORT
   anew on every run and puts back the settings it changes, so it can run again on the same instance;
   `SIM_OPTS` as for `scanner.cjs`, `COLOR_SCHEME=dark` for the dark theme, `SHOTS=<folder>` for
   screenshots.
+- `label-editor.cjs` drives the label editor with a mouse and, at phone width, with a finger: dragging
+  onto the snap grid and guides, resizing, Undo and Redo, `+ Field`, a preview with an item picked by a
+  COM scan of its QuickIMS label, warnings and the question about unsaved changes. Then the RMA status
+  gets the RMA 32×40 template, and an RMA change prints that label by itself on a fake SRP-S300 on
+  `PRINTER_HOST:PRINTER_PORT` (default 127.0.0.1:8897, on the machine that runs the server); the print
+  dialog names the template it chose and why. It puts the template, the RMA status and the RMA workflow
+  back and removes what it added (its printer, and the RMA template when it added it), so it can run
+  again on the same instance; `SHOTS=<folder>` for screenshots.
+- `naming.cjs` sets up an automatic name with a prefix asked when scanning, creates items with it (the
+  preview, the `Last:` chip), renames one item and several items with Auto-name, and puts the Device
+  type's rule back at the end.
 
-The fake SRP-S300 that `quick-receive.cjs` uses (`e2e/fake-srp.cjs`) tests itself when run alone (it
-listens on `PRINTER_PORT`, default 8891):
+`scanner.cjs`, `quick-receive.cjs`, `label-editor.cjs` and `naming.cjs` also run on a new data directory
+without the smoke test when the server was started with `ADMIN_USERNAME` and `ADMIN_PASSWORD`: they then
+mark First Setup as complete themselves.
+
+The fake SRP-S300 that `quick-receive.cjs` and `label-editor.cjs` use (`e2e/fake-srp.cjs`) tests itself
+when run alone (it listens on `PRINTER_PORT`, default 8891):
 
 ```bash
 PRINTER_PORT=8896 node e2e/fake-srp.cjs

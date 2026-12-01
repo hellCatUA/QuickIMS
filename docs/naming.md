@@ -50,7 +50,8 @@ On New item and Edit item, administrators open these settings with the ⚙ butto
 ### Category short names
 
 Administration → Categories → (edit) → **Short name** (at most 16 characters, e.g. `AP`, `SW`). Used in
-automatic names and on labels. A sub-category without its own short name uses the nearest parent's. There
+automatic names and on labels (*Category → Category short name* in the
+[label editor](printing.md#designing-labels)). A sub-category without its own short name uses the nearest parent's. There
 is no automatic fallback to the long category name (it would not fit a 32 mm label); if you want one,
 choose *If empty, use → Another field… → Category* on the chip.
 
@@ -144,4 +145,4 @@ only as text.
 - Types without a rule keep naming items after the type.
 
 See also: [Receiving](receiving.md) (asked values in One by one and Quick scan, names in the review),
-[Labels and printers](printing.md) (the same fields on labels), [Scanners](scanners.md).
+[Labels and printers](printing.md#designing-labels) (the same fields on labels), [Scanners](scanners.md).
