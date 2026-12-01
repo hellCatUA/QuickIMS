@@ -1870,6 +1870,79 @@ test('feedback: the help of "Scanner beeps from QuickIMS" names every code that 
   assert.doesNotMatch(help, /read sound of the camera\./, 'not the camera alone')
 })
 
+test('feedback: "Already scanned" (double) is a routed kind - 4 BEL 50 ms apart in the scanner modes, the computer otherwise', async () => {
+  assert.deepEqual(hwMod.FEEDBACK_KINDS, ['ok', 'warn', 'error', 'read', 'double'])
+  assert.deepEqual(hwMod.HW_DEFAULTS.feedback.patterns, { ok: 1, warn: 2, error: 3, read: 0, double: 4 })
+  assert.deepEqual(hwMod.HW_DEFAULTS.feedback.gapsMs, { double: 50 })
+  const fake = await connect()
+  fake.active.set('BELBEP', '1')
+  await hwMod.readSettings(['BELBEP'])
+  const times = []
+  const write = fake.transport.write
+  fake.transport.write = async (bytes) => {
+    if (bytes.length === 1 && bytes[0] === BEL) times.push(Date.now())
+    return write(bytes)
+  }
+  const saved = JSON.parse(JSON.stringify(hwSettings.feedback))
+  hwSettings.feedback.patterns = { ok: 1, warn: 2, error: 3, read: 0, double: 4 }
+  hwSettings.feedback.gapsMs = { double: 50 }
+  hwSettings.feedback.gapMs = 150
+  hwSettings.feedback.mode = 'computer'
+  assert.deepEqual(hwMod.routeFeedback('double', 'serial'), { computer: true }, 'computer mode: the computer plays it')
+  await sleep(320)
+  assert.equal(fake.belCount(), 0)
+  hwSettings.feedback.mode = 'scanner'
+  for (const source of ['serial', 'keyboard', 'camera', 'manual', '']) {
+    assert.deepEqual(hwMod.routeFeedback('double', source), { computer: false }, `${source || 'no source'}: routed to the scanner like ok/warn/error`)
+    await until(() => fake.belCount() === 4, 2000, '4 BEL beeps')
+    await sleep(60)
+    assert.equal(fake.belCount(), 4, `${source}: exactly 4`)
+    const gaps = times.slice(1).map((t, i) => t - times[i])
+    assert.ok(gaps.every((g) => g >= 40 && g < 140), `${source}: the double pattern's own pause of 50 ms, not the shared 150 ms (${gaps})`)
+    fake.events.length = 0
+    times.length = 0
+    await sleep(320) // the next pattern waits 2 x the shared pause anyway
+  }
+  // the shared pause when the event's own is 0; the test button uses the event's own pause too
+  hwSettings.feedback.gapsMs.double = 0
+  assert.equal(hwMod.feedbackGap('double'), 150)
+  hwSettings.feedback.gapsMs.double = 50
+  assert.equal(await hwMod.testScannerFeedback('double'), true)
+  assert.equal(fake.belCount(), 4)
+  const gaps = times.slice(1).map((t, i) => t - times[i])
+  assert.ok(gaps.every((g) => g >= 40 && g < 140), `test button: ${gaps}`)
+  // both: the scanner beeps and the computer plays
+  hwSettings.feedback.mode = 'both'
+  assert.deepEqual(hwMod.routeFeedback('double'), { computer: true })
+  await sleep(400)
+  Object.assign(hwSettings.feedback, saved)
+  fake.transport.write = write
+})
+
+test('settings: merge() fills the double pattern and its pause into feedback settings stored before them', () => {
+  const { parseHwSettings } = hwMod
+  // stored by the version before (no double, no gapsMs): every stored value stays, the new ones get their defaults
+  let r = parseHwSettings(JSON.stringify({ version: 2, feedback: { mode: 'scanner', patterns: { ok: 2, warn: 1, error: 3, read: 1 }, gapMs: 120 } }))
+  assert.equal(r.migrated, false, 'no migration needed: the version stays 2')
+  assert.deepEqual(r.settings.feedback, { mode: 'scanner', patterns: { ok: 2, warn: 1, error: 3, read: 1, double: 4 }, gapMs: 120, gapsMs: { double: 50 } })
+  assert.equal(r.settings.version, 2)
+  // version 1 (no version field): migrated as before, and filled
+  r = parseHwSettings(JSON.stringify({ feedback: { mode: 'both' } }))
+  assert.deepEqual([r.migrated, r.settings.version], [true, 2])
+  assert.deepEqual(r.settings.feedback.patterns, { ok: 1, warn: 2, error: 3, read: 0, double: 4 })
+  assert.deepEqual(r.settings.feedback.gapsMs, { double: 50 })
+  // chosen values are kept; wrong types fall back to the defaults
+  r = parseHwSettings(JSON.stringify({ version: 2, feedback: { patterns: { double: 2 }, gapsMs: { double: 0 } } }))
+  assert.equal(r.settings.feedback.patterns.double, 2)
+  assert.equal(r.settings.feedback.gapsMs.double, 0, '0 = the shared pause, kept')
+  r = parseHwSettings(JSON.stringify({ version: 2, feedback: { patterns: { double: 'four' }, gapsMs: 'fast' } }))
+  assert.equal(r.settings.feedback.patterns.double, 4)
+  assert.deepEqual(r.settings.feedback.gapsMs, { double: 50 })
+  assert.equal(hwMod.HW_SETTINGS_VERSION, 2, 'the settings version stays 2')
+  // the live settings of this run were loaded through the same merge
+  assert.equal(typeof hwSettings.feedback.gapsMs, 'object')
+})
+
 test('lab: beginSoundTest applies temporarily and restores once', async () => {
   const fake = await connect()
   await hwMod.readSettings(hwMod.keysIn('sound'))
