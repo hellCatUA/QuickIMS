@@ -176,13 +176,15 @@ function withExplicitSize(el, box) {
 /**
  * Where a dragged element lands: moved by (dx, dy) mm from where the drag started, snapped (guides first, then the
  * grid) and kept on the label. -> {el, guides: {x: line | null, y: line | null}}
- * opts: {W, H, elements (all of them; the guides), index (the dragged one), step, tol, clamp (default true)}
+ * opts: {W, H, elements (all of them; the guides), index (the dragged one), step, tol, clamp (default true),
+ *        hold: {x, y} - an axis the pointer has not really moved along keeps its value: no grid, no guide, so a drag to
+ *        the side never moves an element up or down (onto an edge guide, off its margin) by itself}
  */
-export function moveElement(el, dx, dy, { W, H, elements = [], index = -1, step = 0, tol = GUIDE_MM, clamp = true } = {}) {
+export function moveElement(el, dx, dy, { W, H, elements = [], index = -1, step = 0, tol = GUIDE_MM, clamp = true, hold = null } = {}) {
   const b = elementBox(el, W, H)
   const lines = guideLines(elements, W, H, index)
-  const sx = snapAxis(b.x + dx, b.w, lines.x, { step, tol })
-  const sy = snapAxis(b.y + dy, b.h, lines.y, { step, tol })
+  const sx = hold?.x ? { start: b.x } : snapAxis(b.x + dx, b.w, lines.x, { step, tol })
+  const sy = hold?.y ? { start: b.y } : snapAxis(b.y + dy, b.h, lines.y, { step, tol })
   let x = sx.start
   let y = sy.start
   if (clamp) {
@@ -234,9 +236,10 @@ export function lineAxis(el) {
  * Handles: 'n' 's' 'e' 'w' and the corners 'nw' 'ne' 'se' 'sw' (text, barcode, box; a QR code has only 'se' and
  * stays square), 'start' / 'end' (the ends of a line; a horizontal or vertical line keeps its direction).
  * The moved edges snap to the guides, else the grid, and stay on the label; the element keeps a minimum size.
+ * hold: {x, y} as for moveElement - a corner moved to the side keeps its other edge where it was.
  * -> {el, guides: {x, y}}
  */
-export function resizeElement(el, handle, dx, dy, { W, H, elements = [], index = -1, step = 0, tol = GUIDE_MM, clamp = true } = {}) {
+export function resizeElement(el, handle, dx, dy, { W, H, elements = [], index = -1, step = 0, tol = GUIDE_MM, clamp = true, hold = null } = {}) {
   const b = elementBox(el, W, H)
   const lines = guideLines(elements, W, H, index)
   const min = MIN_SIZE[el?.type] ?? 1
@@ -262,8 +265,8 @@ export function resizeElement(el, handle, dx, dy, { W, H, elements = [], index =
     let ay = end ? b.y + b.h : b.y
     const ox = end ? b.x : b.x + b.w // the end that stays
     const oy = end ? b.y : b.y + b.h
-    if (axis !== 'v') ax = snapEdge(ax + dx, lines.x, opts).value
-    if (axis !== 'h') ay = snapEdge(ay + dy, lines.y, opts).value
+    if (axis !== 'v' && !hold?.x) ax = snapEdge(ax + dx, lines.x, opts).value
+    if (axis !== 'h' && !hold?.y) ay = snapEdge(ay + dy, lines.y, opts).value
     if (clamp) {
       ax = clampTo(ax, 0, W)
       ay = clampTo(ay, 0, H)
@@ -298,7 +301,7 @@ export function resizeElement(el, handle, dx, dy, { W, H, elements = [], index =
   let y0 = b.y
   let x1 = b.x + b.w
   let y1 = b.y + b.h
-  const has = (c) => handle.includes(c)
+  const has = (c) => handle.includes(c) && !((c === 'w' || c === 'e') ? hold?.x : hold?.y)
   if (has('w')) {
     const v = snapEdge(x0 + dx, lines.x, opts).value
     x0 = clamp ? clampTo(v, 0, x1 - min) : Math.min(v, x1 - min)

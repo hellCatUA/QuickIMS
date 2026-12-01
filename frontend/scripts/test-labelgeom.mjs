@@ -153,6 +153,39 @@ test('moving: 5 mm to the right snaps to 0.5 mm; guides; clamped; "to the edge" 
   assert.equal(ITEM_32x20[4].x, 0.6)
 })
 
+test('hold: an axis the pointer has not moved along keeps its value (no edge guide eats a margin)', () => {
+  // the checkers' case: a text at y 16, h 3.4 on a 20 mm label (bottom 19.4, a 0.6 mm margin) dragged to the side
+  const els = [{ type: 'qr', x: 0.6, y: 0.6, size: 14.6 }, { type: 'text', text: 'x', x: 0.6, y: 16, w: 8, h: 3.4 }]
+  const opts = { W, H, elements: els, index: 1, step: 0.5, tol: 1 }
+  let r = moveElement(els[1], 5, 0.1, opts)
+  assert.equal(r.el.y, 16.6, 'without hold: the bottom edge snaps onto the label\'s edge (19.4 -> 20)')
+  r = moveElement(els[1], 5, 0.1, { ...opts, hold: { x: false, y: true } })
+  assert.equal(r.el.y, 16, 'held: y stays, the margin stays')
+  assert.equal(r.el.x, 5.5, 'x follows the pointer, on the grid')
+  assert.equal(r.guides.y, null, 'no y guide shown')
+  r = moveElement(els[1], 5, 0.1, { ...opts, tol: 1.5, hold: { x: false, y: true } })
+  assert.equal(r.el.y, 16, 'held with the touch tolerance too')
+  // an off-grid value is not pulled onto the grid either
+  r = moveElement({ ...els[1], y: 15.7 }, 5, 0, { ...opts, hold: { x: false, y: true } })
+  assert.equal(r.el.y, 15.7)
+  // both held: nothing moves; a held axis is still kept on the label
+  r = moveElement(els[1], 0.2, 0.2, { ...opts, hold: { x: true, y: true } })
+  assert.deepEqual([r.el.x, r.el.y], [0.6, 16])
+  r = moveElement({ type: 'rect', x: 30, y: 2, w: 5, h: 5 }, 0, 3, { W, H, elements: [], step: 0.5, tol: 1, hold: { x: true, y: false } })
+  assert.equal(r.el.x, 27, 'a held axis is still clamped to the label')
+  // resizing: a corner moved to the side keeps its other edge
+  r = resizeElement(els[1], 'se', 3, 0.1, opts)
+  assert.equal(r.el.h, 4, 'without hold: the bottom edge snaps onto the label\'s edge')
+  r = resizeElement(els[1], 'se', 3, 0.1, { ...opts, hold: { x: false, y: true } })
+  assert.deepEqual([r.el.w, r.el.h], [10.9, 3.4], 'held: only the width changes (right edge 11.6 -> grid 11.5)')
+  r = resizeElement(els[1], 'nw', 0.1, -2, { ...opts, hold: { x: true, y: false } })
+  assert.deepEqual([r.el.x, r.el.w], [0.6, 8], 'held x: the left edge stays')
+  assert.equal(r.el.y, 14, 'the top edge follows')
+  // a diagonal line's end held on one axis
+  r = resizeElement({ type: 'line', x: 2, y: 2, w: 10, h: 5 }, 'end', 2, 0.2, { W, H, elements: [], step: 0.5, tol: 1, hold: { x: false, y: true } })
+  assert.deepEqual([r.el.w, r.el.h], [12, 5])
+})
+
 test('nudging: by the step, no snapping, kept on the label', () => {
   assert.deepEqual(nudgeElement({ type: 'rect', x: 1.3, y: 1, w: 4, h: 4 }, 0.5, 0, { W, H }).x, 1.8)
   assert.equal(nudgeElement({ type: 'rect', x: 27.9, y: 1, w: 4, h: 4 }, 2, 0, { W, H }).x, 28, 'stops at the right edge')

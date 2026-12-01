@@ -183,6 +183,9 @@ function ghostStyle(el) {
 
 // ---- dragging ---------------------------------------------------------------------------------------------------------
 const DRAG_PX = { mouse: 3, pen: 5, touch: 8 }
+// An axis follows the pointer (with its grid and guides) once the pointer has moved this far along it in this drag;
+// until then it keeps its value, so a drag to the side does not also snap the element up or down onto a guide
+const AXIS_PX = { mouse: 6, pen: 8, touch: 12 }
 function focusCanvas() {
   labelEl.value?.focus({ preventScroll: true })
 }
@@ -192,6 +195,7 @@ function begin(e, d) {
   drag.value = {
     ...d, pointerId: e.pointerId, sx: e.clientX, sy: e.clientY, origin: JSON.parse(JSON.stringify(el)), current: null,
     moved: false, guides: { x: null, y: null }, touch: e.pointerType === 'touch', slop: DRAG_PX[e.pointerType] ?? 4,
+    axisPx: AXIS_PX[e.pointerType] ?? 8, free: { x: false, y: false },
   }
   try {
     e.currentTarget?.setPointerCapture?.(e.pointerId)
@@ -229,9 +233,11 @@ function onMove(e) {
   const dy = e.clientY - d.sy
   if (!d.moved && Math.hypot(dx, dy) < d.slop) return
   d.moved = true
+  if (Math.abs(dx) >= d.axisPx) d.free.x = true
+  if (Math.abs(dy) >= d.axisPx) d.free.y = true
   const opts = {
     W: W.value, H: H.value, elements: props.template.elements, index: d.index,
-    step: snapStep(props.snap, props.dpi), tol: d.touch ? GUIDE_TOUCH_MM : GUIDE_MM,
+    step: snapStep(props.snap, props.dpi), tol: d.touch ? GUIDE_TOUCH_MM : GUIDE_MM, hold: { x: !d.free.x, y: !d.free.y },
   }
   const s = scale.value
   const r = d.mode === 'move' ? moveElement(d.origin, dx / s, dy / s, opts) : resizeElement(d.origin, d.handle, dx / s, dy / s, opts)
@@ -248,7 +254,8 @@ function onUp(e) {
   if (!d || e.pointerId !== d.pointerId) return
   stopListening()
   drag.value = null
-  if (d.moved && d.current && JSON.stringify(d.current) !== JSON.stringify(d.origin)) emit('change', d.index, d.current)
+  // a drag that never got past the axis threshold changes nothing (not even "to the edge" sizes made explicit)
+  if (d.moved && (d.free.x || d.free.y) && d.current && JSON.stringify(d.current) !== JSON.stringify(d.origin)) emit('change', d.index, d.current)
 }
 function onCancel(e) {
   if (!drag.value || e.pointerId !== drag.value.pointerId) return
