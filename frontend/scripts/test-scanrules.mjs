@@ -510,7 +510,7 @@ test('joinBursts: keyboard, camera and typed scans pass at once, after any COM l
   j({ value: 'C1', source: 'serial' })
   j.cancel()
   await sleep(100)
-  assert.deepEqual(got.map((g) => g.value), ['F1'], 'cancelled: dropped')
+  assert.deepEqual(got.map((g) => g.value), ['F1'], 'canceled: dropped')
 })
 
 test('joinBursts: a failing handler is reported like the bus does (error sound and a toast); the next lines still run', async () => {

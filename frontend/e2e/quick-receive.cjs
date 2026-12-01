@@ -36,6 +36,8 @@
 //   server connects to it there, so run the server on the same machine.
 //   SIM_OPTS='{"chunkSize":1}' passes simulator options (see the head of e2e/honeywell-sim.js).
 //   COLOR_SCHEME=dark runs every browser in the dark theme (for the screenshots).
+// On an instance whose Receive workflow takes several types counted per unit, it remembers Device as this device's last
+// type for that workflow (as Receive does after a run), so Quick scan starts with Device.
 // Everything it creates gets a new name on every run (categories, a shelf, items, a printer, rules), and at the end
 // it puts the Device rule and the workflow's options back and removes its scan rules and printer, so it can run again
 // on the same instance and the other E2E scripts find the seeded settings. Fails on any JavaScript error.
@@ -122,11 +124,22 @@ async function itemsBy(page, code) {
   return r.matches.filter((m) => m.entity_type === 'item')
 }
 
+// On an instance whose Receive workflow takes several types counted per unit (an upgraded one with its own data), Quick
+// scan preselects the type this device used last; step 1 then sets that up for Device in every browser of the run.
+let REMEMBERED = null
+
 async function newContext(browser, { sim = true, viewport = DESKTOP, touch = false } = {}) {
   const context = await browser.newContext({ viewport, hasTouch: touch, isMobile: touch, deviceScaleFactor: 1, colorScheme: COLOR_SCHEME })
   if (sim) {
     await context.addInitScript({ path: SIM_PATH })
     await context.addInitScript((o) => window.QimsHoneywellSim.installMockSerial(o), { latencyMs: 2, granted: true, ...SIM_OPTS })
+  }
+  if (REMEMBERED) {
+    await context.addInitScript(({ key, value }) => {
+      try {
+        if (localStorage.getItem(key) === null) localStorage.setItem(key, value)
+      } catch {}
+    }, REMEMBERED)
   }
   return context
 }
@@ -312,6 +325,14 @@ async function labelAlone(page, printerId, itemId) {
       const template = boot.label_templates.find((t) => t.name === 'Item 32x20 - 40 mm roll')
       assert.ok(wf && device && equipment && shelfType && template, 'the seeded Receive workflow, Device, Equipment, Shelf and the 32x20 roll template')
       assert.ok(['ask', 'auto'].includes(wf.options.code ?? 'ask') && wf.options.quick?.enabled !== false, 'the Receive workflow offers Quick scan')
+      const allowed = wf.options.item_type_ids || []
+      const units = boot.item_types.filter((t) => !t.is_archived && t.tracking !== 'bulk' && (!allowed.length || allowed.includes(t.id)))
+      if (units.length > 1) {
+        // the type Receive remembers for this workflow on this device (Quick scan preselects it), here and in later browsers
+        REMEMBERED = { key: `qims.receive.type.${wf.id}`, value: String(device.id) }
+        await page.evaluate(({ key, value }) => localStorage.setItem(key, value), REMEMBERED)
+        log(`the workflow receives ${units.length} unit types: Device is remembered as this device's last type`)
+      }
 
       // the two common rules, "Several values with names" first (its rank: "Text after SN" would read "SN:…;MAC:…" whole)
       for (const body of [
@@ -365,7 +386,7 @@ async function labelAlone(page, printerId, itemId) {
       await page.click(`${tid('receive-mode')} button[data-mode=quick]`)
       await page.waitForSelector(tid('quick-setup'))
       assert.equal(await page.locator('.card select').first().getAttribute('data-testid'), 'quick-type', 'the type select is the first select of the card')
-      assert.equal(await page.inputValue(tid('quick-type')), String(device.id), 'the only unit type is chosen')
+      assert.equal(await page.inputValue(tid('quick-type')), String(device.id), REMEMBERED ? 'the remembered unit type is chosen' : 'the only unit type is chosen')
       await page.selectOption(tid('quick-category'), String(wifi.id))
       await shot(page, '1-setup')
       await page.click(tid('quick-start'))
