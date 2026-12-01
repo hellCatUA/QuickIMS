@@ -18,7 +18,8 @@
 //      the Items list - you can create it again" (Create then makes it, once). The next Create sends nothing and asks
 //      "This item may already exist" (a tap beside the question does nothing; "Check the Items list" checks; "Create
 //      again" creates it once), and after a find "This item is already in the Items list". The link to the item found,
-//      then Back: the form, the message, the answer and the question are still there. On the phone each of these
+//      then Back: the form, the message, the answer and the question are still there (once: a reload after Back, or Back
+//      after "Create again" saved the item on this device, starts an empty form). On the phone each of these
 //      controls (the message's button, the link, the question's buttons) is at least 44 px to tap. A proxy 502 still
 //      saves the item on this device without asking, and it is created when QuickIMS answers again.
 //   7. A field's own error on a phone (the Device's Model made required for this step): Create → 422 "Please check the
@@ -443,6 +444,38 @@ async function create(page) {
         assert.equal(await answered(p, 'none', `${SN_LOST}-2`, 'phone, the new serial number'), 'Not found in the Items list - you can create it again.')
         assert.equal(sent.creates, before, 'nothing was sent after the lost answer')
         assert.equal((await withSerial(p, SN_LOST)).length, 1, 'still one item')
+
+        // the kept form is used once: left by the navigation (kept), Back (back again), then Create again on purpose
+        // while QuickIMS is down (saved on this device, the Sync page) - Back from there starts an empty form, and the
+        // old one never comes back
+        const SN_KEEP = `SN-NMK-${RUN}`
+        await fillDevice(p, SN_KEEP)
+        let h2 = lose(false)
+        await p.route('**/api/items', h2)
+        await create.tap()
+        await errorShown(p, 'phone, kept')
+        await p.unroute('**/api/items', h2)
+        await p.tap('.bottomnav a[href="/items"]')
+        await p.waitForURL((u) => u.pathname === '/items')
+        await p.goBack()
+        await p.waitForURL((u) => u.pathname === '/items/new')
+        await p.waitForSelector(ERROR)
+        await formKept(p, SN_KEEP, 'phone, kept after Back')
+        const proxyDown = (route) => (route.request().method() === 'POST' ? route.fulfill({ status: 502, contentType: 'text/html', body: '<html><head><title>502 Bad Gateway</title></head></html>' }) : route.continue())
+        for (const url of ['**/api/items', '**/api/ops']) await p.route(url, proxyDown)
+        await create.tap()
+        await asks(p, 'phone, kept')
+        await p.tap(tid('dialog-cancel')) // Create again
+        await p.waitForSelector('.toast:has-text("Saved on this device - it will be created when the connection is back")')
+        await p.waitForURL((u) => u.pathname === '/queue')
+        for (const url of ['**/api/items', '**/api/ops']) await p.unroute(url, proxyDown)
+        await p.goBack()
+        await p.waitForURL((u) => u.pathname === '/items/new')
+        await p.waitForSelector(tid('name-field'))
+        await sleep(500)
+        assert.equal(await p.locator(ERROR).count(), 0, 'Back after Create again: no old message')
+        assert.equal(await p.evaluate(() => document.querySelector('#f-serial')?.value ?? ''), '', 'Back after Create again: an empty form')
+        await waitFor('the item saved on this device created once QuickIMS answers again', async () => (await withSerial(p, SN_KEEP)).length === 1, 20000)
       } finally {
         await phone.ctx.close()
       }
@@ -484,6 +517,26 @@ async function create(page) {
         await p.waitForURL(/\/items\/\d+$/)
         assert.equal((await withSerial(p, SN_AGAIN)).length, 1, 'Create again made it once')
         assert.equal(sent.creates, before + 1, 'one request')
+
+        // the form kept for Back is used once: a reload after Back starts an empty form, as a reload always did
+        const SN_BACK = `SN-NMB-${RUN}`
+        await fillDevice(p, SN_BACK)
+        h = lose(false)
+        await p.route('**/api/items', h)
+        await create.click()
+        await errorShown(p, 'desktop, kept')
+        await p.unroute('**/api/items', h)
+        await p.click('.sidebar a[href="/items"]')
+        await p.waitForURL((u) => u.pathname === '/items')
+        await p.goBack()
+        await p.waitForURL((u) => u.pathname === '/items/new')
+        await p.waitForSelector(ERROR)
+        await formKept(p, SN_BACK, 'desktop, kept after Back')
+        await p.reload()
+        await p.waitForSelector(tid('name-field'))
+        await sleep(500)
+        assert.equal(await p.locator(ERROR).count(), 0, 'a reload after Back: no old message')
+        assert.equal(await p.evaluate(() => document.querySelector('#f-serial')?.value ?? ''), '', 'a reload after Back: an empty form')
 
         // the proxy's own 502 (QuickIMS is down, it did not get the request): saved on this device at once, no question
         const SN_502 = `SN-NMQ-${RUN}`

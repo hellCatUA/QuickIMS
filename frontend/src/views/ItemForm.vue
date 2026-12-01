@@ -436,33 +436,34 @@ const madeAt = (iso) => {
 
 // ---- the form kept for Back while a lost answer is pending -----------------------------------------------------------
 // Leaving the form after a lost answer (e.g. to an item the check found) keeps it in this page's history entry, so Back
-// brings back what was entered, the message, the check's result and the question before a second Create. A new "New
-// item" is a new entry and starts empty; a Create that succeeds replaces the entry.
+// brings back what was entered, the message, the check's result and the question before a second Create. The kept form
+// is used once (a reload afterwards starts empty, as before); a new "New item" is a new entry and starts empty; a Create
+// that succeeds replaces the entry. A used or dropped form is set to null, not removed: the router merges its own copy
+// of the entry's state under the browser's when it leaves the page, and must not bring an old one back.
 const DRAFT_KEY = 'qimsItemDraft'
 const lostPending = () => !editing.value && (mayExist.value || !!check.value)
-function keepDraft() {
+function writeDraft(value) {
   try {
-    const draft = JSON.parse(JSON.stringify({
-      form, nameInput: nameInput.value, printAfter: printAfter.value, formError: formError.value, mayExist: mayExist.value,
-      check: check.value?.state === 'busy' ? null : check.value, lostAt: lostAt.value,
-    }))
-    window.history.replaceState({ ...(window.history.state || {}), [DRAFT_KEY]: draft }, '')
+    window.history.replaceState({ ...(window.history.state || {}), [DRAFT_KEY]: value }, '')
   } catch {
     /* the browser keeps no state here: Back starts an empty form, as before */
   }
 }
-function dropDraft() {
-  const s = window.history.state
-  if (!s || !(DRAFT_KEY in s)) return
+function keepDraft() {
+  let draft = null
   try {
-    const rest = { ...s }
-    delete rest[DRAFT_KEY]
-    window.history.replaceState(rest, '')
+    draft = JSON.parse(JSON.stringify({
+      form, nameInput: nameInput.value, printAfter: printAfter.value, formError: formError.value, mayExist: mayExist.value,
+      check: check.value?.state === 'busy' ? null : check.value, lostAt: lostAt.value,
+    }))
   } catch {
-    /* ignore */
+    return
   }
+  writeDraft(draft)
 }
+const dropDraft = () => window.history.state?.[DRAFT_KEY] && writeDraft(null)
 async function restoreDraft(d) {
+  writeDraft(null) // used once
   Object.assign(form, d.form)
   nameInput.value = d.nameInput || {}
   printAfter.value = !!d.printAfter
