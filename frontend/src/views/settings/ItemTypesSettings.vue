@@ -17,12 +17,16 @@ const router = useRouter()
 const edit = ref(null)
 const errors = ref({})
 const nameCard = ref(null)
+// opened from an item's ⚙ or "Set it up": no autofocus on Name, whose focus would scroll the sheet back to its top (and
+// open the keyboard on a phone) after the editor has scrolled to the Auto-name card
+const toNameCard = ref(false)
 const newCode = ref('')
 const showArchived = ref(false)
 const list = computed(() => store.itemTypes.filter((t) => showArchived.value || !t.is_archived))
 
-function open(t) {
+function open(t, { nameCard: toCard = false } = {}) {
   errors.value = {}
+  toNameCard.value = toCard
   edit.value = t
     ? { naming: { inputs: [] }, ...JSON.parse(JSON.stringify(t)) }
     : { name: '', description: '', icon: '', color: '', category_id: null, tracking: 'unit', unit: 'pcs', fields: [], default_status_id: null,
@@ -37,7 +41,7 @@ async function openFromQuery() {
   router.replace({ query: {} })
   const t = store.itemTypes.find((x) => x.id === id)
   if (!t) return
-  open(t)
+  open(t, { nameCard: focus === 'name' })
   if (focus !== 'name') return
   await nextTick()
   nameCard.value?.highlight?.()
@@ -117,7 +121,7 @@ const example = computed(() => {
 
     <Modal v-if="edit" wide :title="edit.id ? `Item type: ${edit.name}` : 'New item type'" @close="edit = null">
       <div class="form-grid three">
-        <div class="field"><label>Name</label><input v-model="edit.name" autofocus /></div>
+        <div class="field"><label>Name</label><input v-model="edit.name" :autofocus="!toNameCard" /></div>
         <div class="field"><label>Icon</label><IconPicker v-model="edit.icon" :color="edit.color" /></div>
         <div class="field"><label>Color</label><input v-model="edit.color" type="color" class="color-input" /></div>
         <div class="field"><label>Category</label>
