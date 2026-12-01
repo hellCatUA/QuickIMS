@@ -204,7 +204,7 @@ const scannerLed = computed(() => (serial.connected ? { background: COM_LED[hw.s
       </div>
     </div>
 
-    <div v-if="dialog.open" class="modal-backdrop" @mousedown.self="closeDialog(false)">
+    <div v-if="dialog.open" class="modal-backdrop" @mousedown.self="closeDialog(dialog.dismiss)">
       <div v-lift-toasts:dialog class="modal" role="alertdialog">
         <div class="modal-head"><h2>{{ dialog.title }}</h2></div>
         <p v-if="dialog.message" style="white-space: pre-line">{{ dialog.message }}</p>

@@ -11,6 +11,11 @@
 //   5. Items → select three Devices named by hand and a Consumable → Auto-name: the dry run "Code · Now · New" lists
 //      the three with their new names, "Kept: 1 item (Consumable has no automatic name)"; a prefix entered there
 //      changes the dry run; "Rename 3 items" → "3 renamed", and the names are changed (the Consumable keeps its own).
+//   6. A Create whose answer is lost (the connection breaks): on a phone (390 x 844, touch) and a desktop the error "The
+//      item may have been created …" is in view, read out (role=alert, focused) and toasted; the next Create sends
+//      nothing and asks "This item may already exist" - a tap beside the question does nothing, "Open Items list" lists
+//      the one item QuickIMS made, "Create again" (QuickIMS never got the first one) creates it once. A proxy 502 still
+//      saves the item on this device without asking, and it is created when QuickIMS answers again.
 //
 //   BASE=http://127.0.0.1:8000 QUICKIMS_USER=admin PASS=correct-horse-1 SHOTS=/tmp/shots node e2e/naming.cjs
 //
@@ -61,10 +66,10 @@ async function shot(page, name, fullPage = false) {
   await page.screenshot({ path: path.join(SHOTS, `naming-${name}.png`), fullPage })
 }
 
-function watch(page) {
+function watch(page, expected = null) {
   page.on('pageerror', (e) => errors.push(`${page.url()}: ${e.message}`))
-  // 401: the app asks for the session before signing in
-  page.on('console', (m) => m.type() === 'error' && !/401|ERR_INTERNET/.test(m.text()) && errors.push(`${page.url()}: ${m.text()}`))
+  // 401: the app asks for the session before signing in; `expected`: the network errors a step causes on purpose
+  page.on('console', (m) => m.type() === 'error' && !/401|ERR_INTERNET/.test(m.text()) && !expected?.test(m.text()) && errors.push(`${page.url()}: ${m.text()}`))
 }
 
 // ---- browser helpers -----------------------------------------------------------------------------------------------
@@ -285,6 +290,128 @@ async function create(page) {
       await page.waitForSelector('.modal', { state: 'detached' })
       for (const [i, id] of ids.entries()) assert.equal((await apiOk(page, 'GET', `/api/items/${id}`)).name, `LOT8-SN-NMB${i + 1}-${RUN}`, `device ${i + 1} renamed`)
       assert.equal((await apiOk(page, 'GET', `/api/items/${cable.id}`)).name, `${BULK} cable`, 'the Consumable keeps its name')
+    })
+
+    // ---- 6. a Create whose answer is lost -----------------------------------------------------------------------------------
+    await step('6. Create, the answer lost: the error in view, read out and toasted; the next Create asks first (Open Items list · Create again); a 502 still queues', async () => {
+      const ERROR = tid('item-form-error')
+      const QUESTION = '.modal[role=alertdialog]'
+      const withSerial = async (p, sn) => (await apiOk(p, 'GET', `/api/items?q=${encodeURIComponent(sn)}&per_page=10`)).items.length
+      // POST /api/items breaks off: after QuickIMS answered (`made`: the item exists) or before it got the request
+      const lose = (made) => async (route) => {
+        if (route.request().method() !== 'POST') return route.continue()
+        if (made) await route.fetch()
+        await route.abort('connectionreset')
+      }
+      async function openForm(viewport, touch, sn) {
+        const ctx = await browser.newContext({ viewport, hasTouch: touch, isMobile: touch, deviceScaleFactor: 1 })
+        const p = await ctx.newPage()
+        p.setDefaultTimeout(15000)
+        watch(p, /ERR_CONNECTION_RESET|status of 502/)
+        current = p
+        const sent = { creates: 0 } // POST /api/items and /api/ops: what could create an item
+        p.on('request', (r) => r.method() === 'POST' && /^\/api\/(items|ops)$/.test(new URL(r.url()).pathname) && sent.creates++)
+        await signIn(p)
+        await newDeviceForm(p)
+        await p.fill('#f-manufacturer', 'Ubiquiti')
+        await p.fill('#f-model', 'U6-Lite')
+        await p.fill('#f-serial', sn)
+        return { ctx, p, sent, create: p.locator('form button[type=submit]') }
+      }
+      /** The lost answer's error: on screen, an alert with the focus, a toast and the "Open Items list" button. */
+      async function errorShown(p, label) {
+        await p.waitForSelector(`${ERROR}:has-text("The item may have been created - check the Items list before you create it again.")`)
+        await waitFor(`${label}: the error in view`, () => p.evaluate((sel) => {
+          const r = document.querySelector(sel).getBoundingClientRect()
+          return r.top >= 0 && r.bottom <= innerHeight
+        }, ERROR), 3000)
+        assert.equal(await p.getAttribute(ERROR, 'role'), 'alert', `${label}: read out`)
+        assert.ok(await p.evaluate((sel) => document.activeElement === document.querySelector(sel), ERROR), `${label}: the focus is on the error`)
+        await p.waitForSelector('.toast.err:has-text("The item may have been created - check the Items list")')
+        await p.waitForSelector(tid('item-check-list'))
+      }
+      async function asks(p, label) {
+        await p.waitForSelector(`${QUESTION}:has-text("This item may already exist")`)
+        assert.equal(norm(await p.innerText(`${QUESTION} p`)), 'Check the Items list first, or create it again?', label)
+        assert.equal(norm(await p.innerText(tid('dialog-confirm'))), 'Open Items list', label)
+        assert.equal(norm(await p.innerText(tid('dialog-cancel'))), 'Create again', label)
+      }
+
+      // phone: QuickIMS made the item, the answer was lost on the way back
+      const SN_LOST = `SN-NML-${RUN}`
+      const phone = await openForm({ width: 390, height: 844 }, true, SN_LOST)
+      try {
+        const { p, sent, create } = phone
+        const h = lose(true)
+        await p.route('**/api/items', h)
+        await create.tap()
+        await errorShown(p, 'phone')
+        await shot(p, '6-phone-lost-answer')
+        await p.unroute('**/api/items', h)
+        assert.equal(await withSerial(p, SN_LOST), 1, 'QuickIMS made the item once')
+        const before = sent.creates
+        await create.tap()
+        await asks(p, 'phone')
+        await shot(p, '6-phone-question')
+        // a tap beside the question: neither - nothing is sent, the form stays
+        const beside = await p.evaluate((sel) => ({ x: 20, y: Math.round(document.querySelector(sel).getBoundingClientRect().top / 2) }), QUESTION)
+        assert.ok(await p.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.classList.contains('modal-backdrop'), beside), 'beside the question is the backdrop')
+        await p.touchscreen.tap(beside.x, beside.y)
+        await p.waitForSelector(QUESTION, { state: 'detached' })
+        assert.ok(new URL(p.url()).pathname === '/items/new', 'the form stays')
+        // Open Items list: the list searched for the serial number shows the one item
+        await create.tap()
+        await asks(p, 'phone, again')
+        await p.tap(tid('dialog-confirm'))
+        await p.waitForURL((u) => u.pathname === '/items' && u.searchParams.get('q') === SN_LOST)
+        await p.waitForFunction((sn) => {
+          const rows = [...document.querySelectorAll('table tbody tr')]
+          return rows.length === 1 && rows[0].textContent.includes(sn)
+        }, SN_LOST, { timeout: 10000 })
+        assert.equal(sent.creates, before, 'nothing was sent after the lost answer')
+        assert.equal(await withSerial(p, SN_LOST), 1, 'still one item')
+      } finally {
+        await phone.ctx.close()
+      }
+
+      // desktop: QuickIMS never got the request; "Create again" creates the item, once
+      const SN_RETRY = `SN-NMR-${RUN}`
+      const desk = await openForm({ width: 1280, height: 860 }, false, SN_RETRY)
+      try {
+        const { p, sent, create } = desk
+        const h = lose(false)
+        await p.route('**/api/items', h)
+        await create.click()
+        await errorShown(p, 'desktop')
+        await p.unroute('**/api/items', h)
+        assert.equal(await withSerial(p, SN_RETRY), 0, 'not made')
+        const before = sent.creates
+        await create.click()
+        await asks(p, 'desktop')
+        await p.click(tid('dialog-cancel'))
+        await p.waitForURL(/\/items\/\d+$/)
+        assert.equal(await withSerial(p, SN_RETRY), 1, 'Create again made it once')
+        assert.equal(sent.creates, before + 1, 'one request')
+
+        // the proxy's own 502 (QuickIMS is down, it did not get the request): saved on this device at once, no question
+        const SN_502 = `SN-NMQ-${RUN}`
+        await newDeviceForm(p)
+        await p.fill('#f-manufacturer', 'Ubiquiti')
+        await p.fill('#f-model', 'U6-Lite')
+        await p.fill('#f-serial', SN_502)
+        const down = (route) => (route.request().method() === 'POST' ? route.fulfill({ status: 502, contentType: 'text/html', body: '<html><head><title>502 Bad Gateway</title></head></html>' }) : route.continue())
+        for (const url of ['**/api/items', '**/api/ops']) await p.route(url, down)
+        await create.click()
+        await p.waitForSelector('.toast:has-text("Saved on this device - it will be created when the connection is back")')
+        await p.waitForURL((u) => u.pathname === '/queue')
+        assert.equal(await p.locator(QUESTION).count(), 0, 'no question')
+        assert.equal(await withSerial(p, SN_502), 0, 'waits on this device')
+        for (const url of ['**/api/items', '**/api/ops']) await p.unroute(url, down)
+        await waitFor('the queued item created once QuickIMS answers again', async () => (await withSerial(p, SN_502)) === 1, 20000)
+      } finally {
+        await desk.ctx.close()
+        current = page
+      }
     })
   } finally {
     for (const undo of restore) await undo().catch(() => {})

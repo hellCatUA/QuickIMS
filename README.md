@@ -303,7 +303,8 @@ BASE=http://127.0.0.1:8000 QUICKIMS_USER=admin PASS=correct-horse-1 node e2e/nam
   simulated 1960g (its beeps counted) and a fake SRP-S300 on `PRINTER_HOST:PRINTER_PORT` (default
   127.0.0.1:8896, on the machine that runs the server) that decodes every label: repeats, a device
   already in QuickIMS, a reload, the review, Confirm with labels in scan order, offline and back, two
-  browsers confirming the same serial number, a phone, and a reload while saving. It names what it adds
+  browsers confirming the same serial number, a phone (each screen opening at its top), and a reload while
+  saving. It names what it adds
   anew on every run and puts back the settings it changes, so it can run again on the same instance;
   `SIM_OPTS` as for `scanner.cjs`, `COLOR_SCHEME=dark` for the dark theme, `SHOTS=<folder>` for
   screenshots.
@@ -316,8 +317,9 @@ BASE=http://127.0.0.1:8000 QUICKIMS_USER=admin PASS=correct-horse-1 node e2e/nam
   back and removes what it added (its printer, and the RMA template when it added it), so it can run
   again on the same instance; `SHOTS=<folder>` for screenshots.
 - `naming.cjs` sets up an automatic name with a prefix asked when scanning, creates items with it (the
-  preview, the `Last:` chip), renames one item and several items with Auto-name, and puts the Device
-  type's rule back at the end.
+  preview, the `Last:` chip), renames one item and several items with Auto-name, checks on a phone and a
+  desktop that a Create whose answer is lost is shown in view and asks before a second Create (and that a
+  proxy 502 still waits in the queue), and puts the Device type's rule back at the end.
 
 `scanner.cjs`, `quick-receive.cjs`, `label-editor.cjs` and `naming.cjs` also run on a new data directory
 without the smoke test when the server was started with `ADMIN_USERNAME` and `ADMIN_PASSWORD`: they then

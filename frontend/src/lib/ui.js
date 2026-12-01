@@ -169,9 +169,11 @@ export const vLiftToasts = {
 }
 
 // ---- confirm dialog -------------------------------------------------------------------
-export const dialog = reactive({ open: false, title: '', message: '', confirmText: 'OK', cancelText: 'Cancel', danger: false, resolve: null })
-export function confirmDialog(title, message = '', { confirmText = 'OK', cancelText = 'Cancel', danger = false } = {}) {
-  return new Promise((resolve) => Object.assign(dialog, { open: true, title, message, confirmText, cancelText, danger, resolve }))
+// Resolves true (the confirm button) or false (the cancel button). A tap beside the dialog answers `dismiss`: false, as
+// Cancel, unless the caller's cancel button is an action of its own (e.g. null = closed without a choice).
+export const dialog = reactive({ open: false, title: '', message: '', confirmText: 'OK', cancelText: 'Cancel', danger: false, dismiss: false, resolve: null })
+export function confirmDialog(title, message = '', { confirmText = 'OK', cancelText = 'Cancel', danger = false, dismiss = false } = {}) {
+  return new Promise((resolve) => Object.assign(dialog, { open: true, title, message, confirmText, cancelText, danger, dismiss, resolve }))
 }
 export function closeDialog(result) {
   const r = dialog.resolve

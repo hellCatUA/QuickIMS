@@ -22,6 +22,8 @@
 //      "… is already on …".
 //   7. A phone (390 × 844, touch): the setup, the scanning screen with its bottom bar, the review cards with theirs –
 //      all above the navigation and without sideways scrolling; a card's category chip changes the category in 2 taps.
+//      Each screen opens at its top: with 12 devices and the list scrolled to its end, Review shows its title, counts,
+//      filters and Check again, and Back to scanning the counter.
 //   8. A reload while saving: the server creates the devices but its answer never reaches the page; after the reload
 //      Continue sends the same operations again and the server answers "duplicate" - each device exists once and
 //      its label prints once.
@@ -211,6 +213,15 @@ const rows = (page) => page.$$eval(`${tid('quick-list')} .qrow`, (els) => els.ma
 async function noSidewaysScroll(page, what) {
   const w = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }))
   assert.ok(w.sw <= w.cw + 1, `${what}: the page scrolls sideways (${w.sw} > ${w.cw} px)`)
+}
+/** The page is at its top and `sel` is in view below the top bar (a screen of Quick scan opened at its top). */
+async function atItsTop(page, sel, what) {
+  const at = await page.evaluate((s) => {
+    const r = document.querySelector(s)?.getBoundingClientRect()
+    const top = document.querySelector('.topbar')?.getBoundingClientRect().bottom || 0
+    return { scrollY: Math.round(scrollY), shown: !!r && r.top >= top - 1 && r.bottom <= innerHeight }
+  }, sel)
+  assert.ok(at.scrollY === 0 && at.shown, `${what}: opens at its top (${JSON.stringify(at)})`)
 }
 /** The bar is on screen, in one piece, above the phone navigation. */
 async function barAboveNav(page, sel, what) {
@@ -643,6 +654,7 @@ async function labelAlone(page, printerId, itemId) {
         await shot(p3, '7-phone-setup', true)
         await p3.tap(tid('quick-start'))
         await p3.waitForSelector(tid('quick-scan'))
+        await atItsTop(p3, tid('quick-count'), 'the scanning screen after Start scanning')
         for (const v of [`PH-1-${RUN}`, `SN:PH-2-${RUN};MAC:${MAC_PHONE}`, UPS, `PH-3-${RUN}`]) {
           await typeSerial(p3, v)
           await sleep(150)
@@ -667,6 +679,30 @@ async function labelAlone(page, printerId, itemId) {
         assert.match(await p3.innerText('.qr-card[data-n="1"] [data-chip=category]'), /Equipment|Type default|Wi-Fi/, '#1 keeps its category')
         await noSidewaysScroll(p3, 'review after the change')
         await shot(p3, '7-phone-review')
+        // each screen opens at its top, not at the scroll position of the one before: Back to scanning, 12 devices,
+        // the list scrolled to its end → Review shows its title, counts, filters and Check again; and back again
+        await p3.tap(tid('quick-back'))
+        await p3.waitForSelector(tid('quick-scan'))
+        await atItsTop(p3, tid('quick-count'), 'the scanning screen after Back to scanning')
+        for (let i = 4; i <= 12; i++) {
+          await typeSerial(p3, `PH-${i}-${RUN}`)
+          await sleep(120)
+        }
+        await banner(p3, new RegExp(`^#12 · PH-12-${RUN}$`))
+        const scrolled = await p3.evaluate(() => {
+          window.scrollTo(0, document.documentElement.scrollHeight)
+          return Math.round(scrollY)
+        })
+        assert.ok(scrolled > 300, `the scanning screen scrolls to the end of its list (${scrolled} px)`)
+        await p3.tap(tid('quick-review'))
+        await p3.waitForSelector('.qr-card[data-n="12"]')
+        await atItsTop(p3, '.qr-head h2', 'the review')
+        for (const sel of [tid('quick-summary'), '.qr-pills', tid('quick-check')]) await atItsTop(p3, sel, `the review: ${sel}`)
+        await shot(p3, '7-phone-review-opens-at-top')
+        await p3.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+        await p3.tap(tid('quick-back'))
+        await p3.waitForSelector(tid('quick-scan'))
+        await atItsTop(p3, tid('quick-count'), 'the scanning screen after the review was scrolled')
       } finally {
         current = page
         await c3.close()

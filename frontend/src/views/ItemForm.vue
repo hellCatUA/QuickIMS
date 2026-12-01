@@ -9,7 +9,10 @@
 // once this device's code index has their list) a plain serial number goes to the first empty code field. A value already in another code field of this form is not
 // filled again: the "Already scanned" sound and "Already in this form: …". Values are stored without AIM ids and
 // control characters. Lines of one multi-line code from the COM scanner are joined (lib/scanner/burst.js).
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+// Errors: a failed Save scrolls its message (above the form) into view. A Create whose answer is lost may have created
+// the item: the message, a toast and an "Open Items list" button say so, and until the user has looked, the next Create
+// asks first ("Open Items list" · "Create again") instead of sending a second copy.
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import FieldInputs from '@/components/FieldInputs.vue'
 import Icon from '@/components/Icon.vue'
@@ -31,7 +34,7 @@ import { onScan } from '@/lib/scanner/bus'
 import { doubleScan } from '@/lib/scanner/session'
 import { categoryPath, devicePrinter, find, itemFields, store } from '@/lib/store'
 import { detectTracking } from '@/lib/tracking'
-import { feedback, toast } from '@/lib/ui'
+import { confirmDialog, feedback, toast } from '@/lib/ui'
 
 const props = defineProps({ id: { type: Number, default: null } })
 const route = useRoute()
@@ -40,6 +43,10 @@ const editing = computed(() => !!props.id)
 const saving = ref(false)
 const errors = ref({})
 const formError = ref('')
+const errorBox = ref(null)
+// A Create whose answer was lost (the connection broke, or the proxy gave up waiting): QuickIMS may have created the
+// item. Until the user has looked, the next Create asks before it sends (a second copy would get the same serial).
+const mayExist = ref(false)
 const pickLoc = ref(false)
 const printAfter = ref(!!devicePrinter())
 
@@ -339,7 +346,31 @@ function payload() {
 }
 const askedGiven = () => Object.keys(cleanInputs(nameInput.value, { dropEmpty: true })).length > 0
 
+/** The error above the form into view, and read out (role=alert; the focus moves to it): it is out of sight of Create. */
+async function showError() {
+  await nextTick()
+  const box = errorBox.value
+  if (!box) return
+  box.scrollIntoView({ block: 'center' })
+  box.focus({ preventScroll: true })
+}
+/** The Items list, searched for the most specific value of this form: a code, else a typed name (else the newest first). */
+function openItemsList() {
+  const codes = [form.code, ...fields.value.filter((f) => f.type === 'code').map((f) => form.attributes[f.key]), ...form.identifiers.map((i) => i.value)]
+  const q = String(codes.find(hasValue) ?? (hasValue(form.name) ? form.name : '')).trim()
+  router.push(q ? { path: '/items', query: { q } } : '/items')
+}
+
 async function save() {
+  if (!editing.value && mayExist.value) {
+    // the last Create may have made this item: look first, or create it again on purpose (a tap beside: neither)
+    const look = await confirmDialog('This item may already exist', 'Check the Items list first, or create it again?', {
+      confirmText: 'Open Items list', cancelText: 'Create again', dismiss: null,
+    })
+    if (look === null) return
+    if (look) return openItemsList()
+    mayExist.value = false
+  }
   saving.value = true
   errors.value = {}
   formError.value = ''
@@ -380,7 +411,9 @@ async function save() {
           // POST has no op id that would stop a queued copy from making a second item, so that stays an error.
           if (!e.offline) throw e
           if (e.httpStatus !== 502 && e.httpStatus !== 503) {
-            throw new Error(`${e.message}. The item may have been created - check the Items list before you create it again.`)
+            const lost = new Error(`${e.message}. The item may have been created - check the Items list before you create it again.`)
+            lost.mayExist = true
+            throw lost
           }
         }
       }
@@ -407,6 +440,11 @@ async function save() {
   } catch (e) {
     if (e.fieldErrors) errors.value = e.fieldErrors
     formError.value = e.message
+    if (e.mayExist) {
+      mayExist.value = true
+      toast('The item may have been created - check the Items list', 'err')
+    }
+    showError()
   } finally {
     saving.value = false
   }
@@ -416,7 +454,13 @@ async function save() {
 <template>
   <div class="page narrow">
     <div class="page-head"><h1>{{ editing ? 'Edit item' : 'New item' }}</h1></div>
-    <div v-if="formError" class="notice error"><Icon name="alert-circle" size="sm" /><div>{{ formError }}</div></div>
+    <div v-if="formError" ref="errorBox" class="notice error form-error" role="alert" tabindex="-1" data-testid="item-form-error">
+      <Icon name="alert-circle" size="sm" />
+      <div class="form-error-body">
+        <div>{{ formError }}</div>
+        <button v-if="mayExist" class="btn small" type="button" data-testid="item-check-list" @click="openItemsList"><Icon name="magnify" size="sm" /> Open Items list</button>
+      </div>
+    </div>
     <form class="card" @submit.prevent="save">
       <div class="form-grid two">
         <div class="field required">
@@ -506,4 +550,7 @@ async function save() {
 
 <style scoped>
 .codes-kind { flex-shrink: 0; align-self: center; }
+.form-error-body { display: flex; flex-direction: column; align-items: flex-start; gap: 0.5rem; min-width: 0; }
+/* focused by showError() so that it is read out; the ring stays for keyboard use (:focus-visible) */
+.form-error:focus:not(:focus-visible) { outline: none; }
 </style>

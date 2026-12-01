@@ -726,10 +726,13 @@ const onVisible = () => document.visibilityState === 'visible' && ['scan', 'revi
 function widen(on) {
   root.value?.closest?.('.page')?.classList.toggle('quick-wide', on)
 }
-watch(screen, (s) => {
+watch(screen, (s, old) => {
   if (s === 'scan' || s === 'review') requestLock()
   else releaseLock()
   nextTick(() => widen(s !== 'setup'))
+  // every screen opens at its top, as the page does: not at the scroll position of the screen before it (after a long
+  // scanning list, the review would open among its cards, with its title, counts and Check again out of sight)
+  if (s !== old) window.scrollTo(0, 0)
 }, { flush: 'post' })
 
 defineExpose({ handleScan, typeId })
