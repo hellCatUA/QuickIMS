@@ -126,7 +126,7 @@ defineExpose({ open: show, close })
       @click="show(btn)"
     >
       <Icon v-if="current" :name="current.icon" size="sm" />
-      <span class="truncate fp-shown" :class="{ muted: !model && !emptyLabel }">{{ shown || placeholder }}</span>
+      <span class="fp-shown" :class="{ muted: !model && !emptyLabel }">{{ shown || placeholder }}</span>
       <Icon name="chevron-down" size="sm" class="muted" />
     </button>
     <PopSheet v-if="open" :title="title" :anchor="anchor" :width="560" testid="field-picker-sheet" @close="close">
@@ -202,7 +202,12 @@ defineExpose({ open: show, close })
 <style scoped>
 .fp { display: block; min-width: 0; }
 .fp-btn { width: 100%; justify-content: flex-start; font-weight: 500; text-align: left; min-height: 40px; }
-.fp-shown { flex: 1; min-width: 0; }
+/* a long choice wraps to a second line instead of being cut off on a phone (e.g. "Automatic (the type's serial number
+   field)"), and is cut only after two lines */
+.fp-shown {
+  flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; overflow: hidden;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+}
 .fp-search { margin-bottom: 0.6rem; }
 .fp-back { margin-left: -0.35rem; }
 .fp-t-src { display: none; }
