@@ -475,7 +475,11 @@ async function restoreDraft(d) {
   form.category_id = d.form.category_id ?? null
   form.status_id = d.form.status_id ?? null
 }
-onBeforeRouteLeave(() => (lostPending() ? keepDraft() : dropDraft()))
+// (returns nothing: a leave guard's value can cancel or redirect the navigation)
+onBeforeRouteLeave(() => {
+  if (lostPending()) keepDraft()
+  else dropDraft()
+})
 
 async function save() {
   if (!editing.value && mayExist.value) {
