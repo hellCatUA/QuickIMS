@@ -1137,6 +1137,29 @@ async function soundsSection(page) {
   })
 }
 
+// Two scans 100 ms apart in scanner mode (design v2 F5, BEL queue): the answers are whole patterns - Scan accepted
+// (2 beeps) and Scan rejected (3) never mix, in whichever order the lookups finish - and the second pattern starts no
+// sooner than twice the shared pause (2 x 120 ms, set before) after the first one's last beep.
+async function belQueue(page, item, { ok = 2, error = 3, gapMs = 120 } = {}) {
+  await page.goto(BASE + '/scan')
+  await waitReady(page)
+  await settle(page)
+  const t = Date.now()
+  await S.scan(page, item.code)
+  await sleep(100)
+  await S.scan(page, 'QIMS-NO-SUCH-CODE-7')
+  await page.waitForSelector(`main a.list-item[href="/items/${item.id}"]`)
+  await page.waitForSelector('main .title:has-text("QIMS-NO-SUCH-CODE-7")')
+  await expectBels(page, t, ok + error)
+  const at = (await S.events(page, 'bel', t)).map((e) => e.at)
+  const gaps = at.slice(1).map((x, i) => x - at[i])
+  const split = gaps.indexOf(Math.max(...gaps)) + 1 // the first beep of the second pattern
+  const said = `${gaps.join(', ')} ms between the beeps`
+  assert.ok(split === ok || split === error, `two whole patterns of ${ok} and ${error} beeps, not mixed: ${said}`)
+  assert.ok(gaps[split - 1] >= 2 * gapMs - 10, `the second pattern waits 2 x ${gapMs} ms after the first: ${said}`)
+  assert.ok(gaps.every((g, i) => i === split - 1 || (g >= gapMs - 40 && g < 2 * gapMs - 40)), `the beeps of one pattern are ${gapMs} ms apart: ${said}`)
+}
+
 // Scan page: QuickIMS confirmations played on the scanner (mode and patterns set before).
 async function scanFeedback(page, item, { ok = 2, error = 3 } = {}) {
   await page.goto(BASE + '/scan')
@@ -3025,6 +3048,7 @@ async function fixesSection(browser, state) {
     await connectSection(page)
     if (want('sounds')) {
       await soundsSection(page)
+      await step('scan page: two scans 100 ms apart give two whole BEL patterns, 2 x the pause apart', () => belQueue(page, item))
       await step('scan page: confirmations beep on the scanner, not the computer', () => scanFeedback(page, item))
     }
     if (want('scanning')) await scanningSection(page)
