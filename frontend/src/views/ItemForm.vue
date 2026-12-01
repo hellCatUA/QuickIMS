@@ -11,20 +11,23 @@
 // control characters. Lines of one multi-line code from the COM scanner are joined (lib/scanner/burst.js).
 // Errors: a field's own error ("Please check the fields", 422) keeps the view and the focus on the first field with an
 // error - in view where it is, scrolled to only when it is out of sight. An error without a field scrolls its message
-// (above the form) into view. A Create whose answer is lost may have created the item: the message, a toast and an
-// "Open Items list" button say so, and until the user has looked, the next Create asks first ("Open Items list" ·
-// "Create again") instead of sending a second copy.
+// (above the form) into view. A Create whose answer is lost may have created the item: the message and a toast say so,
+// and "Check the Items list" looks for it in place (lib/items/lostcreate.js) - "Found: <the item>" with a link, or "Not
+// found in the Items list - you can create it again" - while the form stays as it is. Until the check has found nothing,
+// the next Create asks first instead of sending a second copy. Leaving the form meanwhile (e.g. to the item found)
+// keeps it in this page's history entry: Back brings back the input, the message, the result and the question.
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import FieldInputs from '@/components/FieldInputs.vue'
 import Icon from '@/components/Icon.vue'
 import LocationPicker from '@/components/LocationPicker.vue'
 import ScanField from '@/components/ScanField.vue'
 import NameField from '@/components/fields/NameField.vue'
-import { get, net, patch, post } from '@/lib/api'
+import { api, get, net, patch, post, qs } from '@/lib/api'
 import { normalizeIdentifier } from '@/lib/codes'
-import { KIND_LABELS } from '@/lib/fields/catalog'
+import { IDENTITY_KINDS, KIND_LABELS } from '@/lib/fields/catalog'
 import { cleanInputs, formIdentifiers, nameRequest, rememberInputs } from '@/lib/fields/naming'
+import { checkPlan, foundByLookup, foundBySearch, foundRecent, mergeFound, recentSince, uniqueKeys } from '@/lib/items/lostcreate'
 import { lookupCode } from '@/lib/lookup'
 import { codeIndex } from '@/lib/offline/codeindex'
 import { submitOp } from '@/lib/offline/queue'
@@ -48,8 +51,12 @@ const formError = ref('')
 const errorBox = ref(null)
 const detailsRef = ref(null) // the Details fields (FieldInputs): where a field's own error shows
 // A Create whose answer was lost (the connection broke, or the proxy gave up waiting): QuickIMS may have created the
-// item. Until the user has looked, the next Create asks before it sends (a second copy would get the same serial).
+// item. Until the Items list check has found nothing, the next Create asks before it sends (a second copy would get the
+// same serial number).
 const mayExist = ref(false)
+const lostAt = ref(0) // when that Create was sent (this device's clock)
+// the Items list checked in place: {state: 'busy' | 'found' | 'none' | 'error', found: [], error, of: the values checked}
+const check = ref(null)
 const pickLoc = ref(false)
 const printAfter = ref(!!devicePrinter())
 
@@ -80,6 +87,8 @@ onMounted(async () => {
     }
     return
   }
+  const draft = window.history.state?.[DRAFT_KEY]
+  if (draft?.form) return restoreDraft(draft) // Back to a form left after a lost answer
   const q = route.query
   form.item_type_id = Number(q.type_id) || store.itemTypes.find((t) => !t.is_archived)?.id || null
   if (q.code) form.code = String(q.code)
@@ -379,26 +388,118 @@ async function showFieldError() {
   field.querySelector('input:not([type=hidden]), select, textarea')?.focus({ preventScroll: true })
   return true
 }
-/** The Items list, searched for the most specific value of this form: a code, else a typed name (else the newest first). */
-function openItemsList() {
-  const codes = [form.code, ...fields.value.filter((f) => f.type === 'code').map((f) => form.attributes[f.key]), ...form.identifiers.map((i) => i.value)]
-  const q = String(codes.find(hasValue) ?? (hasValue(form.name) ? form.name : '')).trim()
-  router.push(q ? { path: '/items', query: { q } } : '/items')
+// ---- after a Create whose answer was lost: the Items list checked in place (lib/items/lostcreate.js) -------------------
+/**
+ * Look for the item the lost Create may have made, without leaving the form: its identifying codes through the lookup
+ * (and the Items list search for such a field without "Find by scanning"), else the items of its type made since then
+ * with its values. The result shows in the message above the form, brought into view. Nothing found: the next Create
+ * sends without asking. The check cannot run (QuickIMS still unreachable): it says so, and Create still asks.
+ */
+async function checkItemsList() {
+  if (check.value?.state === 'busy') return
+  const kinds = [...IDENTITY_KINDS, ...uniqueKeys([...store.itemTypes, ...store.categories])]
+  const plan = checkPlan({ code: form.code, name: form.name, attributes: form.attributes, identifiers: form.identifiers }, fields.value, kinds, kindLabel)
+  const of = checkedValues()
+  check.value = { state: 'busy', found: [], error: '', of }
+  try {
+    let found = []
+    if (plan.lookup.length) {
+      const res = await post('/api/lookup/batch', { codes: plan.lookup.map((e) => e.value) })
+      found = foundByLookup(res?.results, plan.lookup, kinds)
+    }
+    for (const e of plan.search) {
+      const page = await get('/api/items', { q: e.value, include_closed: true, sort: 'created', per_page: 50 })
+      found = mergeFound(found, foundBySearch(page?.items, e))
+    }
+    if (plan.recent) {
+      const params = { type_id: form.item_type_id, q: plan.recent.hint, include_closed: true, sort: 'created', per_page: 50 }
+      const res = await api('GET', `/api/items${qs(params)}`, undefined, { raw: true })
+      const page = await res.json()
+      const since = recentSince({ lostAt: lostAt.value, now: Date.now(), serverNow: Date.parse(res.headers.get('date') || '') })
+      found = foundRecent(page?.items, plan.recent, since)
+    }
+    check.value = { state: found.length ? 'found' : 'none', found, error: '', of }
+    if (!found.length && of === checkedValues()) mayExist.value = false
+  } catch (e) {
+    check.value = { state: 'error', found: [], error: e.message, of }
+  }
+  showError()
 }
+// An answer counts (it is shown and the next Create asks by it) only while the form holds the values it was given; after
+// a change the question is the general one again, and Check the Items list looks for the new values.
+const checkedValues = () => JSON.stringify([form.item_type_id, form.code, form.name, form.attributes, form.identifiers])
+const checked = computed(() => (check.value && (check.value.state === 'busy' || check.value.of === checkedValues()) ? check.value : null))
+const madeAt = (iso) => {
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+}
+
+// ---- the form kept for Back while a lost answer is pending -----------------------------------------------------------
+// Leaving the form after a lost answer (e.g. to an item the check found) keeps it in this page's history entry, so Back
+// brings back what was entered, the message, the check's result and the question before a second Create. A new "New
+// item" is a new entry and starts empty; a Create that succeeds replaces the entry.
+const DRAFT_KEY = 'qimsItemDraft'
+const lostPending = () => !editing.value && (mayExist.value || !!check.value)
+function keepDraft() {
+  try {
+    const draft = JSON.parse(JSON.stringify({
+      form, nameInput: nameInput.value, printAfter: printAfter.value, formError: formError.value, mayExist: mayExist.value,
+      check: check.value?.state === 'busy' ? null : check.value, lostAt: lostAt.value,
+    }))
+    window.history.replaceState({ ...(window.history.state || {}), [DRAFT_KEY]: draft }, '')
+  } catch {
+    /* the browser keeps no state here: Back starts an empty form, as before */
+  }
+}
+function dropDraft() {
+  const s = window.history.state
+  if (!s || !(DRAFT_KEY in s)) return
+  try {
+    const rest = { ...s }
+    delete rest[DRAFT_KEY]
+    window.history.replaceState(rest, '')
+  } catch {
+    /* ignore */
+  }
+}
+async function restoreDraft(d) {
+  Object.assign(form, d.form)
+  nameInput.value = d.nameInput || {}
+  printAfter.value = !!d.printAfter
+  formError.value = d.formError || ''
+  mayExist.value = !!d.mayExist
+  check.value = d.check || null
+  lostAt.value = Number(d.lostAt) || 0
+  await nextTick() // the type's watcher has set the type's category and status: the form's own come back
+  form.category_id = d.form.category_id ?? null
+  form.status_id = d.form.status_id ?? null
+}
+onBeforeRouteLeave(() => (lostPending() ? keepDraft() : dropDraft()))
 
 async function save() {
   if (!editing.value && mayExist.value) {
-    // the last Create may have made this item: look first, or create it again on purpose (a tap beside: neither)
-    const look = await confirmDialog('This item may already exist', 'Check the Items list first, or create it again?', {
-      confirmText: 'Open Items list', cancelText: 'Create again', dismiss: null,
-    })
-    if (look === null) return
-    if (look) return openItemsList()
+    const found = checked.value?.state === 'found' ? checked.value.found : []
+    if (found.length) {
+      // the check found it: a second one only on purpose (a tap beside: Cancel)
+      const names = found.slice(0, 3).map((it) => `${it.name} (${it.code})`).join(', ') + (found.length > 3 ? ` and ${found.length - 3} more` : '')
+      const again = await confirmDialog('This item is already in the Items list', `Found: ${names}. Create it again anyway?`, {
+        confirmText: 'Create again', danger: true,
+      })
+      if (!again) return
+    } else {
+      // the last Create may have made this item: look first, or create it again on purpose (a tap beside: neither)
+      const look = await confirmDialog('This item may already exist', 'Check the Items list first, or create it again?', {
+        confirmText: 'Check the Items list', cancelText: 'Create again', dismiss: null,
+      })
+      if (look === null) return
+      if (look) return checkItemsList()
+    }
     mayExist.value = false
   }
   saving.value = true
   errors.value = {}
   formError.value = ''
+  check.value = null
   try {
     let item
     const names = nameRequest({
@@ -427,6 +528,7 @@ async function save() {
       if (names.auto_name && askedGiven()) rememberInputs(form.item_type_id, nameInput.value)
     } else {
       if (net.online) {
+        const sentAt = Date.now()
         try {
           item = await post('/api/items', { ...payload(), ...names })
         } catch (e) {
@@ -438,6 +540,7 @@ async function save() {
           if (e.httpStatus !== 502 && e.httpStatus !== 503) {
             const lost = new Error(`${e.message}. The item may have been created - check the Items list before you create it again.`)
             lost.mayExist = true
+            lost.sentAt = sentAt
             throw lost
           }
         }
@@ -467,6 +570,7 @@ async function save() {
     formError.value = e.message
     if (e.mayExist) {
       mayExist.value = true
+      lostAt.value = e.sentAt || Date.now()
       toast('The item may have been created - check the Items list', 'err')
     }
     // a field's own error: the view stays with the fields; an error without a field (a lost answer, ...): the box
@@ -484,7 +588,23 @@ async function save() {
       <Icon name="alert-circle" size="sm" />
       <div class="form-error-body">
         <div>{{ formError }}</div>
-        <button v-if="mayExist" class="btn small" type="button" data-testid="item-check-list" @click="openItemsList"><Icon name="magnify" size="sm" /> Open Items list</button>
+        <template v-if="!editing && (mayExist || checked)">
+          <button class="btn small" type="button" :disabled="checked?.state === 'busy'" data-testid="item-check-list" @click="checkItemsList">
+            <Icon :name="checked?.state === 'busy' ? 'refresh' : 'magnify'" size="sm" :class="{ spin: checked?.state === 'busy' }" />
+            {{ checked?.state === 'busy' ? 'Checking the Items list…' : 'Check the Items list' }}
+          </button>
+          <div v-if="checked && checked.state !== 'busy'" class="form-check" data-testid="item-check-result" :data-state="checked.state">
+            <template v-if="checked.state === 'found'">
+              <div class="strong">Found:</div>
+              <RouterLink v-for="it in checked.found" :key="it.id" :to="`/items/${it.id}`" class="form-check-item" data-testid="item-check-found">
+                <span class="form-check-name"><span class="strong">{{ it.name }}</span> <span class="code-tag">{{ it.code }}</span></span>
+                <span class="small muted">{{ it.created_at ? `Created ${madeAt(it.created_at)}` : `${it.label}: ${it.value}` }}</span>
+              </RouterLink>
+            </template>
+            <div v-else-if="checked.state === 'none'">Not found in the Items list - you can create it again.</div>
+            <div v-else>Could not check the Items list: {{ checked.error }}</div>
+          </div>
+        </template>
       </div>
     </div>
     <form class="card" @submit.prevent="save">
@@ -577,6 +697,9 @@ async function save() {
 <style scoped>
 .codes-kind { flex-shrink: 0; align-self: center; }
 .form-error-body { display: flex; flex-direction: column; align-items: flex-start; gap: 0.5rem; min-width: 0; }
+.form-check { display: flex; flex-direction: column; gap: 0.15rem; min-width: 0; max-width: 100%; }
+.form-check-item { display: flex; flex-direction: column; justify-content: center; min-width: 0; max-width: 100%; padding: 0.2rem 0; }
+.form-check-name { overflow-wrap: anywhere; }
 /* focused by showError() so that it is read out; the ring stays for keyboard use (:focus-visible) */
 .form-error:focus:not(:focus-visible) { outline: none; }
 </style>

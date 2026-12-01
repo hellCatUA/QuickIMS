@@ -85,9 +85,22 @@ get, e.g. `Automatic: AP-2236K0012345`. It follows the form as you fill it in.
 - **Offline** (also while QuickIMS restarts behind the proxy), the item is saved on this device and named
   when the queued change reaches the server. When the connection breaks while an item is being created,
   the form scrolls up to say so (a message at the bottom says it too) and keeps what you entered: the item
-  may have been created. **Open Items list** searches the list for the item's serial number or other code.
-  Until you have looked, **Create** asks first: "This item may already exist" with **Open Items list** and
-  **Create again**, so a second tap never makes a second copy by mistake.
+  may have been created. **Check the Items list** looks for it without leaving the form, and the answer
+  shows under the message:
+  - **Found:** the item, with a link to it. It is looked up by the codes that belong to one item only - the
+    QuickIMS label code, the serial number, MAC address, IMEI, asset tag and fields marked unique - never
+    by a part number or product barcode, which many items share. A form without such a code (a box of
+    cables with its part number) finds the items of its type made since then with the same values (and
+    the same name, if you typed one), each with the time it was made.
+  - **Not found in the Items list - you can create it again.** The next **Create** makes it.
+  - **Could not check the Items list: …** while QuickIMS still cannot be reached; try again later.
+
+  Until the check has found nothing, **Create** asks first - "This item may already exist" with **Check
+  the Items list** and **Create again**, or, once it was found, "This item is already in the Items list" -
+  so a second tap never makes a second copy by mistake. If you open the item found (or another page) and
+  come back with the browser's Back button, the form, the message and the question are still there.
+- A field the server finds wrong ("Please check the fields", e.g. a required field left empty) shows its
+  own message, and the form keeps that field in view with the cursor in it.
 - Items created by the CSV/Excel import are named by the rule too (without asked values).
 
 ## Renaming items
