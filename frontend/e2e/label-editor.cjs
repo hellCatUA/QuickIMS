@@ -14,7 +14,7 @@
 //   6. Unsaved changes: Close asks "Discard changes to this template?" - Keep editing, Escape asks again, Discard
 //      closes and nothing is saved.
 //   7. A phone (390 × 844, touch): the type text dragged 5 mm to the right with a finger → saved x + 5 ± 0.5 mm; the
-//      handles take a 44 px finger; no sideways scrolling.
+//      handles take a 44 px finger, also at the label's edge; no sideways scrolling.
 //   8. Administration → Statuses → RMA → "Add the RMA 32×40 template" adds "Item RMA 32x40 - 40 mm roll" and chooses
 //      it; Save; the template's editor then says "Used by: Status RMA".
 //   9. The print dialog's "Use as default on this device" remembers the everyday 32x20 template (one label of 160 rows).
@@ -512,18 +512,39 @@ async function printNow(page, printerName) {
         await touchDrag(pp, cdp, from, { x: from.x + 5 * scale, y: from.y })
         await waitFor('the inspector of the dragged text', async () => (await pp.locator(tid('inspector-x')).count()) === 1)
         near(await numberIn(pp, tid('inspector-x')), before.x + 5, 0.5, 'x after the finger drag')
-        // a handle takes a finger: its touch area is at least 44 px
-        await pp.click(tid('element-chip-0'))
-        const hit = await pp.evaluate(() => {
-          const h = document.querySelector('[data-testid="label-el-0"] [data-testid="label-handle-se"]')
+        // a handle takes a finger: its touch area is at least 44 px, also where the element ends at the label's edge
+        // (the name text ends 0.4 mm from the right edge). Measured as a finger finds it: the extent, through the drawn
+        // handle's center, of the points where the page hit-tests the handle (its larger ::before area, less what the
+        // canvas clips).
+        const hitOf = (i, hd) => pp.evaluate(([i, hd]) => {
+          const h = document.querySelector(`[data-testid="label-el-${i}"] [data-testid="label-handle-${hd}"]`)
+          if (!h) return { w: 0, h: 0, selected: document.querySelector('.lc-box.sel')?.dataset.index ?? null }
+          h.scrollIntoView({ block: 'center' }) // the whole touch area on the screen
           const r = h.getBoundingClientRect()
-          const b = getComputedStyle(h, '::before')
-          const n = (v) => parseFloat(v)
-          return { w: r.width - n(b.left) - n(b.right), h: r.height - n(b.top) - n(b.bottom) }
-        })
-        assert.ok(hit.w >= 44 && hit.h >= 44, `the handle's touch area: ${JSON.stringify(hit)}`)
+          const cx = r.left + r.width / 2
+          const cy = r.top + r.height / 2
+          const hits = (x, y) => document.elementFromPoint(x, y) === h
+          let x0 = cx
+          let x1 = cx
+          let y0 = cy
+          let y1 = cy
+          while (hits(x0 - 1, cy) && x0 > cx - 80) x0--
+          while (hits(x1 + 1, cy) && x1 < cx + 80) x1++
+          while (hits(cx, y0 - 1) && y0 > cy - 80) y0--
+          while (hits(cx, y1 + 1) && y1 < cy + 80) y1++
+          return { w: x1 - x0 + 1, h: y1 - y0 + 1 }
+        }, [i, hd])
+        for (const [i, handles] of [[0, ['se']], [NAME_TEXT, ['se', 'ne']]]) {
+          await pp.click(tid(`element-chip-${i}`)) // selects it (a second tap on its chip would deselect it)
+          for (const hd of handles) {
+            const hit = await hitOf(i, hd)
+            assert.ok(hit.w >= 44 && hit.h >= 44, `the touch area of element ${i}'s ${hd} handle: ${JSON.stringify(hit)}`)
+          }
+        }
         const sideways = await pp.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
         assert.ok(sideways <= 1, `the page scrolls sideways by ${sideways} px`)
+        const sheetSideways = await pp.evaluate(() => { const m = document.querySelector('.modal'); return m.scrollWidth - m.clientWidth })
+        assert.ok(sheetSideways <= 1, `the editor's sheet scrolls sideways by ${sheetSideways} px`)
         await shot(pp, '7-phone')
         await saveEditor(pp)
         const after = (await templateNamed(pp, T20)).elements[TYPE_TEXT]

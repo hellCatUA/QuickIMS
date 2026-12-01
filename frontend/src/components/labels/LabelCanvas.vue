@@ -31,12 +31,21 @@ const props = defineProps({
 const emit = defineEmits(['select', 'change', 'remove', 'duplicate', 'undo', 'redo'])
 
 const wrap = ref(null)
+const stageEl = ref(null)
 const labelEl = ref(null)
 const avail = ref(0)
 const viewH = ref(typeof window !== 'undefined' ? window.innerHeight : 800)
 let observer = null
+/** The room for the label: the stage's width less its padding (the room around the label for the handles, larger on
+ *  touch screens - see the styles). */
 function measure() {
-  avail.value = wrap.value?.clientWidth || 0
+  const st = stageEl.value
+  if (st) {
+    const cs = getComputedStyle(st)
+    avail.value = Math.max(0, st.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0))
+  } else {
+    avail.value = wrap.value?.clientWidth || 0
+  }
   viewH.value = window.innerHeight
 }
 onMounted(() => {
@@ -55,10 +64,9 @@ onBeforeUnmount(() => {
 
 const W = computed(() => (Number(props.template.width_mm) > 0 ? Number(props.template.width_mm) : 50))
 const H = computed(() => (Number(props.template.height_mm) > 0 ? Number(props.template.height_mm) : 25))
-const PAD = 8 // the stage around the label: room for the handles
 /** Pixels per millimeter: the label as wide as there is room (at most maxWidth), at most 55 % of the window tall. */
 const scale = computed(() => {
-  const room = Math.max(120, Math.min(props.maxWidth, (avail.value || props.maxWidth) - 2 * PAD))
+  const room = Math.max(120, Math.min(props.maxWidth, avail.value || props.maxWidth))
   const tall = Math.max(220, Math.round(viewH.value * 0.55))
   return Math.max(1, Math.min(room / W.value, tall / H.value))
 })
@@ -313,7 +321,7 @@ defineExpose({ focus: focusCanvas, scale })
 
 <template>
   <div ref="wrap" class="lc">
-    <div class="lc-stage label-preview" @pointerdown="onStageDown">
+    <div ref="stageEl" class="lc-stage label-preview" @pointerdown="onStageDown">
       <div
         ref="labelEl"
         class="lc-label"
@@ -376,6 +384,11 @@ defineExpose({ focus: focusCanvas, scale })
 .lc { min-width: 0; }
 .lc-stage { padding: 8px; min-height: 0; overflow: hidden; display: grid; place-items: center; }
 @media (min-width: 640px) { .lc-stage { padding: 16px; } }
+/* a touch screen: 30 px of stage around the label, so the handles' touch areas (which reach 30 px out of an element, see
+   below) are not cut off at the label's edges by the stage, which clips */
+@media (pointer: coarse) { .lc-stage { padding: 30px; } }
+/* a phone: the stage runs over the dialog's side padding (1rem) to the sheet's edges, so the label stays about as wide */
+@media (pointer: coarse) and (max-width: 639px) { .lc-stage { margin: 0 -1rem; border-radius: 0; } }
 .lc-label {
   position: relative; background: #fff; box-shadow: var(--shadow-lg); outline: none; flex-shrink: 0;
   -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
@@ -423,12 +436,14 @@ defineExpose({ focus: focusCanvas, scale })
   .lc-handle.edge { display: block; }
 }
 @media (pointer: coarse) {
-  /* at least 44 px to touch, reaching out of the box more than into it */
-  .lc-handle::before { inset: -17px; }
-  .h-nw::before { inset: -25px -9px -9px -25px; }
-  .h-ne::before { inset: -25px -25px -9px -9px; }
-  .h-se::before { inset: -9px -25px -25px -9px; }
-  .h-sw::before { inset: -9px -9px -25px -25px; }
+  /* 48 px to touch (at least 44 px), a corner's reaching 30 px out of the box and 18 px into it. The ::before is laid out
+     against the handle's padding box - the 10 px square less its 2 px border, 6 px - so each inset is 3 px less than the
+     reach: 3 + 27 = 30, 3 + 15 = 18. A line's ends: 24 px around the end. */
+  .lc-handle::before { inset: -21px; }
+  .h-nw::before { inset: -27px -15px -15px -27px; }
+  .h-ne::before { inset: -27px -27px -15px -15px; }
+  .h-se::before { inset: -15px -27px -27px -15px; }
+  .h-sw::before { inset: -15px -15px -27px -27px; }
 }
 .lc-guide { position: absolute; pointer-events: none; z-index: 5; }
 .lc-guide.v { top: -6px; bottom: -6px; width: 0; border-left: 1px solid var(--accent); }
