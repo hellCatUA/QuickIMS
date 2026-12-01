@@ -12,13 +12,23 @@ QuickIMS draws every label itself and sends it to the printer as an image. Three
 
 Each device chooses its default printer under *This device*.
 
+Contents: [How labels are made](#how-labels-are-made) · [Designing labels](#designing-labels) ·
+[A label per status or category](#a-label-per-status-or-category) ·
+[BIXOLON SRP-S300](#bixolon-srp-s300-linerless-escpos) · [ZPL label printers](#zpl-label-printers-over-the-network) ·
+[PDF](#other-printers-pdf) · [Pre-printed labels](#pre-printed-labels)
+
 ## How labels are made
 
-Templates are edited in Administration → Label templates: size in millimeters and a list of
-elements - QR code, Code 128, text (wraps, shrinks to fit, ellipsis), lines and boxes.
-Placeholders: `{{code}}`, `{{name}}`, `{{type}}`, `{{category}}`, `{{status}}`,
-`{{location_path}}`, `{{f.<field>}}`, `{{ident.serial}}`, `{{date}}`, `{{org}}`… The QR code
-encodes the item's or location's **QuickIMS code** (not a URL).
+Templates are edited in Administration → Label templates on a canvas (see
+[Designing labels](#designing-labels)): a size in millimeters and a list of elements - QR code, Code 128,
+text (wraps, shrinks to fit, ellipsis), lines and boxes. What an element prints is chosen with a field
+picker (source, then field: *Category → Category short name*, *Codes → Serial number*, *Status → Status*),
+never typed as `{{…}}`. Underneath, the template stores placeholders, which *Edit as text* shows and API
+users can write: `{{code}}`, `{{name}}`, `{{type}}`, `{{category}}`, `{{status}}`, `{{location_path}}`,
+`{{f.<field>}}`, `{{ident.serial}}`, `{{ident_new.tracking}}` (the newest tracking number),
+`{{category.short}}`, `{{date}}`, `{{org}}`… with options such as `{{ident.serial|before:"S/N "}}` (the
+text before it is printed only when the value is there); [Automatic names](naming.md#the-rule-as-text)
+describes the syntax. The QR code encodes the item's or location's **QuickIMS code** (not a URL).
 
 QuickIMS draws each label itself at the printer's resolution (203 or 300 dpi; the SRP-S300 prints
 203 dpi) with DejaVu fonts, so Cyrillic and other scripts print correctly and no printer-resident
@@ -34,6 +44,114 @@ Starter templates:
   *Add 40 mm roll templates* adds missing ones (matched by name) and can make them the defaults.
 
 Adjust the size to your label roll.
+
+## Designing labels
+
+Administration → Label templates → the pencil of a template (or *Template* for a new one). The label is
+shown at scale, and its background is QuickIMS's own drawing of it - the image the printer gets (BIXOLON
+SRP printers turn it black and white with their *Black threshold*, so a thin gray stroke can differ by a
+dot). Each element has a box over the drawing.
+
+- **The printer line** (under the template's name and size) checks the template against this device's
+  printer (*This device* → printer): *Printer: SRP-S300 (this device) · 203 dpi · Fits the 32 mm print
+  width ✓*, *Turned 90° to fit*, *Prints upright (the printer's Rotate setting would make it too wide)*,
+  or in red *Too wide for SRP-S300 – make it at most 32 mm wide, or at most 32 mm tall to be turned*. The
+  32 mm come from the printer's saved printable width (256 dots at 203 dpi), not from a fixed number. A
+  label that is too wide also gets a dashed red line where the print width ends. Without a BIXOLON SRP
+  printer on this device the line is a *Preview at 203 / 300 dpi* choice.
+- **Select** an element by tapping or clicking it, or with its chip under the label (*QR code*, *Name*,
+  *Serial number*, …) - the easy way to reach a tiny element on a phone.
+- **Move** it by dragging; **resize** it with the handles of the selected element: four corners (with a
+  mouse also the four edges), one corner on a QR code (it stays square), the two ends of a line. An
+  element cannot be dragged off the label; numbers typed in the inspector can place it anywhere.
+- **Snap**: *0.5 mm* (the default), *1 dot* (one printer dot: 0.125 mm at 203 dpi) or *Off*. Edges and
+  centers also snap to guides - the label's edges and center lines and the other elements' edges and
+  centers - within 1 mm (1.5 mm with a finger), drawn as lines while you drag. The choice is kept on this
+  device.
+- **Keyboard** (click the label first): arrows move the selected element by the snap step (0.5 mm while
+  snapping is off), Shift+arrows by 2 mm; Delete removes it; Ctrl+D (Cmd+D) duplicates it; Ctrl+Z undoes,
+  Ctrl+Shift+Z or Ctrl+Y redoes; Escape deselects (it does not close the editor).
+- **Undo / Redo**: the last 50 changes of the size and the elements.
+- **Add**: *+ Field* opens the field picker; the field is added as text (with an optional *Text before*,
+  e.g. `S/N `, printed only when the field has a value), as a QR code or as a barcode. *+ Text*, *+ QR
+  code*, *+ Barcode*, *+ Line* and *+ Box* add an element sized to this template; new elements go below
+  the lowest one, or to the top left when there is no room.
+- **The inspector** (beside the label on a computer, below it on a phone) changes the selected element:
+  - text: the content as chips (tap one for *Text before*, *Text after*, *If empty, use*, *Letters*,
+    *Hide this text when the field is empty* and, for codes, *Use the newest code of this kind*), size,
+    bold, font (*Sans*, *Condensed*, *Mono*), alignment, *Lines* (1, 2, 3, *Any*), *Shrink long text down
+    to (pt)* (6 pt for new elements), position and size, *To the right edge*, *To the bottom edge*;
+  - QR code: the content (the QuickIMS code unless you pick another field), size, error correction,
+    quiet zone;
+  - barcode (Code 128): the content and its box; line and box: thickness, *Filled* for boxes;
+  - *Duplicate*, *Forward* and *Back* (which element is drawn on top), *Delete*.
+- **Warnings**: after each change QuickIMS checks every element and marks problems in red on the label,
+  on the element's chip and in the inspector: *Text is cut off*, *Text shrunk to 6.5 pt*, *Outside the
+  label - 1.5 mm past the right edge*, *QR code too small for 23 characters - make it bigger*, *QR code
+  modules are 1 dot wide …*, *Bars are 1 dot wide and may not scan - make it wider or use a QR code*,
+  *Cannot encode … as Code 128*. Fix them before printing.
+- **Preview with**: *Sample data* fills every field the template uses (code fields `SN123456789`, MAC
+  fields `78:45:58:AA:BB:CC`, other fields their default or their name), or *Item…* (*Location…* for
+  location templates): scan or type an item's code (the box has a camera button), or search by name. While
+  the editor is open, scanning an item's QuickIMS label with a keyboard-mode scanner or the COM scanner
+  previews the label with that item too.
+- **Used by** lists what prints the template: statuses, categories, item and location types, workflows and
+  printers (as their default), or *nothing yet*.
+- **Closing** with changes that are not saved asks *Discard changes to this template?* (*Discard* · *Keep
+  editing*).
+
+On a phone the name, target and size sit in a *Template* section you open by tapping it, and *Close* and
+*Save* stay at the bottom. Elements move with a finger; swipe outside them to scroll.
+
+### Code 128 on a 32 mm label
+
+Code 128 can be used on the 32 mm labels of the 40 mm roll, but a serial number of about 11 characters
+across 32 mm leaves bars of 1 dot at 203 dpi, and the editor warns *Bars are 1 dot wide and may not scan*.
+**Not tested yet**: whether such bars printed by the SRP-S300 scan reliably has not been tried. QR codes
+are the default for codes for this reason. To try it, print a template with a Code 128 of a real serial
+number and scan it with the 1960g (and a phone); please note the result here.
+
+## A label per status or category
+
+An item that becomes RMA can print its RMA label, and the switches of a category their own: a template
+can be chosen per status and per category.
+
+- Administration → Statuses → (edit) → **Label template**: *Automatic (category or type)* or a template.
+  *Add the RMA 32×40 template* adds *Item RMA 32x40 - 40 mm roll* (status, QuickIMS code, RMA number,
+  fault and `To vendor` with the newest tracking number) and chooses it.
+- Administration → Categories → (edit) → **Label template**: *Inherit (now: …)* or a template. A category
+  without one uses its parent's.
+- Only templates for items (or *Anything*) can be chosen. Deleting a template removes these links.
+
+Which template a label gets, first match wins:
+
+1. a template chosen in the print dialog, or set in a workflow (*Label template*);
+2. the item's status template;
+3. its category's template (the category itself, then its parents);
+4. this device's default: the template saved with *Use as default on this device* in the print dialog;
+5. the printer's default template (Administration → Printers, *Default template*) - only when the
+   printer prints by itself, not for PDFs;
+6. the item type's template;
+7. the default template for items (*Default for this kind*), then the first one.
+
+Locations: a chosen template, this device's default, the printer's default, the location type's, the
+default, the first. Existing installations print as before: no status or category has a template until
+you choose one, and the device default keeps its place above the printer's and the type's templates.
+
+The print dialog opens on **Automatic** and says what the server chose for the first label and why, e.g.
+*Automatic – Item RMA 32x40 (status RMA)*, *… (category Switches)*, *… (this device's default)*, *…
+(printer default)*, *… (type Device)*; with several labels *Automatic (each label by its status, category
+or type)*. Its preview is the label that prints. A template picked in the dialog wins over everything.
+
+Status changes can print by themselves: Administration → Workflows → a status workflow (Install, RMA,
+Ship, …) → *Print label after the change*: *No* (the default), *Automatically (on the device's label
+printer)* or *Ask*, with *Label template* *Automatic (status, category or type)* or a template. Prints
+started by a workflow do not use this device's default template.
+
+The RMA template's last line, `To vendor` and an 18-character UPS tracking number at 6 pt, does not fit
+on one line of 30.8 mm: it prints `To vendor…`, and the editor marks it *Text is cut off*. Two lines fit
+when you make room for them: the fault text 6.8 mm tall, and the tracking line at Y 34.7 mm, 5.2 mm tall,
+*Lines* 2.
 
 ## BIXOLON SRP-S300 (linerless, ESC/POS)
 
