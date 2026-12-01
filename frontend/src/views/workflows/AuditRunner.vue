@@ -14,7 +14,8 @@ import { lookupCode } from '@/lib/lookup'
 import { itemsInSubtree } from '@/lib/offline/codeindex'
 import { submitOp } from '@/lib/offline/queue'
 import { onScan } from '@/lib/scanner/bus'
-import { store } from '@/lib/store'
+import { doubleScan } from '@/lib/scanner/session'
+import { find, store } from '@/lib/store'
 import { feedback, toast } from '@/lib/ui'
 
 const props = defineProps({ wf: { type: Object, required: true } })
@@ -47,9 +48,19 @@ async function chooseLocation(l) {
     expected.value = res.items
     offlineExpected.value = false
   } catch {
-    expected.value = itemsInSubtree(l.id).map((i) => ({ id: i.id, code: i.code, name: i.name }))
+    expected.value = itemsInSubtree(l.id).map((i) => ({ id: i.id, code: i.code, name: i.name, type_id: i.type_id }))
     offlineExpected.value = true
   }
+}
+
+// The session of a scanned location (design F5): what was found, not expected and unknown here, until another location
+// is chosen. A repeat is counted as before (×n); its sound is "Already scanned" - except for items counted by quantity
+// while "Count quantities" is on, where scanning again is how they are counted.
+const byQuantity = (it) => (it?.tracking || find.type(it?.type?.id ?? it?.type_id)?.tracking) === 'bulk'
+const countsQuantity = (it) => !!o.value.count_quantities && byQuantity(it)
+function repeated(source, it, before) {
+  if (countsQuantity(it)) feedback[before]()
+  else doubleScan('audit', source, before)
 }
 
 onMounted(async () => {
@@ -81,19 +92,25 @@ async function onScanned({ value, source = 'manual' }) {
     const m = res?.matches.find((x) => x.entity_type === 'item')
     if (m && expectedById.value.has(m.id)) hit = expectedById.value.get(m.id)
     else if (m) {
-      if (!unexpected.value.some((u) => u.id === m.id)) unexpected.value.unshift(m.item)
+      // not expected here: listed once
+      if (unexpected.value.some((u) => u.id === m.id)) return repeated(source, m.item, 'warn')
+      unexpected.value.unshift(m.item)
       return feedback.warn()
     } else if (res?.matches.some((x) => x.entity_type === 'location')) {
       return feedback.read(source)
     } else {
-      if (!unknown.value.includes(value)) unknown.value.unshift(value)
+      // unknown: listed once
+      if (unknown.value.some((u) => normalizeCode(u) === code)) return repeated(source, null, 'error')
+      unknown.value.unshift(value)
       return feedback.error()
     }
   }
   const m = new Map(found.value)
-  m.set(hit.id, (m.get(hit.id) || 0) + 1)
+  const n = (m.get(hit.id) || 0) + 1
+  m.set(hit.id, n)
   found.value = m
-  feedback.ok()
+  if (n > 1) repeated(source, hit, 'ok')
+  else feedback.ok()
 }
 let off = null
 onMounted(() => (off = onScan(onScanned, { allowRepeat: true })))

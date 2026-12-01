@@ -29,6 +29,8 @@ numbers of the User Guide (see [Sources](#sources)).
   PDF417 labels) depend on the scanner's control-character output settings. QuickIMS understands
   them when they arrive as Ctrl+key; plain tracking numbers and 1D carrier barcodes are not
   affected.
+- A 2D code with **several lines** arrives as one scan per line (the scanner presses Enter after each
+  line) - see [Codes with several lines](#codes-with-several-lines).
 
 ### COM port (USB Serial) - what it adds
 
@@ -36,7 +38,8 @@ numbers of the User Guide (see [Sources](#sources)).
   arrive intact - useful for GS1 and 2D carrier labels.
 - **No focus problems:** scans cannot end up in another window or field.
 - **Long codes arrive at once** (no per-key typing; "Intercharacter delays are not supported in USB
-  serial emulation", p. 127).
+  serial emulation", p. 127), and a code with several lines reaches the scan rules as one scan - see
+  [Codes with several lines](#codes-with-several-lines).
 - **Two-way link:** QuickIMS talks to the scanner with Honeywell's serial commands (p. 239-243). It
   reads and changes the scanner's sounds and settings, plays its own confirmations as scanner beeps,
   starts scans and takes photos with the scanner - see
@@ -64,8 +67,9 @@ photos with it.
 - *Keyboard Country Layout*: **USA** (keyboard mode).
 - *Reread Delay* (p. 92): only active in presentation mode; QuickIMS ignores an identical scan
   within 350 ms anyway (adjustable under *This device*).
-- *AIM ID* prefixes (`]C1…`, `]d2…`, p. 124) are understood and stripped. Honeywell's own
-  one-character *Code I.D.* is not - do not add it.
+- *AIM ID* prefixes (`]C1…`, `]d2…`, p. 124) are understood and stripped: values that scans put into
+  fields (Receive, New item) never contain them. Honeywell's own one-character *Code I.D.* is not - do
+  not add it.
 - *MaxiCode* is **off** from the factory (p. 205): turn it on to read UPS labels. *PDF417* (FedEx)
   is on (p. 194).
 - *Prohibit QR Code with Web Link* is **on** from the factory (p. 201): QR codes that contain "http"
@@ -266,7 +270,17 @@ workflows and Free mode). At the bottom of the Sounds tab, *Play confirmations o
   will beep every time a BEL character is received from the host" (p. 78). Choosing a scanner mode
   turns *Beep on BEL* on (saved).
 - Beeps per event (0-5 each, with a *Test* button): *Scan accepted* 1, *Needs attention* 2, *Scan
-  rejected* 3, *Every scan* 0; 150 ms between beeps.
+  rejected* 3, *Every scan* 0, *Already scanned* 4, fast (50 ms apart; its *Pause* can also be *Same as
+  the others*); 150 ms between the other beeps. In the scanner modes each event also has *On scanner*,
+  which plays its beeps on the scanner only.
+- *Already scanned* plays when something is scanned again in the same session: the same Quick scan
+  batch or workflow run, the item form, the Free mode list (see [Receiving](receiving.md) for what
+  counts as the same device). Its computer sound and the places it plays
+  in are set under *This device* → *Feedback* → *Already scanned (double scan)*. Patterns of
+  consecutive scans never mix: each starts at least twice the pause after the last beep of the one
+  before (300 ms with 150 ms). Whether 4 fast beeps sound clearly different from the 3 of *Scan
+  rejected* on the 1960g is not verified (the BEL tone and length are not documented) - try it with
+  *On scanner*.
 - Without a ready COM scanner, or while the scanner's *Beep on BEL* is off as far as QuickIMS last
   read it (for example after a factory reset), QuickIMS plays its confirmations on the computer
   speaker; while it has not read *Beep on BEL* yet, it plays them on both. With *Ask the scanner for
@@ -319,6 +333,25 @@ workflows and Free mode). At the bottom of the Sounds tab, *Play confirmations o
   from the scanned text) and *AIM ID prefix off* (removes all prefixes, p. 125). QuickIMS does not
   read the prefix or suffix back (the guide shows no example for it), so the tab shows the result of
   the last command.
+
+### Codes with several lines
+
+A QR code or Data Matrix on a device label often holds several values, one per line (`SN:FOC123`,
+`MAC:00:11:22:33:44:55`). The 1960g sends each line with its own suffix, so in USB Serial mode the lines of
+one code arrive a few milliseconds apart.
+
+- In Receive (both modes), New and Edit item, on the Scan rules page and in the test box of an automatic
+  name, QuickIMS joins lines from the COM scanner that arrive less than 60 ms apart into one scan, so a
+  [scan rule](receiving.md#scan-rules) sees the whole code and fills every value of one device. Nobody
+  pulls the trigger twice within 60 ms, and the wait is not noticeable.
+- A joined code that no rule fits is split into its lines again, and each line is handled as a scan of its
+  own, in order - exactly as without rules.
+- **Keyboard mode** cannot be joined this way (the lines arrive 100-300 ms apart, as the scanner types
+  them): each line is a scan of its own. Rules with a *Named value* or *Text after* still put every value
+  into the same device, but a *Part* rule that counts lines needs the COM scanner or the camera.
+- The **camera** returns the whole code at once.
+- Other pages (the Scan page, workflows other than Receive, Free mode) take each line as a scan, as
+  before.
 
 ### Photos from the scanner
 
@@ -533,7 +566,11 @@ your real one.
 
 *This device* → *Scan test* shows every scan with its source, length and control characters
 (`⟨GS⟩`), and whether it looks like a carrier tracking number. The *Scanner* page (USB Serial mode)
-lists the scans that arrive while it is open, on the Connection tab.
+lists the scans that arrive while it is open, on the Connection tab. Administration → *Scan rules* →
+*Test a scan* shows what the scan rules read from a device label (see [Receiving](receiving.md#scan-rules)).
+
+`frontend/e2e/scanner.cjs` drives the Scanner pages with the simulated 1960g of `e2e/honeywell-sim.js`,
+and `frontend/e2e/quick-receive.cjs` runs Quick scan in Receive with it (see the README).
 
 ## Sources
 
