@@ -58,17 +58,19 @@ ITEM_RMA_32x40 = [
      "max_lines": 1, "min_size": 6},
     {"type": "text", "x": 15.8, "y": 6, "w": 15.6, "h": 3.6, "text": "{{code}}", "size": 8, "font": "mono",
      "max_lines": 1, "min_size": 6},
-    {"type": "text", "x": 15.8, "y": 10.2, "w": 15.6, "h": 5, "text": '{{f.rma_number|before:"RMA "}}', "size": 7,
+    # 5.5 mm tall, so the number can take a second line (up to 11 characters after "RMA "); 5 mm held one line
+    {"type": "text", "x": 15.8, "y": 10.2, "w": 15.6, "h": 5.5, "text": '{{f.rma_number|before:"RMA "}}', "size": 7,
      "max_lines": 2, "min_size": 6},
     {"type": "line", "x": 0.6, "y": 15.8, "w": 30.8, "h": 0, "thickness": 0.3},
     {"type": "text", "x": 0.6, "y": 16.4, "w": 30.8, "h": 7, "text": "{{name}}", "size": 8, "bold": True,
      "max_lines": 2, "min_size": 6},
     {"type": "text", "x": 0.6, "y": 23.8, "w": 30.8, "h": 3.6, "text": '{{ident.serial|before:"S/N "}}', "size": 7,
      "font": "mono", "max_lines": 1, "min_size": 6},
-    {"type": "text", "x": 0.6, "y": 27.8, "w": 30.8, "h": 7.6, "text": "{{f.rma_reason}}", "size": 7, "max_lines": 2,
+    {"type": "text", "x": 0.6, "y": 27.8, "w": 30.8, "h": 6.8, "text": "{{f.rma_reason}}", "size": 7, "max_lines": 2,
      "min_size": 6},
-    {"type": "text", "x": 0.6, "y": 35.8, "w": 30.8, "h": 3.6, "text": '{{ident_new.tracking|before:"To vendor "}}',
-     "size": 6, "max_lines": 1, "min_size": 6},
+    # two lines: "To vendor" and a tracking number of up to 22 characters (one 6 pt line held 14, no UPS or USPS number)
+    {"type": "text", "x": 0.6, "y": 34.7, "w": 30.8, "h": 5.2, "text": '{{ident_new.tracking|before:"To vendor "}}',
+     "size": 6, "max_lines": 2, "min_size": 6},
 ]
 
 PRESETS: dict[str, dict] = {

@@ -150,10 +150,10 @@ has the same choice (*Print label after saving*): after each item in *One by one
 scan* (see [Receiving](receiving.md#4-confirm-and-labels)). Prints started by a workflow do not use this
 device's default template.
 
-The RMA template's last line, `To vendor` and an 18-character UPS tracking number at 6 pt, does not fit
-on one line of 30.8 mm: it prints `To vendor…`, and the editor marks it *Text is cut off*. Two lines fit
-when you make room for them: the fault text 6.8 mm tall, and the tracking line at Y 34.7 mm, 5.2 mm tall,
-*Lines* 2.
+The RMA template prints an RMA number of up to 11 characters after `RMA ` (on a second line when needed),
+a fault of about 50 characters on two lines, and `To vendor` with a tracking number of up to 22 characters
+(UPS 18, USPS 22) on the line below. A longer value is cut, and the editor marks it *Text is cut off*: make
+its box larger or its text smaller in the editor.
 
 ## BIXOLON SRP-S300 (linerless, ESC/POS)
 

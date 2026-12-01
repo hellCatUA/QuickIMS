@@ -184,3 +184,16 @@ def test_rma_preset(admin, ref):
     assert texts == ["RMA", item["code"], "RMA R-778", "Ubiquiti U6-Lite", "S/N SN-RMA-1", "No power",
                      "To vendor 9400111899223197428490"]
     assert all(e["error"] is None and not any(w.startswith("Outside") for w in e["warnings"]) for e in els)
+    # every text prints whole: a 22-digit USPS number after "To vendor", an 11-character RMA number
+    assert not [e["text"] for e in els if e["type"] == "text" and e["cut"]]
+    item2 = ok(admin.post("/api/items", json={
+        "item_type_id": ref["type"]["Device"]["id"], "status_id": ref["status"]["RMA"]["id"],
+        "attributes": {"manufacturer": "Ubiquiti", "model": "U6-Lite", "serial": "SN-RMA-2",
+                       "rma_number": "RMA-2026-04", "rma_reason": "No power after a firmware update"},
+        "identifiers": [{"kind": "tracking", "value": "1Z999AA10123456784"}]}))
+    els2 = ok(admin.post("/api/labels/layout", json={"template_id": tpl["id"],
+                                                     "target": {"type": "item", "id": item2["id"]}}))["elements"]
+    assert [e["text"] for e in els2 if e["type"] == "text"][2:] == [
+        "RMA RMA-2026-04", "Ubiquiti U6-Lite", "S/N SN-RMA-2", "No power after a firmware update",
+        "To vendor 1Z999AA10123456784"]
+    assert not [e["text"] for e in els2 if e["type"] == "text" and e["cut"]]

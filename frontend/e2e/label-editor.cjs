@@ -25,7 +25,7 @@
 //      TransitionRunner) skips step 10 and this print, and says so.
 //  12. The item's print dialog opens on "Automatic – Item RMA 32x40 (status RMA)" although this device remembers the
 //      everyday template; the preview and the print are 256 × 320 dots, and the label has the status, the code, the
-//      RMA number, the fault (each whole) and "To vendor <the tracking number>" (the newest one).
+//      RMA number, the fault and "To vendor <the tracking number>" (the newest one), each whole.
 //
 //   BASE=http://127.0.0.1:8000 QUICKIMS_USER=admin PASS=correct-horse-1 PRINTER_PORT=8897 SHOTS=/tmp/shots node e2e/label-editor.cjs
 //
@@ -585,7 +585,7 @@ async function printNow(page, printerName) {
 
     // ---- 10. the RMA workflow prints the RMA label by itself ---------------------------------------------------------------
     const tracking = UPS
-    // short, digits only: the RMA template's line holds "RMA " and about 6 characters at 7 pt ("RMA R-4711")
+    // the RMA template's line holds "RMA " and up to 11 characters (a second line when needed)
     const rmaNumber = `R-${String(Date.now() % 10000).padStart(4, '0')}`
     const fault = `No power ${RUN.slice(-4)}`
     let printsAfter = false // the workflow editor offers "Print label after the change" (and the runner prints)
@@ -663,10 +663,10 @@ async function printNow(page, printerName) {
         assert.ok(e, `the RMA label has "${want}": ${JSON.stringify(layoutTexts(lay))}`)
         assert.ok(!e.cut && !e.error, `"${want}" is printed whole: ${JSON.stringify(e)}`)
       }
-      // the newest tracking number (the one to the vendor); the preset's 6 pt line is too short for a whole UPS number
+      // the newest tracking number (the one to the vendor), whole: "To vendor" and the UPS number take two lines
       const vendor = elementWith(`To vendor ${tracking}`)
       assert.ok(vendor, `the RMA label has "To vendor ${tracking}": ${JSON.stringify(layoutTexts(lay))}`)
-      if (vendor.cut) log(`  note: the RMA template's last line cuts "To vendor ${tracking}" (${vendor.warnings.join(', ')}) - docs/printing.md says how to make room`)
+      assert.ok(!vendor.cut && !vendor.error, `"To vendor ${tracking}" is printed whole: ${JSON.stringify(vendor)}`)
     })
   } finally {
     for (const undo of restore) await undo().catch(() => {})
