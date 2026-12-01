@@ -27,7 +27,7 @@ import { resolveOne } from '@/lib/lookup'
 import { isEscpos, rollLayout } from '@/lib/printing'
 import { onScan } from '@/lib/scanner/bus'
 import { readLocalJSON, writeLocalJSON } from '@/lib/storage'
-import { devicePrinter, loadBootstrap, store } from '@/lib/store'
+import { categoryPath, categoryShortName, devicePrinter, loadBootstrap, store } from '@/lib/store'
 import { confirmDialog, feedback, toast, toastError } from '@/lib/ui'
 
 const edit = ref(null)
@@ -308,7 +308,8 @@ watch(kind, (k, before) => {
 })
 
 /** "Sample data": a value for every field the template uses (code fields SN123456789, MAC fields 78:45:58:AA:BB:CC,
- * other fields their default, else their label), sent as the preview's `sample` (f, ident, ident_new). */
+ * other fields their default, else their label), sent as the preview's `sample` (f, ident, ident_new). A template a
+ * status or a category uses is previewed with that status or category (the RMA label with "RMA", not "Received"). */
 const sampleValues = computed(() => {
   const used = new Set()
   for (const el of els.value) for (const s of [el.text, el.data]) if (typeof s === 'string') for (const r of refsOf(s)) used.add(r)
@@ -322,6 +323,16 @@ const sampleValues = computed(() => {
     if (v === undefined && head !== 'f') v = SAMPLES.kinds[key]
     if (v === undefined || v === null || v === '') continue
     ;(out[head] ||= {})[key] = v
+  }
+  const id = edit.value?.id
+  if (id && kind.value === 'item') {
+    const st = store.statuses.find((s) => s.label_template_id === id)
+    if (st) out.status = { _: st.name, name: st.name }
+    const cat = store.categories.find((c) => c.label_template_id === id)
+    if (cat) {
+      const path = categoryPath(cat.id) || cat.name
+      out.category = { _: path, name: cat.name, path, short: categoryShortName(cat.id) }
+    }
   }
   return out
 })
