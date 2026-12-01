@@ -9,9 +9,11 @@
 // once this device's code index has their list) a plain serial number goes to the first empty code field. A value already in another code field of this form is not
 // filled again: the "Already scanned" sound and "Already in this form: …". Values are stored without AIM ids and
 // control characters. Lines of one multi-line code from the COM scanner are joined (lib/scanner/burst.js).
-// Errors: a failed Save scrolls its message (above the form) into view. A Create whose answer is lost may have created
-// the item: the message, a toast and an "Open Items list" button say so, and until the user has looked, the next Create
-// asks first ("Open Items list" · "Create again") instead of sending a second copy.
+// Errors: a field's own error ("Please check the fields", 422) keeps the view and the focus on the first field with an
+// error - in view where it is, scrolled to only when it is out of sight. An error without a field scrolls its message
+// (above the form) into view. A Create whose answer is lost may have created the item: the message, a toast and an
+// "Open Items list" button say so, and until the user has looked, the next Create asks first ("Open Items list" ·
+// "Create again") instead of sending a second copy.
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import FieldInputs from '@/components/FieldInputs.vue'
@@ -44,6 +46,7 @@ const saving = ref(false)
 const errors = ref({})
 const formError = ref('')
 const errorBox = ref(null)
+const detailsRef = ref(null) // the Details fields (FieldInputs): where a field's own error shows
 // A Create whose answer was lost (the connection broke, or the proxy gave up waiting): QuickIMS may have created the
 // item. Until the user has looked, the next Create asks before it sends (a second copy would get the same serial).
 const mayExist = ref(false)
@@ -354,6 +357,28 @@ async function showError() {
   box.scrollIntoView({ block: 'center' })
   box.focus({ preventScroll: true })
 }
+/** Whether all of `el` shows between the top bar and the bottom navigation (phones). */
+function inView(el) {
+  const r = el.getBoundingClientRect()
+  const top = document.querySelector('.topbar')?.getBoundingClientRect().bottom || 0
+  const nav = document.querySelector('.bottomnav')
+  const bottom = nav && getComputedStyle(nav).display !== 'none' ? nav.getBoundingClientRect().top : window.innerHeight
+  return r.top >= top && r.bottom <= bottom
+}
+/**
+ * A field's own error (422 "Please check the fields"): the focus goes to the first field with an error, which stays in
+ * view where it is (it is scrolled to only when it is out of sight) - the box above the form says the rest.
+ * -> false when no field of the form shows one of the errors (then the box is the place).
+ */
+async function showFieldError() {
+  if (!Object.keys(errors.value || {}).length) return false
+  await nextTick()
+  const field = detailsRef.value?.$el?.querySelector?.('.field .error')?.closest('.field')
+  if (!field) return false
+  if (!inView(field)) field.scrollIntoView({ block: 'center' })
+  field.querySelector('input:not([type=hidden]), select, textarea')?.focus({ preventScroll: true })
+  return true
+}
 /** The Items list, searched for the most specific value of this form: a code, else a typed name (else the newest first). */
 function openItemsList() {
   const codes = [form.code, ...fields.value.filter((f) => f.type === 'code').map((f) => form.attributes[f.key]), ...form.identifiers.map((i) => i.value)]
@@ -438,13 +463,14 @@ async function save() {
     toast(editing.value ? 'Saved' : `Created ${item.code}`, 'ok')
     router.replace(`/items/${item.id}`)
   } catch (e) {
-    if (e.fieldErrors) errors.value = e.fieldErrors
+    if (e.fieldErrors && typeof e.fieldErrors === 'object') errors.value = e.fieldErrors
     formError.value = e.message
     if (e.mayExist) {
       mayExist.value = true
       toast('The item may have been created - check the Items list', 'err')
     }
-    showError()
+    // a field's own error: the view stays with the fields; an error without a field (a lost answer, ...): the box
+    if (!(await showFieldError())) showError()
   } finally {
     saving.value = false
   }
@@ -510,7 +536,7 @@ async function save() {
 
       <template v-if="fields.length">
         <h3 class="mt">Details</h3>
-        <FieldInputs v-model="form.attributes" :fields="fields" :errors="errors" :armed-key="armedKey" @scanned="onFieldScanned" />
+        <FieldInputs ref="detailsRef" v-model="form.attributes" :fields="fields" :errors="errors" :armed-key="armedKey" @scanned="onFieldScanned" />
       </template>
 
       <template v-if="!editing">

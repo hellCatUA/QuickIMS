@@ -319,7 +319,8 @@ BASE=http://127.0.0.1:8000 QUICKIMS_USER=admin PASS=correct-horse-1 node e2e/nam
 - `naming.cjs` sets up an automatic name with a prefix asked when scanning, creates items with it (the
   preview, the `Last:` chip), renames one item and several items with Auto-name, checks on a phone and a
   desktop that a Create whose answer is lost is shown in view and asks before a second Create (and that a
-  proxy 502 still waits in the queue), and puts the Device type's rule back at the end.
+  proxy 502 still waits in the queue), checks on a phone that a field's own error ("Please check the
+  fields") keeps the view and the focus on that field, and puts the Device type's rule back at the end.
 
 `scanner.cjs`, `quick-receive.cjs`, `label-editor.cjs` and `naming.cjs` also run on a new data directory
 without the smoke test when the server was started with `ADMIN_USERNAME` and `ADMIN_PASSWORD`: they then

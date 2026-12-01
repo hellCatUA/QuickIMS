@@ -16,6 +16,9 @@
 //      nothing and asks "This item may already exist" - a tap beside the question does nothing, "Open Items list" lists
 //      the one item QuickIMS made, "Create again" (QuickIMS never got the first one) creates it once. A proxy 502 still
 //      saves the item on this device without asking, and it is created when QuickIMS answers again.
+//   7. A field's own error on a phone (the Device's Model made required for this step): Create → 422 "Please check the
+//      fields" - the page does not jump to the box above the form; the focus is on Model and its error "Model is
+//      required" is in view; with the model filled in, Create makes the item (no question).
 //
 //   BASE=http://127.0.0.1:8000 QUICKIMS_USER=admin PASS=correct-horse-1 SHOTS=/tmp/shots node e2e/naming.cjs
 //
@@ -411,6 +414,60 @@ async function create(page) {
       } finally {
         await desk.ctx.close()
         current = page
+      }
+    })
+
+    // ---- 7. a field's own error -----------------------------------------------------------------------------------------
+    await step('7. a phone, 422 "Please check the fields": the view and the focus stay on the field with the error (Model), not on the box above the form', async () => {
+      const now = (await apiOk(page, 'GET', '/api/item-types')).find((t) => t.id === device.id)
+      await apiOk(page, 'PUT', `/api/item-types/${device.id}`, { ...now, fields: now.fields.map((f) => (f.key === 'model' ? { ...f, required: true } : f)) })
+      const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 1 })
+      try {
+        const p = await ctx.newPage()
+        p.setDefaultTimeout(15000)
+        watch(p, /status of 422/)
+        current = p
+        await signIn(p)
+        const SN_422 = `SN-NMF-${RUN}`
+        await newDeviceForm(p)
+        await p.fill('#f-manufacturer', 'Ubiquiti')
+        await p.fill('#f-serial', SN_422) // the Model stays empty
+        const create = p.locator('form button[type=submit]')
+        await create.scrollIntoViewIfNeeded()
+        const before = await p.evaluate(() => Math.round(scrollY))
+        assert.ok(before > 0, `the phone scrolls down to Create (${before} px)`)
+        const answered = p.waitForResponse((r) => new URL(r.url()).pathname === '/api/items' && r.request().method() === 'POST')
+        await create.tap()
+        assert.equal((await answered).status(), 422, 'the server asks for the Model')
+        await p.waitForSelector(`${tid('item-form-error')}:has-text("Please check the fields")`)
+        await p.waitForFunction(() => document.activeElement?.id === 'f-model', null, { timeout: 3000 }).catch(() => {})
+        const at = await p.evaluate(() => {
+          const err = document.querySelector('#f-model')?.closest('.field')?.querySelector('.error')
+          const r = err?.getBoundingClientRect()
+          const top = document.querySelector('.topbar').getBoundingClientRect().bottom
+          const navTop = document.querySelector('.bottomnav').getBoundingClientRect().top
+          return {
+            text: err?.textContent.trim(), inView: !!r && r.top >= top && r.bottom <= navTop, scrollY: Math.round(scrollY),
+            focus: document.activeElement?.id || document.activeElement?.dataset?.testid || document.activeElement?.tagName,
+          }
+        })
+        await shot(p, '7-phone-field-error')
+        assert.equal(at.text, 'Model is required', 'the field says what is missing')
+        assert.equal(at.focus, 'f-model', `the focus is on Model (${JSON.stringify(at)})`)
+        assert.ok(at.inView, `Model's error is in view (${JSON.stringify(at)})`)
+        // the box appears above the form; the browser keeps what is in view where it was (scroll anchoring) - the page
+        // never moves up to the box
+        assert.ok(at.scrollY >= before - 2, `the page stays where it was: no jump to the box above the form (${before} → ${at.scrollY})`)
+        await p.fill('#f-model', 'U6-Lite')
+        await create.tap()
+        await p.waitForURL(/\/items\/\d+$/)
+        assert.equal(await p.locator('.modal[role=alertdialog]').count(), 0, 'no question')
+        const made = (await apiOk(p, 'GET', `/api/items?q=${encodeURIComponent(SN_422)}&per_page=10`)).items
+        assert.equal(made.length, 1, 'created once the Model is filled in')
+      } finally {
+        await ctx.close()
+        current = page
+        await apiOk(page, 'PUT', `/api/item-types/${device.id}`, now) // the Model as it was
       }
     })
   } finally {
