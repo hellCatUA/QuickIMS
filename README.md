@@ -303,10 +303,10 @@ BASE=http://127.0.0.1:8000 QUICKIMS_USER=admin PASS=correct-horse-1 node e2e/nam
   simulated 1960g (its beeps counted) and a fake SRP-S300 on `PRINTER_HOST:PRINTER_PORT` (default
   127.0.0.1:8896, on the machine that runs the server) that decodes every label: repeats, a device
   already in QuickIMS, a reload, the review, Confirm with labels in scan order, offline and back, two
-  browsers confirming the same serial number, a phone (each screen opening at its top), and a reload while
-  saving. It names what it adds
-  anew on every run and puts back the settings it changes, so it can run again on the same instance;
-  `SIM_OPTS` as for `scanner.cjs`, `COLOR_SCHEME=dark` for the dark theme, `SHOTS=<folder>` for
+  browsers confirming the same serial number, a phone (each screen opening at its top; a refused device
+  fixed and sent again without the results jumping to their top), and a reload while saving. It names
+  what it adds anew on every run and puts back the settings it changes, so it can run again on the same
+  instance; `SIM_OPTS` as for `scanner.cjs`, `COLOR_SCHEME=dark` for the dark theme, `SHOTS=<folder>` for
   screenshots.
 - `label-editor.cjs` drives the label editor with a mouse and, at phone width, with a finger: dragging
   onto the snap grid and guides, resizing, Undo and Redo, `+ Field`, a preview with an item picked by a
