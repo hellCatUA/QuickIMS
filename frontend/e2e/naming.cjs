@@ -18,8 +18,9 @@
 //      the Items list - you can create it again" (Create then makes it, once). The next Create sends nothing and asks
 //      "This item may already exist" (a tap beside the question does nothing; "Check the Items list" checks; "Create
 //      again" creates it once), and after a find "This item is already in the Items list". The link to the item found,
-//      then Back: the form, the message, the answer and the question are still there. A proxy 502 still saves the item
-//      on this device without asking, and it is created when QuickIMS answers again.
+//      then Back: the form, the message, the answer and the question are still there. On the phone each of these
+//      controls (the message's button, the link, the question's buttons) is at least 44 px to tap. A proxy 502 still
+//      saves the item on this device without asking, and it is created when QuickIMS answers again.
 //   7. A field's own error on a phone (the Device's Model made required for this step): Create → 422 "Please check the
 //      fields" - the page does not jump to the box above the form; the focus is on Model and its error "Model is
 //      required" is in view; with the model filled in, Create makes the item (no question).
@@ -357,6 +358,11 @@ async function create(page) {
         await formKept(p, sn, label)
         return norm(await p.innerText(RESULT))
       }
+      /** On a phone the recovery controls are touch targets of at least 44 px (design principle 9). */
+      async function touchSize(p, sel, label) {
+        const box = await p.locator(sel).first().boundingBox()
+        assert.ok(box && box.height >= 44 && box.width >= 44, `${label}: at least 44 px to tap (${JSON.stringify(box)})`)
+      }
       async function formKept(p, sn, label) {
         assert.equal(new URL(p.url()).pathname, '/items/new', `${label}: the form stays`)
         const now = await p.evaluate(() => ({
@@ -376,6 +382,7 @@ async function create(page) {
         await p.route('**/api/items', h)
         await create.tap()
         await errorShown(p, 'phone')
+        await touchSize(p, tid('item-check-list'), 'phone: Check the Items list')
         await shot(p, '6-phone-lost-answer')
         await p.unroute('**/api/items', h)
         const made = await withSerial(p, SN_LOST)
@@ -390,6 +397,7 @@ async function create(page) {
         // the next Create asks; a tap beside the question: neither - nothing is sent, the form stays
         await create.tap()
         await asks(p, 'phone')
+        for (const b of ['dialog-confirm', 'dialog-cancel']) await touchSize(p, tid(b), `phone: the question's ${b}`)
         await shot(p, '6-phone-question')
         const beside = await p.evaluate((sel) => ({ x: 20, y: Math.round(document.querySelector(sel).getBoundingClientRect().top / 2) }), QUESTION)
         assert.ok(await p.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.classList.contains('modal-backdrop'), beside), 'beside the question is the backdrop')
@@ -404,6 +412,7 @@ async function create(page) {
         assert.equal(said, `Found: ${made[0].name} ${made[0].code} Serial number: ${SN_LOST}`, 'the item found and why')
         assert.equal(await p.getAttribute(tid('item-check-found'), 'href'), `/items/${made[0].id}`, 'a link to the item found')
         await shot(p, '6-phone-found')
+        await touchSize(p, tid('item-check-found'), 'phone: the item found')
         // found: the next Create asks whether to make a second one (Cancel: nothing is sent)
         await create.tap()
         await p.waitForSelector(`${QUESTION}:has-text("This item is already in the Items list")`)

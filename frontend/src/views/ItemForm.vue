@@ -589,7 +589,7 @@ async function save() {
       <div class="form-error-body">
         <div>{{ formError }}</div>
         <template v-if="!editing && (mayExist || checked)">
-          <button class="btn small" type="button" :disabled="checked?.state === 'busy'" data-testid="item-check-list" @click="checkItemsList">
+          <button class="btn" type="button" :disabled="checked?.state === 'busy'" data-testid="item-check-list" @click="checkItemsList">
             <Icon :name="checked?.state === 'busy' ? 'refresh' : 'magnify'" size="sm" :class="{ spin: checked?.state === 'busy' }" />
             {{ checked?.state === 'busy' ? 'Checking the Items list…' : 'Check the Items list' }}
           </button>
@@ -700,6 +700,10 @@ async function save() {
 .form-check { display: flex; flex-direction: column; gap: 0.15rem; min-width: 0; max-width: 100%; }
 .form-check-item { display: flex; flex-direction: column; justify-content: center; min-width: 0; max-width: 100%; padding: 0.2rem 0; }
 .form-check-name { overflow-wrap: anywhere; }
+/* the recovery controls are touch targets of at least 44 px on phones and touch screens (design principle 9) */
+@media (max-width: 639px), (pointer: coarse) {
+  .form-error .btn, .form-check-item { min-height: 44px; }
+}
 /* focused by showError() so that it is read out; the ring stays for keyboard use (:focus-visible) */
 .form-error:focus:not(:focus-visible) { outline: none; }
 </style>
