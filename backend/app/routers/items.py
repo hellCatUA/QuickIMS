@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import csv
 import io
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -19,7 +19,16 @@ from ..services.attachments import delete_entity_attachments
 from ..services.events import record
 from ..services.fields import FieldError, display_value
 from ..services.identifiers import add_identifier
-from ..services.items import ItemError, create_item, delete_item, item_dict, refresh_search_text, update_item
+from ..services.items import (
+    ItemError,
+    NoNameRule,
+    create_item,
+    delete_item,
+    item_dict,
+    refresh_search_text,
+    update_item,
+)
+from ..services.naming import clean_name_input, has_rule, item_name, latest_name_input
 from ..services.refs import Refs
 
 router = APIRouter(prefix="/api")
@@ -36,6 +45,8 @@ SORTS = {
 
 
 def _err(exc: Exception) -> HTTPException:
+    if isinstance(exc, NoNameRule):
+        return HTTPException(422, str(exc))
     if isinstance(exc, FieldError):
         return HTTPException(422, {"message": "Please check the fields", "errors": exc.errors})
     if isinstance(exc, IntegrityError):
@@ -210,6 +221,8 @@ class ItemIn(BaseModel):
     identifiers: list[IdentIn] = []
     assignee_name: str | None = None
     merge: bool = False
+    # the values asked when scanning ({{input.<key>}} of the type's automatic name)
+    name_input: dict[str, Any] = {}
 
 
 @router.post("/items")
@@ -247,6 +260,9 @@ class ItemPatch(BaseModel):
     due_at: str | None = None
     is_archived: bool | None = None
     note: str | None = None
+    # Auto-name: rename from the type's rule after the other changes ("name" is then ignored)
+    auto_name: bool | None = None
+    name_input: dict[str, Any] | None = None
 
 
 @router.patch("/items/{item_id}")
@@ -280,7 +296,7 @@ def delete(item_id: int, db: Session = Depends(get_db), user: User = Depends(req
 
 class BulkIn(BaseModel):
     ids: list[int] = Field(min_length=1, max_length=2000)
-    action: str = Field(pattern="^(move|status|assign|return|archive|restore|delete|set_field)$")
+    action: str = Field(pattern="^(move|status|assign|return|archive|restore|delete|set_field|auto_name)$")
     location_id: int | None = None
     status_id: int | None = None
     assignee_name: str | None = None
@@ -288,6 +304,50 @@ class BulkIn(BaseModel):
     field_key: str | None = None
     field_value: Any = None
     note: str | None = None
+    # auto_name: values for the asked questions (an empty one keeps each item's own) and a dry run
+    name_input: dict[str, Any] = {}
+    dry_run: bool = False
+
+
+def _bulk_auto_name(db: Session, refs: Refs, user: User, body: BulkIn) -> dict:
+    """Rename the selected items from their types' rules. An item whose type has no rule, or whose
+    name stays the same, is unchanged. The dry run lists old and new names and writes nothing."""
+    order = list(dict.fromkeys(body.ids))
+    items = {i.id: i for i in db.scalars(select(Item).where(Item.id.in_(order)))}
+    given = {k: v for k, v in clean_name_input(body.name_input).items() if v != ""}
+    now = datetime.now(timezone.utc)
+    if body.dry_run:
+        preview = []
+        for item_id in order:
+            item = items.get(item_id)
+            if item is None:
+                continue
+            new, rule = item_name(db, refs, item, {**latest_name_input(db, item.id), **given}, today=now)
+            preview.append({"id": item.id, "code": item.code, "old": item.name, "new": new, "rule": rule})
+        db.rollback()
+        return {"preview": preview, "done": 0, "unchanged": 0, "errors": [], "rolled_back": False}
+    done = unchanged = 0
+    for item_id in order:
+        item = items.get(item_id)
+        if item is None:
+            continue
+        if not has_rule(refs.types.get(item.item_type_id)):
+            unchanged += 1
+            continue
+        before = item.name
+        try:
+            update_item(db, refs, user, item, {"auto_name": True, "name_input": given or None}, occurred_at=now)
+            db.flush()
+        except (ItemError, FieldError, ValueError) as exc:
+            db.rollback()
+            return {"done": 0, "unchanged": 0, "errors": [{"id": item.id, "code": item.code, "error": str(exc)}],
+                    "rolled_back": True}
+        if item.name != before:
+            done += 1
+        else:
+            unchanged += 1
+    db.commit()
+    return {"done": done, "unchanged": unchanged, "errors": [], "rolled_back": False}
 
 
 @router.post("/items/bulk")
@@ -295,6 +355,8 @@ def bulk(body: BulkIn, db: Session = Depends(get_db), user: User = Depends(requi
     refs = Refs(db)
     if body.action == "delete" and user.role != "admin":
         raise HTTPException(403, "Only administrators can delete items")
+    if body.action == "auto_name":
+        return _bulk_auto_name(db, refs, user, body)
     items = list(db.scalars(select(Item).where(Item.id.in_(body.ids))))
     done, errors = 0, []
     for item in items:

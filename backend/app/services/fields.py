@@ -5,6 +5,8 @@ A definition looks like::
     {"key": "serial", "label": "Serial number", "type": "code", "required": true,
      "lookup": true, "list": true, "help": "", "unit": "", "options": [], "default": null}
 
+plus ``"unique": true`` on fields whose values identify one item (duplicate checks in Receive).
+
 Effective fields of an item = fields of its category chain (root -> leaf) + item type fields
 (same key: the more specific definition wins). Values not covered by any definition are kept
 as ad-hoc per-item fields.
@@ -77,6 +79,10 @@ def validate_definitions(defs: Any) -> list[dict]:
                 "default": raw.get("default"),
             }
         )
+        # v2: "Unique - warn when another item has the same value". Stored only when on, so the
+        # definitions of earlier versions stay as they are; absent = off.
+        if raw.get("unique") in (True, "true", "1", "yes", "on"):
+            clean[-1]["unique"] = True
     if errors:
         raise FieldError(errors)
     return clean

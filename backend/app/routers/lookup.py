@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -10,7 +11,7 @@ from ..models import Event, Item, Location, User
 from ..services.events import event_dict
 from ..services.items import item_dict
 from ..services.locations import location_dict
-from ..services.lookup import lookup
+from ..services.lookup import MAX_BATCH, lookup, lookup_batch
 from ..services.refs import Refs
 from ..services.sysconfig import SystemConfig
 from ..services.tracking import detect
@@ -22,6 +23,17 @@ router = APIRouter(prefix="/api")
 def lookup_code(code: str = Query(min_length=1, max_length=4000), db: Session = Depends(get_db),
                 cfg: SystemConfig = Depends(get_cfg), _u: User = Depends(require_viewer)):
     return lookup(db, Refs(db), cfg, code)
+
+
+class LookupBatchIn(BaseModel):
+    codes: list[str] = Field(min_length=1, max_length=MAX_BATCH)
+
+
+@router.post("/lookup/batch")
+def lookup_codes(body: LookupBatchIn, db: Session = Depends(get_db), cfg: SystemConfig = Depends(get_cfg),
+                 _u: User = Depends(require_viewer)):
+    """{"codes": [...]} (1-200) -> {"results": {code: {"items", "location", "item_type", "reserved"}}}."""
+    return lookup_batch(db, Refs(db), cfg, [c[:4000] for c in body.codes])
 
 
 @router.get("/tracking/detect")

@@ -11,6 +11,10 @@ from .tracking import detect, normalize_tracking
 
 KIND_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 KNOWN_KINDS = ("serial", "gtin", "asset", "mpn", "mac", "imei", "tracking", "other")
+# Kinds that identify one device: duplicate checks and double scans use these (and fields marked
+# unique), never part numbers, product barcodes or tracking numbers. Mirrors IDENTITY_KINDS in
+# frontend/src/lib/fields/catalog.js.
+IDENTITY_KINDS = ("serial", "mac", "imei", "asset")
 
 
 def clean_kind(kind: str | None) -> str:
