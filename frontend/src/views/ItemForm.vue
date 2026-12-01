@@ -369,19 +369,28 @@ async function save() {
       }
       if (failed.length) toast(`Code not added - ${failed.join('; ')}`, 'warn')
       if (names.auto_name && askedGiven()) rememberInputs(form.item_type_id, nameInput.value)
-    } else if (net.online) {
-      item = await post('/api/items', { ...payload(), ...names })
-      if (askedGiven()) rememberInputs(form.item_type_id, nameInput.value)
     } else {
-      const p = payload()
-      const out = await submitOp('receive', { ...p, ...names, location: p.location_id ? { id: p.location_id } : null, merge: false }, `New ${type.value?.name}`)
-      if (out.status === 'error') throw new Error(out.error)
-      if (askedGiven()) rememberInputs(form.item_type_id, nameInput.value)
-      if (out.status === 'queued') {
-        toast('Saved on this device - it will be created when the connection is back', 'warn')
-        return router.push('/queue')
+      if (net.online) {
+        try {
+          item = await post('/api/items', { ...payload(), ...names })
+        } catch (e) {
+          // No connection, or the proxy answered 502/503 (QuickIMS is stopped or restarting): the request did not
+          // reach QuickIMS, so the item waits in the queue, as when the app knew it was offline. A 504 (the server
+          // did not answer in time) may have created it: that stays an error rather than risk a second item.
+          if (!e.offline || e.httpStatus === 504) throw e
+        }
       }
-      item = out.result.item
+      if (!item) {
+        const p = payload()
+        const out = await submitOp('receive', { ...p, ...names, location: p.location_id ? { id: p.location_id } : null, merge: false }, `New ${type.value?.name}`)
+        if (out.status === 'error') throw new Error(out.error)
+        if (askedGiven()) rememberInputs(form.item_type_id, nameInput.value)
+        if (out.status === 'queued') {
+          toast('Saved on this device - it will be created when the connection is back', 'warn')
+          return router.push('/queue')
+        }
+        item = out.result.item
+      } else if (askedGiven()) rememberInputs(form.item_type_id, nameInput.value)
     }
     if (!editing.value && printAfter.value && printsDirectly(devicePrinter())) {
       const printer = devicePrinter()
