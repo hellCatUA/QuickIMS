@@ -174,7 +174,7 @@ const reload = () => location.reload()
       <span v-else class="muted small">Preview…</span>
     </div>
     <div class="form-grid two">
-      <div class="field">
+      <div class="field pd-template">
         <label>Template</label>
         <select v-model="templateId" data-testid="print-template">
           <option :value="null">{{ automaticText }}</option>
@@ -221,3 +221,8 @@ const reload = () => location.reload()
     </template>
   </Modal>
 </template>
+
+<style scoped>
+/* the Automatic option names its template and why: it gets the whole row */
+.pd-template { grid-column: 1 / -1; }
+</style>

@@ -8,6 +8,7 @@ defineProps({
   names: { type: Array, required: true }, // the chip text per element
   selected: { type: Number, default: -1 },
   warned: { type: Array, default: () => [] }, // per element: a warning or an error from the layout check
+  label: { type: String, default: '' }, // a small label before the chips ("Elements")
 })
 const emit = defineEmits(['select'])
 
@@ -15,7 +16,8 @@ const ICONS = { qr: 'qrcode', code128: 'barcode', text: 'format-text', line: 'mi
 </script>
 
 <template>
-  <div class="ec" role="listbox" aria-label="Elements" data-testid="element-chips">
+  <div class="ec" role="listbox" :aria-label="label || 'Elements'" data-testid="element-chips">
+    <span v-if="label" class="small muted ec-label" aria-hidden="true">{{ label }}</span>
     <button
       v-for="(el, i) in elements"
       :key="el._id ?? i"
@@ -25,7 +27,7 @@ const ICONS = { qr: 'qrcode', code128: 'barcode', text: 'format-text', line: 'mi
       role="option"
       :aria-selected="i === selected"
       :data-testid="`element-chip-${i}`"
-      @click="emit('select', i === selected ? -1 : i)"
+      @click="emit('select', i === selected ? -1 : i, $event)"
     >
       <Icon :name="ICONS[el.type] || 'shape'" size="sm" class="ec-icon" />
       <span class="ec-name">{{ names[i] }}</span>
@@ -36,7 +38,8 @@ const ICONS = { qr: 'qrcode', code128: 'barcode', text: 'format-text', line: 'mi
 </template>
 
 <style scoped>
-.ec { display: flex; flex-wrap: wrap; gap: 0.35rem; min-width: 0; }
+.ec { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; min-width: 0; }
+.ec-label { margin-right: 0.15rem; }
 .ec-chip {
   display: inline-flex; align-items: center; gap: 0.3rem; max-width: 100%; min-height: 36px; padding: 0.2rem 0.65rem;
   border: 1px solid var(--border-strong); border-radius: 999px; background: var(--bg-elev); color: var(--text);

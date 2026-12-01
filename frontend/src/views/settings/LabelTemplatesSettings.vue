@@ -20,7 +20,8 @@ import { describe, SAMPLES, sourcesFor } from '@/lib/fields/catalog'
 import { itemContext, locationContext, sampleContext, storeLookups } from '@/lib/fields/context'
 import { refsOf } from '@/lib/fields/template'
 import {
-  changeKey, createHistory, duplicateElement, elementName, newElement, round3, snapshotOf, SNAPS, stripElements,
+  changeKey, createHistory, duplicateElement, elementBox, elementName, newElement, outsideWarning, round3, sameBox, snapshotOf, SNAPS,
+  stripElements,
 } from '@/lib/labels/geom'
 import { resolveOne } from '@/lib/lookup'
 import { isEscpos, rollLayout } from '@/lib/printing'
@@ -134,9 +135,16 @@ const els = computed(() => edit.value?.elements || [])
 const describeFor = (path) => describe(path, { target: kind.value })
 const names = computed(() => els.value.map((el) => elementName(el, describeFor)))
 const current = computed(() => (selected.value >= 0 ? els.value[selected.value] || null : null))
+/** The layout check's entry for element i while the image shows it where it is; until the next answer arrives the
+ * client geometry says whether it leaves the label. */
 function entryOf(i) {
+  const el = els.value[i]
+  if (!el) return null
   const entry = layout.value?.elements?.[i]
-  return entry && entry.type === els.value[i]?.type ? entry : null
+  const box = elementBox(el, W.value, H.value)
+  if (entry && entry.type === el.type && entry.box && sameBox({ x: entry.box[0], y: entry.box[1], w: entry.box[2], h: entry.box[3] }, box)) return entry
+  const outside = W.value && H.value ? outsideWarning(box, W.value, H.value) : ''
+  return outside ? { warnings: [outside], error: null } : null
 }
 const warned = computed(() => els.value.map((_, i) => {
   const e = entryOf(i)
@@ -163,10 +171,23 @@ function add(type) {
   const el = newElement(type, { W: W.value, H: H.value, elements: stripElements(els.value) })
   if (type === 'text' && kind.value === 'blank') el.text = '{{code}}'
   insert(el)
+  if (type === 'text') {
+    // its content ready to edit: the text box of the inspector, selected
+    nextTick(() => {
+      const box = document.querySelector('[data-testid=label-editor] .lt-inspector .tc-text')
+      box?.focus({ preventScroll: false })
+      box?.select?.()
+    })
+  }
 }
 function addField(el) {
   addingField.value = false
   insert(el)
+}
+function onChip(i, e) {
+  selected.value = i
+  // clicked (not chosen with the keyboard): the arrow keys move the element right away
+  if (i >= 0 && e?.detail > 0) nextTick(() => canvas.value?.focus())
 }
 function removeAt(i) {
   if (!edit.value.elements[i]) return
@@ -525,15 +546,15 @@ async function save() {
           </div>
         </div>
 
-        <!-- the printer line, or the preview resolution -->
-        <p v-if="printerLine" class="lt-printer small" :class="{ bad: !printerLine.ok }" data-testid="label-printer-line">
-          <Icon :name="printerLine.ok ? 'printer' : 'alert-outline'" size="sm" /> <span>{{ printerLine.text }}</span>
-        </p>
-        <div v-else class="row small lt-printer"><span class="muted">Preview at</span>
-          <div class="pill-toggle"><button v-for="d in [203, 300]" :key="d" type="button" :class="{ on: dpiChoice === d }" @click="dpiChoice = d">{{ d }} dpi</button></div>
-        </div>
-
         <div class="lt-body">
+          <!-- the printer line, or the preview resolution -->
+          <p v-if="printerLine" class="lt-printer lt-printer-area small" :class="{ bad: !printerLine.ok }" data-testid="label-printer-line">
+            <Icon :name="printerLine.ok ? 'printer' : 'alert-outline'" size="sm" /> <span>{{ printerLine.text }}</span>
+          </p>
+          <div v-else class="row small lt-printer lt-printer-area"><span class="muted">Preview at</span>
+            <div class="pill-toggle"><button v-for="d in [203, 300]" :key="d" type="button" :class="{ on: dpiChoice === d }" @click="dpiChoice = d">{{ d }} dpi</button></div>
+          </div>
+
           <div class="lt-canvas">
             <LabelCanvas
               ref="canvas"
@@ -569,7 +590,7 @@ async function save() {
           </div>
 
           <div class="lt-chips">
-            <ElementChips :elements="els" :names="names" :selected="selected" :warned="warned" @select="selected = $event" />
+            <ElementChips :elements="els" :names="names" :selected="selected" :warned="warned" label="Elements" @select="onChip" />
           </div>
 
           <div class="lt-add">
@@ -694,7 +715,8 @@ async function save() {
 div.lt-printer { align-items: center; }
 div.lt-printer > span { flex: 0 0 auto; }
 .lt-printer.bad { color: var(--danger); font-weight: 600; }
-.lt-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; grid-template-areas: "canvas" "tools" "chips" "add" "insp" "preview"; }
+.lt-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; grid-template-areas: "canvas" "printer" "tools" "chips" "add" "insp" "preview"; }
+.lt-printer-area { grid-area: printer; margin: 0; }
 .lt-canvas { grid-area: canvas; min-width: 0; }
 .lt-tools { grid-area: tools; }
 .lt-chips { grid-area: chips; min-width: 0; }
@@ -725,8 +747,8 @@ div.lt-printer > span { flex: 0 0 auto; }
 @media (min-width: 840px) {
   .lt-body {
     grid-template-columns: minmax(0, 1fr) 292px; column-gap: 1rem;
-    grid-template-areas: "canvas insp" "tools insp" "chips insp" "add insp" "preview insp";
-    grid-template-rows: auto auto auto auto 1fr;
+    grid-template-areas: "printer printer" "canvas insp" "tools insp" "chips insp" "add insp" "preview insp";
+    grid-template-rows: auto auto auto auto auto 1fr;
   }
   .lt-inspector { border-top: 0; padding-top: 0; border-left: 1px solid var(--border); padding-left: 1rem; }
 }
