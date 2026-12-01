@@ -84,8 +84,10 @@ get, e.g. `Automatic: AP-2236K0012345`. It follows the form as you fill it in.
   so the saved name equals the preview.
 - **Offline** (also while QuickIMS restarts behind the proxy), the item is saved on this device and named
   when the queued change reaches the server. When the connection breaks while an item is being created,
-  the form says so and keeps what you entered: the item may have been created, so look for it before you
-  create it again.
+  the form scrolls up to say so (a message at the bottom says it too) and keeps what you entered: the item
+  may have been created. **Open Items list** searches the list for the item's serial number or other code.
+  Until you have looked, **Create** asks first: "This item may already exist" with **Open Items list** and
+  **Create again**, so a second tap never makes a second copy by mistake.
 - Items created by the CSV/Excel import are named by the rule too (without asked values).
 
 ## Renaming items
