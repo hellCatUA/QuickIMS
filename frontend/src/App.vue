@@ -216,3 +216,11 @@ const scannerLed = computed(() => (serial.connected ? { background: COM_LED[hw.s
     </div>
   </div>
 </template>
+
+<style scoped>
+/* The confirm dialog's buttons are touch targets of at least 44 px on phones and touch screens (design principle 9),
+   like the bars and sheets of the app's newer screens; desktops keep the usual 38 px. */
+@media (max-width: 639px), (pointer: coarse) {
+  .modal-foot .btn { min-height: 44px; }
+}
+</style>

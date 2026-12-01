@@ -23,7 +23,9 @@
 //   7. A phone (390 × 844, touch): the setup, the scanning screen with its bottom bar, the review cards with theirs –
 //      all above the navigation and without sideways scrolling; a card's category chip changes the category in 2 taps.
 //      Each screen opens at its top: with 12 devices and the list scrolled to its end, Review shows its title, counts,
-//      filters and Check again, and Back to scanning the counter.
+//      filters and Check again, and Back to scanning the counter. Confirm 12 devices (one refused: its serial number
+//      got onto an item meanwhile) → the results open at their top; Fix → Save and send of that row at the end of the
+//      list keeps the list where it is. Labels are not printed in this step (print mode No meanwhile).
 //   8. A reload while saving: the server creates the devices but its answer never reaches the page; after the reload
 //      Continue sends the same operations again and the server answers "duplicate" - each device exists once and
 //      its label prints once.
@@ -641,7 +643,11 @@ async function labelAlone(page, printerId, itemId) {
     })
 
     // ---- 7. a phone ----------------------------------------------------------------------------------------------------------
-    await step('7. phone 390 × 844 with touch: setup, scanning, review cards and their bars on screen, no sideways scroll; the category chip in 2 taps', async () => {
+    await step('7. phone 390 × 844 with touch: setup, scanning, review cards and their bars on screen, no sideways scroll; the category chip in 2 taps; each screen opens at its top, Fix → Save and send stays put', async () => {
+      // labels are not printed in this step: Automatically without a printer on this phone would open the print dialog
+      // after Confirm (step 8 prints again)
+      const printing = { ...wf, options: { ...wf.options, print: { mode: 'auto', template_id: null, copies: 1 } } }
+      await apiOk(page, 'PUT', `/api/workflows/${wf.id}`, { ...printing, options: { ...printing.options, print: { ...printing.options.print, mode: 'none' } } })
       const c3 = await newContext(browser, { sim: false, viewport: PHONE, touch: true })
       const p3 = await c3.newPage()
       p3.setDefaultTimeout(15000)
@@ -650,6 +656,8 @@ async function labelAlone(page, printerId, itemId) {
       try {
         await signIn(p3)
         await quickSetup(p3, wf)
+        await p3.tap(tid('quick-location')) // the workflow asks for a location: Confirm needs one
+        await pickLocation(p3, `Dock ${RUN}`)
         await noSidewaysScroll(p3, 'setup')
         await shot(p3, '7-phone-setup', true)
         await p3.tap(tid('quick-start'))
@@ -703,9 +711,44 @@ async function labelAlone(page, printerId, itemId) {
         await p3.tap(tid('quick-back'))
         await p3.waitForSelector(tid('quick-scan'))
         await atItsTop(p3, tid('quick-count'), 'the scanning screen after the review was scrolled')
+
+        // the results open at their top too; there, Fix → Save and send of a refused row at the end of the list keeps
+        // the list where it is (saving and done are the same screen) - no jump back to the top after each fix
+        await p3.tap(tid('quick-review'))
+        await p3.waitForSelector('.qr-card[data-n="12"]')
+        await waitText(p3, tid('quick-check'), /Checked with QuickIMS \d/)
+        await p3.waitForSelector(`${tid('quick-check')} button:not([disabled])`) // the check that the review ran is done
+        // #12's serial gets onto an item in QuickIMS behind the batch's back: the server refuses that row at Confirm
+        await apiOk(p3, 'POST', '/api/items', { item_type_id: device.id, attributes: { manufacturer: 'Other', model: 'X', serial: `PH-12-${RUN}` } })
+        assert.equal(await p3.innerText(tid('quick-confirm')), 'Confirm 12 devices')
+        await p3.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+        await p3.tap(tid('quick-confirm'))
+        await waitText(p3, tid('quick-results-line'), /^11 created · 1 failed$/, 30000)
+        await atItsTop(p3, '.qresults .card h2', 'the results after Confirm')
+        const before = await p3.evaluate(() => {
+          window.scrollTo(0, document.documentElement.scrollHeight)
+          return Math.round(scrollY)
+        })
+        assert.ok(before > 300, `the results scroll to the refused row at the end (${before} px)`)
+        await p3.tap(tid('quick-fix'))
+        await p3.waitForSelector('#qrs-key')
+        await p3.fill('#qrs-key', `PH-12B-${RUN}`)
+        await p3.tap(tid('quick-row-send'))
+        await waitText(p3, tid('quick-results-line'), /^12 created$/, 30000)
+        await sleep(300)
+        const after = await p3.evaluate(() => {
+          const last = [...document.querySelectorAll('[data-result-row]')].pop().getBoundingClientRect()
+          const top = document.querySelector('.topbar').getBoundingClientRect().bottom
+          return { scrollY: Math.round(scrollY), lastRowShown: last.top >= top && last.bottom <= innerHeight }
+        })
+        await shot(p3, '7-phone-results-after-fix')
+        // (the fixed row is one line shorter than its error was, so the end of the list moves up by that much)
+        assert.ok(after.scrollY > before - 120 && after.lastRowShown, `Fix → Save and send stays at the fixed row (${before} → ${JSON.stringify(after)})`)
+        assert.equal((await itemsBy(p3, `PH-12B-${RUN}`)).length, 1, 'the fixed row was created')
       } finally {
         current = page
         await c3.close()
+        await apiOk(page, 'PUT', `/api/workflows/${wf.id}`, printing) // print Automatically again (step 8)
       }
     })
 

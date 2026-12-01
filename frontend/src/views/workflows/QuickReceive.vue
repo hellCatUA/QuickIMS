@@ -726,13 +726,18 @@ const onVisible = () => document.visibilityState === 'visible' && ['scan', 'revi
 function widen(on) {
   root.value?.closest?.('.page')?.classList.toggle('quick-wide', on)
 }
-watch(screen, (s, old) => {
+watch(screen, (s) => {
   if (s === 'scan' || s === 'review') requestLock()
   else releaseLock()
   nextTick(() => widen(s !== 'setup'))
-  // every screen opens at its top, as the page does: not at the scroll position of the screen before it (after a long
-  // scanning list, the review would open among its cards, with its title, counts and Check again out of sight)
-  if (s !== old) window.scrollTo(0, 0)
+}, { flush: 'post' })
+// The screen the user sees: saving and done are both the results (QuickResults), so sending a fixed row or a discarded
+// operation again (done → saving → done) stays where the user is in the list.
+const view = computed(() => (screen.value === 'saving' || screen.value === 'done' ? 'results' : screen.value))
+// Every other screen opens at its top, as a page does: not at the scroll position of the screen before it (after a
+// long scanning list, the review would open among its cards, with its title, counts and Check again out of sight).
+watch(view, (v, old) => {
+  if (v !== old) window.scrollTo(0, 0)
 }, { flush: 'post' })
 
 defineExpose({ handleScan, typeId })

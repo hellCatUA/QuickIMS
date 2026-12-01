@@ -177,6 +177,14 @@ opened over dialogs:
 node scripts/test-naming.mjs
 ```
 
+The item form's check of the Items list after a Create whose answer was lost (what it looks up - only
+codes that identify one item - what it searches for, and how it compares the items of the type made
+since then when the form has no such code):
+
+```bash
+node scripts/test-lostcreate.mjs
+```
+
 Printing from the browser (`printLabels()` against a fake server and a fake Web Print SDK: the
 fallback template, labels left out of a job with `skip_errors`):
 
@@ -303,10 +311,10 @@ BASE=http://127.0.0.1:8000 QUICKIMS_USER=admin PASS=correct-horse-1 node e2e/nam
   simulated 1960g (its beeps counted) and a fake SRP-S300 on `PRINTER_HOST:PRINTER_PORT` (default
   127.0.0.1:8896, on the machine that runs the server) that decodes every label: repeats, a device
   already in QuickIMS, a reload, the review, Confirm with labels in scan order, offline and back, two
-  browsers confirming the same serial number, a phone (each screen opening at its top), and a reload while
-  saving. It names what it adds
-  anew on every run and puts back the settings it changes, so it can run again on the same instance;
-  `SIM_OPTS` as for `scanner.cjs`, `COLOR_SCHEME=dark` for the dark theme, `SHOTS=<folder>` for
+  browsers confirming the same serial number, a phone (each screen opening at its top; a refused device
+  fixed and sent again without the results jumping to their top), and a reload while saving. It names
+  what it adds anew on every run and puts back the settings it changes, so it can run again on the same
+  instance; `SIM_OPTS` as for `scanner.cjs`, `COLOR_SCHEME=dark` for the dark theme, `SHOTS=<folder>` for
   screenshots.
 - `label-editor.cjs` drives the label editor with a mouse and, at phone width, with a finger: dragging
   onto the snap grid and guides, resizing, Undo and Redo, `+ Field`, a preview with an item picked by a
@@ -318,8 +326,11 @@ BASE=http://127.0.0.1:8000 QUICKIMS_USER=admin PASS=correct-horse-1 node e2e/nam
   again on the same instance; `SHOTS=<folder>` for screenshots.
 - `naming.cjs` sets up an automatic name with a prefix asked when scanning, creates items with it (the
   preview, the `Last:` chip), renames one item and several items with Auto-name, checks on a phone and a
-  desktop that a Create whose answer is lost is shown in view and asks before a second Create (and that a
-  proxy 502 still waits in the queue), and puts the Device type's rule back at the end.
+  desktop that a Create whose answer is lost is shown in view, that "Check the Items list" finds the item
+  (or not) in place with the form kept - also after Back from the item found - and that the next Create
+  asks first (and that a proxy 502 still waits in the queue), checks on a phone that a field's own error
+  ("Please check the fields") keeps the view and the focus on that field, and puts the Device type's rule
+  back at the end.
 
 `scanner.cjs`, `quick-receive.cjs`, `label-editor.cjs` and `naming.cjs` also run on a new data directory
 without the smoke test when the server was started with `ADMIN_USERNAME` and `ADMIN_PASSWORD`: they then
