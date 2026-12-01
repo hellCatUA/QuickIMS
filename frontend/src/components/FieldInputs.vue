@@ -1,7 +1,16 @@
 <script setup>
 // Renders inputs for custom field definitions. Code fields accept scanner input; the field
 // that is "armed" receives the next scan when no input has focus.
+// - The wrapper of each field a scan can go into (types code, text, url, email) carries data-scan-key="f:<key>": a page
+//   that routes scans itself sends a scan that arrives while such a field has focus into it
+//   (document.activeElement?.closest('[data-scan-key]')).
+// - A scan read into a code field (keyboard-mode scanner, camera, the scanner's trigger button) is cleaned in place (AIM id
+//   and control characters removed, lib/scan/rules.js prepareScan().text) and emits scanned(key, value, source, previous):
+//   value = the cleaned value now in the field, source = 'keyboard' | 'camera' | 'serial', previous = the field's value
+//   before the scan, to put back when the page refuses the scan (e.g. a double scan).
 import ScanField from './ScanField.vue'
+import { prepareScan } from '@/lib/scan/rules'
+import { scanSettings } from '@/lib/scanner/settings'
 
 const values = defineModel({ type: Object, default: () => ({}) })
 defineProps({
@@ -11,9 +20,27 @@ defineProps({
   only: { type: String, default: 'all' }, // all | required
 })
 const emit = defineEmits(['scanned'])
+const SCAN_TYPES = ['code', 'text', 'url', 'email']
 
 function set(key, v) {
   values.value = { ...values.value, [key]: v }
+}
+
+// A keyboard-mode scan types into the field before it replaces the whole value: the value before the newest run of
+// quick changes is the one the field had before the scan.
+const before = {}
+const changedAt = {}
+function change(key, v) {
+  const now = performance.now()
+  const gap = Math.max(150, (Number(scanSettings.wedgeMaxGapMs) || 0) * 3)
+  if (!(now - (changedAt[key] ?? -Infinity) <= gap)) before[key] = values.value[key] ?? ''
+  changedAt[key] = now
+  set(key, v)
+}
+function onScan(key, value, source) {
+  const text = prepareScan(value).text
+  if (text !== value) set(key, text)
+  emit('scanned', key, text, source, before[key] ?? '')
 }
 function toggleMulti(key, opt) {
   const cur = Array.isArray(values.value[key]) ? [...values.value[key]] : []
@@ -31,6 +58,7 @@ function toggleMulti(key, opt) {
         class="field"
         :class="{ required: f.required, armed: armedKey === f.key }"
         :style="f.type === 'textarea' ? 'grid-column: 1 / -1' : ''"
+        :data-scan-key="SCAN_TYPES.includes(f.type) ? `f:${f.key}` : undefined"
       >
         <label :for="'f-' + f.key">{{ f.label }}<span v-if="f.unit" class="muted"> ({{ f.unit }})</span></label>
         <ScanField
@@ -40,8 +68,8 @@ function toggleMulti(key, opt) {
           code-mode
           :replace-on-scan="true"
           :invalid="!!errors[f.key]"
-          @update:model-value="set(f.key, $event)"
-          @scan="emit('scanned', f.key)"
+          @update:model-value="change(f.key, $event)"
+          @scan="(value, source) => onScan(f.key, value, source)"
         />
         <textarea
           v-else-if="f.type === 'textarea'"

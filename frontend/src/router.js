@@ -30,6 +30,7 @@ const routes = [
       { path: 'statuses', name: 'set-statuses', component: () => import('./views/settings/StatusesSettings.vue') },
       { path: 'categories', name: 'set-categories', component: () => import('./views/settings/CategoriesSettings.vue') },
       { path: 'item-types', name: 'set-item-types', component: () => import('./views/settings/ItemTypesSettings.vue') },
+      { path: 'scan-rules', name: 'set-scan-rules', component: () => import('./views/settings/ScanRulesSettings.vue') },
       { path: 'location-types', name: 'set-location-types', component: () => import('./views/settings/LocationTypesSettings.vue') },
       { path: 'workflows', name: 'set-workflows', component: () => import('./views/settings/WorkflowsSettings.vue') },
       { path: 'labels', name: 'set-labels', component: () => import('./views/settings/LabelTemplatesSettings.vue') },

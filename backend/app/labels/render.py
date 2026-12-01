@@ -14,6 +14,11 @@ Template format (all positions/sizes in millimeters, text sizes in points)::
 
 Everything is drawn by us (text included), so any language/font works on any printer that
 accepts a bitmap - no dependency on printer-resident fonts.
+
+``render_label(..., layout=[])`` also reports, per element, where it is and how it came out (the label
+editor's layout check, POST /api/labels/layout): its box in mm, the final font size, lines, whether text
+shrank or was cut, the module size of codes, warnings and the error that kept it from being drawn. The
+drawing is the same with or without it.
 """
 
 from __future__ import annotations
@@ -83,20 +88,26 @@ def _num(el: dict, key: str, default: float = 0.0) -> float:
         return default
 
 
-def _draw_qr(img: Image.Image, el: dict, ctx: dict, dpi: int) -> None:
+def _draw_qr(img: Image.Image, el: dict, ctx: dict, dpi: int, info: dict | None = None) -> None:
+    info = {} if info is None else info
     data = render(el.get("data") or "{{code}}", ctx)
+    info.update(data=data, module_dots=None)
     if not data:
         return
     ecc = str(el.get("ecc") or "M").upper()
     if ecc not in ("L", "M", "Q", "H"):
         ecc = "M"
-    qr = segno.make_qr(data, error=ecc, boost_error=False)
+    try:
+        qr = segno.make_qr(data, error=ecc, boost_error=False)
+    except ValueError as exc:  # segno.DataOverflowError: more than any QR code version holds
+        raise LabelError(f"QR code cannot hold {len(data)} characters - make the content shorter") from exc
     matrix = qr.matrix
     n = len(matrix)
     quiet = max(0, int(_num(el, "quiet", 1)))
     total = n + 2 * quiet
     size_px = mm2px(el.get("size", 20), dpi)
     module = size_px // total
+    info["module_dots"] = module
     if module < 1:
         raise LabelError(f"QR code too small for {len(data)} characters - make it bigger")
     actual = module * total
@@ -117,8 +128,10 @@ def _draw_qr(img: Image.Image, el: dict, ctx: dict, dpi: int) -> None:
                 c += 1
 
 
-def _draw_code128(img: Image.Image, el: dict, ctx: dict, dpi: int) -> None:
+def _draw_code128(img: Image.Image, el: dict, ctx: dict, dpi: int, info: dict | None = None) -> None:
+    info = {} if info is None else info
     data = render(el.get("data") or "{{code}}", ctx)
+    info.update(data=data, module_dots=None)
     if not data:
         return
     try:
@@ -128,6 +141,7 @@ def _draw_code128(img: Image.Image, el: dict, ctx: dict, dpi: int) -> None:
     x, y = mm2px(el.get("x", 0), dpi), mm2px(el.get("y", 0), dpi)
     w, h = mm2px(el.get("w", 30), dpi), mm2px(el.get("h", 8), dpi)
     module = w // len(modules)
+    info["module_dots"] = module
     if module < 1:
         raise LabelError(f"Code 128 for '{data}' needs at least {len(modules) * 25.4 / dpi:.1f} mm width at {dpi} dpi")
     ox = x + (w - module * len(modules)) // 2
@@ -176,8 +190,10 @@ def _ellipsize(line: str, font, width: int) -> str:
     return line + "…"
 
 
-def _draw_text(img: Image.Image, el: dict, ctx: dict, dpi: int) -> None:
+def _draw_text(img: Image.Image, el: dict, ctx: dict, dpi: int, info: dict | None = None) -> None:
+    info = {} if info is None else info
     text = render(str(el.get("text") or ""), ctx)
+    info.update(text=text, font_pt=_num(el, "size", 8), lines=0, shrunk=False, cut=False)
     if not text:
         return
     x, y = mm2px(el.get("x", 0), dpi), mm2px(el.get("y", 0), dpi)
@@ -193,6 +209,7 @@ def _draw_text(img: Image.Image, el: dict, ctx: dict, dpi: int) -> None:
     min_px = max(4, int(round(max(1.0, _num(el, "min_size", 4)) * dpi / 72)))
     max_lines_cfg = int(_num(el, "max_lines", 0))
     shrink = el.get("shrink", True)
+    start_px = px
     while True:
         font = _font(family, px)
         ascent, descent = font.getmetrics()
@@ -202,9 +219,13 @@ def _draw_text(img: Image.Image, el: dict, ctx: dict, dpi: int) -> None:
         if len(lines) <= max_lines or not shrink or px <= min_px:
             break
         px -= 1
-    if len(lines) > max_lines:
+    cut = len(lines) > max_lines
+    if cut:
         lines = lines[:max_lines]
         lines[-1] = _ellipsize(lines[-1], font, w)
+    info.update(lines=len(lines), shrunk=px < start_px, cut=cut)
+    if px < start_px:
+        info["font_pt"] = round(px * 72 / dpi, 1)
     block_h = len(lines) * line_h
     valign = el.get("valign", "top")
     top = y + (h - block_h) // 2 if valign == "middle" else (y + h - block_h if valign == "bottom" else y)
@@ -275,26 +296,83 @@ def to_mono(img: Image.Image, threshold: int = DEFAULT_THRESHOLD) -> Image.Image
     return img.convert("L").point(lambda v: 0 if v < threshold else 255, mode="1")
 
 
+def element_box(el: dict, width_mm: float, height_mm: float) -> list[float]:
+    """[x, y, w, h] in mm of an element's area: text its box (to the label's edges when w or h is 0), a
+    QR code its size square, Code 128, lines and boxes their geometry (with the renderer's defaults)."""
+    kind = el.get("type")
+    x, y = _num(el, "x"), _num(el, "y")
+    if kind == "qr":
+        w = h = _num(el, "size", 20)
+    elif kind == "text":
+        w = _num(el, "w") or (float(width_mm) - x)
+        h = _num(el, "h") or (float(height_mm) - y)
+    elif kind == "code128":
+        w, h = _num(el, "w", 30), _num(el, "h", 8)
+    elif kind == "rect":
+        w, h = _num(el, "w", 10), _num(el, "h", 10)
+    else:
+        w, h = _num(el, "w"), _num(el, "h")
+    return [round(v, 3) for v in (x, y, w, h)]
+
+
+def _outside(box: list[float], width_mm: float, height_mm: float) -> str | None:
+    x, y, w, h = box
+    past = [("left", -x), ("top", -y), ("right", x + w - float(width_mm)), ("bottom", y + h - float(height_mm))]
+    parts = [f"{round(v, 2):g} mm past the {side} edge" for side, v in past if round(v, 2) > 0]
+    return "Outside the label - " + ", ".join(parts) if parts else None
+
+
+def _layout_entry(index: int, el: dict, info: dict, error: str | None, width_mm: float, height_mm: float) -> dict:
+    kind = el.get("type")
+    box = element_box(el, width_mm, height_mm)
+    warnings: list[str] = []
+    if kind == "text" and error is None:
+        if info.get("shrunk"):
+            warnings.append(f"Text shrunk to {info['font_pt']:g} pt")
+        if info.get("cut"):
+            warnings.append("Text is cut off")
+    if kind == "code128" and error is None and info.get("module_dots") == 1:
+        warnings.append("Bars are 1 dot wide and may not scan - make it wider or use a QR code")
+    if kind == "qr" and error is None and info.get("module_dots") == 1:
+        warnings.append("QR code modules are 1 dot wide and may not scan - make it bigger")
+    outside = _outside(box, width_mm, height_mm)
+    if outside:
+        warnings.append(outside)
+    return {"index": index, "type": kind, "box": box, **info, "warnings": warnings, "error": error}
+
+
 def render_label(width_mm: float, height_mm: float, elements: list[dict], ctx: dict, dpi: int = 203,
-                 *, threshold: int | None = DEFAULT_THRESHOLD) -> Image.Image:
+                 *, threshold: int | None = DEFAULT_THRESHOLD, layout: list | None = None) -> Image.Image:
     """Draw a label. Returns a 1-bit image, or the anti-aliased grayscale ("L") drawing when
-    ``threshold`` is None (the ESC/POS output applies the printer's own threshold later)."""
+    ``threshold`` is None (the ESC/POS output applies the printer's own threshold later).
+
+    ``layout``: a list that receives one entry per element (see _layout_entry); an element that cannot be
+    drawn is then reported with its error instead of failing the whole label."""
     W, H = mm2px(width_mm, dpi), mm2px(height_mm, dpi)
     if W <= 0 or H <= 0:
         raise LabelError("Invalid label size")
     img = Image.new("L", (W, H), 255)
-    for el in elements:
+    for index, el in enumerate(elements):
         kind = el.get("type")
-        if kind == "qr":
-            _draw_qr(img, el, ctx, dpi)
-        elif kind == "text":
-            _draw_text(img, el, ctx, dpi)
-        elif kind == "code128":
-            _draw_code128(img, el, ctx, dpi)
-        elif kind == "line":
-            _draw_line(img, el, dpi)
-        elif kind == "rect":
-            _draw_rect(img, el, dpi)
+        info: dict = {}
+        error = None
+        try:
+            if kind == "qr":
+                _draw_qr(img, el, ctx, dpi, info)
+            elif kind == "text":
+                _draw_text(img, el, ctx, dpi, info)
+            elif kind == "code128":
+                _draw_code128(img, el, ctx, dpi, info)
+            elif kind == "line":
+                _draw_line(img, el, dpi)
+            elif kind == "rect":
+                _draw_rect(img, el, dpi)
+        except LabelError as exc:
+            if layout is None:
+                raise
+            error = str(exc)
+        if layout is not None:
+            layout.append(_layout_entry(index, el, info, error, width_mm, height_mm))
     if threshold is None:
         return img
     return to_mono(img, threshold)

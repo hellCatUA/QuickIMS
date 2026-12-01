@@ -28,7 +28,8 @@ docker compose logs quickims | grep -A1 "setup token"
 - Every variable in `.env` reaches the container. This needs Docker Compose 2.24 or later
   (`docker compose version`); older versions stop with an error about `env_file`.
 - Use **one** container/worker (SQLite and in-process caches).
-- Update: `git pull` then `docker compose up -d --build`. Database migrations run automatically.
+- Update: back up first (see [Updating and going back](#updating-and-going-back)), then `git pull`
+  and `docker compose up -d --build`. Database migrations run automatically.
   After editing `.env`, run `docker compose up -d` (it recreates the container).
 - **Updating from a version whose `docker-compose.yml` has no `env_file:`**: those versions passed
   only some variables from `.env` to QuickIMS, now every one counts. Read `.env` before the update
@@ -185,10 +186,15 @@ Administration → Backup downloads a `.tar` with a consistent database snapshot
 attachments. The download starts at once and runs while the archive is put together, however
 large the attachments folder is.
 
-To restore: stop the container, unpack the archive into `./data`, start again:
+To restore: stop the container, delete the database's two working files, unpack the archive into
+`./data`, start again:
 
 ```bash
 docker compose stop quickims
+```
+
+```bash
+rm -f data/quickims.db-wal data/quickims.db-shm
 ```
 
 ```bash
@@ -199,9 +205,67 @@ tar -xf quickims-backup-20261128-120000.tar -C data
 docker compose up -d
 ```
 
+`quickims.db-wal` and `quickims.db-shm` hold the latest changes of the database you are replacing
+(they stay in `./data` after QuickIMS stops). Left in place, SQLite would apply them to the restored
+database: the restore would not take effect, or the database would be damaged. The archive has no such
+files.
+
 Older `.tar.gz` backups unpack with `tar -xzf`. Files unpacked with `sudo` belong to root: the
 container gives everything in `./data` to `PUID:PGID` when it starts. Keep `data/secret_key`
 (otherwise everyone signs in again).
+
+### Updating and going back
+
+Back up before every update: Administration → Backup, or stop QuickIMS and copy the whole `data`
+folder (with QuickIMS running, a copy of the folder may be inconsistent):
+
+```bash
+docker compose stop quickims
+```
+
+```bash
+cp -a data data-before-update
+```
+
+Note the version you run now, so you can go back to it:
+
+```bash
+git log -1 --format='%h %cd' --date=short
+```
+
+Then update as usual (`git pull`, `docker compose up -d --build`). QuickIMS upgrades the database when
+it starts; there is nothing to run by hand. An older version cannot start on a database that a newer
+one has upgraded: its log ends with `Can't locate revision identified by '0002'` (or another number),
+and the container keeps restarting.
+
+To go back, put the data from before the update back and start the older version. Changes made after the
+update do not come along; they stay in `data-after-update`.
+
+```bash
+docker compose stop quickims
+```
+
+```bash
+mv data data-after-update
+```
+
+```bash
+cp -a data-before-update data
+```
+
+With a backup archive instead of a folder copy, the last step is `mkdir data`, then
+`tar -xf quickims-backup-….tar -C data` and `cp data-after-update/secret_key data/`. Then:
+
+```bash
+git checkout <the version you noted>
+```
+
+```bash
+docker compose up -d --build
+```
+
+`git checkout -` goes back to your branch; `git pull` and `docker compose up -d --build` update again
+later.
 
 ## Troubleshooting: the domain does not open
 

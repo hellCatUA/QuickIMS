@@ -10,6 +10,11 @@ let onUnauthorized = null
 // operations wait in the queue. QuickIMS marks its own responses with X-QuickIMS - its own 502 (a printer
 // that cannot be reached) carries a JSON detail and stays a normal error.
 const GATEWAY_ERRORS = [502, 503, 504]
+// Requests are numbered as they start. An answer puts the app back online only when its request started after the
+// newest one that found QuickIMS unreachable: a slow answer to an older request (sent before QuickIMS went away) says
+// nothing about now, and would hide the Offline indicator that a newer failure has just shown.
+let started = 0
+let failedAt = 0
 
 export function setCsrf(token) {
   csrfToken = token
@@ -63,7 +68,8 @@ function watchServer() {
   watchTimer = setTimeout(tick, delay)
 }
 
-function unreachable(message, httpStatus = 0) {
+function unreachable(message, httpStatus = 0, at = started) {
+  failedAt = Math.max(failedAt, at)
   net.online = false
   watchServer()
   return new ApiError(0, message, null, httpStatus)
@@ -100,18 +106,19 @@ export async function api(method, path, body, { raw = false, headers = {}, signa
     payload = JSON.stringify(body)
   }
   if (method !== 'GET' && csrfToken) h['X-CSRF-Token'] = csrfToken
+  const at = ++started
   let res
   try {
     res = await fetch(path, { method, headers: h, body: payload, credentials: 'same-origin', signal })
   } catch (e) {
     if (e.name === 'AbortError') throw e
-    throw unreachable('No connection to the server')
+    throw unreachable('No connection to the server', 0, at)
   }
   if (GATEWAY_ERRORS.includes(res.status) && !res.headers.has('x-quickims')) {
     // the proxy's own error page (HTML), not QuickIMS
-    throw unreachable(`QuickIMS server is not reachable (the proxy answered ${res.status}) - it may be restarting`, res.status)
+    throw unreachable(`QuickIMS server is not reachable (the proxy answered ${res.status}) - it may be restarting`, res.status, at)
   }
-  net.online = true
+  if (at > failedAt) net.online = true
   if (res.status === 401 && onUnauthorized && !path.startsWith('/api/auth/')) onUnauthorized()
   if (!res.ok && !(raw && res.status === 304)) {
     const type = res.headers.get('content-type') || ''

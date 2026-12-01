@@ -14,8 +14,11 @@ export const HW_DEFAULTS = {
   triggerButton: true, // "trigger the scanner" button in scan fields when the scanner is ready
   feedback: {
     mode: 'computer', // computer | scanner | both
-    patterns: { ok: 1, warn: 2, error: 3, read: 0 }, // BEL beeps per event (0 = none)
-    gapMs: 150,
+    patterns: { ok: 1, warn: 2, error: 3, read: 0, double: 4 }, // BEL beeps per event (0 = none)
+    gapMs: 150, // the shared pause between the beeps of a pattern
+    // an event's own pause (0 = the shared one): "Already scanned" is a fast trill, so it differs from the others in
+    // rhythm as well as in count. merge() below fills both into settings stored before they existed.
+    gapsMs: { double: 50 },
   },
   photo: {
     waitForTrigger: true,

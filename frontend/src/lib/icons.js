@@ -244,6 +244,12 @@ import {
   mdiKeyboardVariant,
   mdiSpeakerWireless,
   mdiAlarmLight,
+  // v2: automatic names, the label canvas
+  mdiAutoFix,
+  mdiRedo,
+  mdiCursorMove,
+  mdiFormatText,
+  mdiVectorSquare,
 } from '@mdi/js'
 
 export const ICONS = {
@@ -490,6 +496,11 @@ export const ICONS = {
   'keyboard-variant': mdiKeyboardVariant,
   'speaker-wireless': mdiSpeakerWireless,
   'alarm-light': mdiAlarmLight,
+  'auto-fix': mdiAutoFix,
+  'redo': mdiRedo,
+  'cursor-move': mdiCursorMove,
+  'format-text': mdiFormatText,
+  'vector-square': mdiVectorSquare,
 }
 
 // Icons offered in the icon picker for types, statuses, workflows and locations.

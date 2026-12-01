@@ -26,6 +26,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import TypeDecorator
@@ -104,6 +105,10 @@ class Status(Base):
     is_default: Mapped[bool] = mapped_column(Boolean, default=False)
     # "Closed" statuses (e.g. Shipped, Written off) are hidden from default item lists.
     is_closed: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Items with this status print this label template (e.g. an RMA label). A plain integer without
+    # a database foreign key (migration 0002 adds columns only, see there); the API checks the id
+    # and deleting a template clears it.
+    label_template_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class Category(Base):
@@ -120,6 +125,12 @@ class Category(Base):
     # Field definitions inherited by every item in this category and its subcategories.
     fields: Mapped[list[Any]] = mapped_column(JSON, default=list)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    # For automatic names and labels ({{category.short}}); sub-categories without one use the
+    # nearest parent's.
+    short_name: Mapped[str] = mapped_column(String(16), default="", server_default=text("''"))
+    # Items in this category and its sub-categories print this template unless their status has
+    # one. No database foreign key (migration 0002), like Status.label_template_id.
+    label_template_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class LabelTemplate(Base):
@@ -163,6 +174,9 @@ class ItemType(Base):
     code_length: Mapped[int] = mapped_column(Integer, default=7)
     # e.g. "{{f.model}} {{ident.serial}}" - used when an item is created without a name
     name_template: Mapped[str] = mapped_column(String(255), default="")
+    # Settings of the automatic name: {"inputs": [{"key": "prefix", "label": "Name prefix"}]} -
+    # the questions of the values asked when scanning ({{input.<key>}}). NULL = none.
+    naming: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     min_quantity: Mapped[float | None] = mapped_column(Float)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     is_archived: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -371,6 +385,27 @@ class ClientOp(Base):
     result: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     performed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
+class ScanRule(Base):
+    """Which part of a scanned code goes into which field (Administration -> Scan rules).
+
+    Rules run in ``sort_order``, on the device; the first that fits a scan fills its fields.
+    ``type_ids`` [] = every item type. ``outputs``: 1-10 values, see services/scan_rules.py.
+    """
+
+    __tablename__ = "scan_rules"
+    # Named like migration 0002 creates it (index=True would name it ix_scan_rules_sort_order).
+    __table_args__ = (Index("ix_scan_rules_sort", "sort_order"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(150))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("1"))
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    type_ids: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    outputs: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow)
 
 
 class Setting(Base):

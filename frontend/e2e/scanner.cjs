@@ -1055,7 +1055,7 @@ async function soundsSection(page) {
     await page.fill(tid('confirm-gap'), '120')
     await page.press(tid('confirm-gap'), 'Tab')
     const fb = (await hwSettingsLS(page)).feedback
-    assert.deepEqual(fb, { mode: 'scanner', patterns: { ok: 2, warn: 1, error: 3, read: 1 }, gapMs: 120 })
+    assert.deepEqual(fb, { mode: 'scanner', patterns: { ok: 2, warn: 1, error: 3, read: 1, double: 4 }, gapMs: 120, gapsMs: { double: 50 } })
     for (const [k, n] of [['ok', 2], ['warn', 1], ['error', 3], ['read', 1]]) {
       t = Date.now()
       const n0 = await tones(page)
@@ -1080,6 +1080,39 @@ async function soundsSection(page) {
     await shot(page, '14-confirmations', true)
   })
 
+  await step('confirmations: Already scanned - 4 beeps, Fast; Test and On scanner give BEL 4; its Pause; On scanner per event', async () => {
+    assert.equal(await page.inputValue(tid('confirm-pattern-double')), '4')
+    assert.equal(await page.inputValue(tid('confirm-gap-double')), '50')
+    assert.deepEqual(await page.locator(`${tid('confirm-gap-double')} option`).allInnerTexts(), ['Same as the others', 'Fast (50 ms)'])
+    const belTimes = async (t) => (await S.events(page, 'bel', t)).map((e) => e.at)
+    const apart = (at) => at.slice(1).map((x, i) => x - at[i])
+    // Test plays the event as QuickIMS does: in this mode the scanner's 4 beeps, with the row's own fast pause
+    let t = Date.now()
+    const n0 = await tones(page)
+    await page.click(tid('confirm-test-double'))
+    await expectBels(page, t, 4)
+    assert.ok(apart(await belTimes(t)).every((g) => g < 110), `Fast: 50 ms, not the shared 120 ms: ${apart(await belTimes(t)).join(', ')}`)
+    assert.equal((await tonesSince(page, n0)).length, 0, 'the computer stays quiet in scanner mode')
+    // On scanner: the beeps on the scanner only, each event with its own pause
+    t = Date.now()
+    await page.click(tid('confirm-scanner-double'))
+    await expectBels(page, t, 4)
+    t = Date.now()
+    await page.click(tid('confirm-scanner-ok'))
+    await expectBels(page, t, 2)
+    assert.ok(apart(await belTimes(t))[0] >= 100, 'Scan accepted keeps the shared pause')
+    assert.equal(await page.isDisabled(tid('confirm-scanner-read')), true, 'Every scan has no beep to play')
+    // Pause: the same as the others (stored as 0), then Fast again
+    await page.selectOption(tid('confirm-gap-double'), '0')
+    assert.deepEqual((await hwSettingsLS(page)).feedback.gapsMs, { double: 0 })
+    t = Date.now()
+    await page.click(tid('confirm-scanner-double'))
+    await expectBels(page, t, 4)
+    assert.ok(apart(await belTimes(t)).every((g) => g >= 100), `the shared 120 ms: ${apart(await belTimes(t)).join(', ')}`)
+    await page.selectOption(tid('confirm-gap-double'), '50')
+    assert.deepEqual((await hwSettingsLS(page)).feedback.gapsMs, { double: 50 })
+  })
+
   await step("confirmations: turn the scanner's own good-read beep off (cancel, confirm) and on", async () => {
     await page.click(tid('confirm-own-beep-off'))
     await answerDialog(page, false, /good-read beep/)
@@ -1102,6 +1135,29 @@ async function soundsSection(page) {
     await settle(page)
     assert.equal(await S.get(page, 'BEPBEP', 'saved'), '1')
   })
+}
+
+// Two scans 100 ms apart in scanner mode (design v2 F5, BEL queue): the answers are whole patterns - Scan accepted
+// (2 beeps) and Scan rejected (3) never mix, in whichever order the lookups finish - and the second pattern starts no
+// sooner than twice the shared pause (2 x 120 ms, set before) after the first one's last beep.
+async function belQueue(page, item, { ok = 2, error = 3, gapMs = 120 } = {}) {
+  await page.goto(BASE + '/scan')
+  await waitReady(page)
+  await settle(page)
+  const t = Date.now()
+  await S.scan(page, item.code)
+  await sleep(100)
+  await S.scan(page, 'QIMS-NO-SUCH-CODE-7')
+  await page.waitForSelector(`main a.list-item[href="/items/${item.id}"]`)
+  await page.waitForSelector('main .title:has-text("QIMS-NO-SUCH-CODE-7")')
+  await expectBels(page, t, ok + error)
+  const at = (await S.events(page, 'bel', t)).map((e) => e.at)
+  const gaps = at.slice(1).map((x, i) => x - at[i])
+  const split = gaps.indexOf(Math.max(...gaps)) + 1 // the first beep of the second pattern
+  const said = `${gaps.join(', ')} ms between the beeps`
+  assert.ok(split === ok || split === error, `two whole patterns of ${ok} and ${error} beeps, not mixed: ${said}`)
+  assert.ok(gaps[split - 1] >= 2 * gapMs - 10, `the second pattern waits 2 x ${gapMs} ms after the first: ${said}`)
+  assert.ok(gaps.every((g, i) => i === split - 1 || (g >= gapMs - 40 && g < 2 * gapMs - 40)), `the beeps of one pattern are ${gapMs} ms apart: ${said}`)
 }
 
 // Scan page: QuickIMS confirmations played on the scanner (mode and patterns set before).
@@ -2992,6 +3048,7 @@ async function fixesSection(browser, state) {
     await connectSection(page)
     if (want('sounds')) {
       await soundsSection(page)
+      await step('scan page: two scans 100 ms apart give two whole BEL patterns, 2 x the pause apart', () => belQueue(page, item))
       await step('scan page: confirmations beep on the scanner, not the computer', () => scanFeedback(page, item))
     }
     if (want('scanning')) await scanningSection(page)
