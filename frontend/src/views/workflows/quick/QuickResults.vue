@@ -29,6 +29,8 @@ const line = computed(() => {
   return parts.join(' · ')
 })
 const skippedLabels = computed(() => props.batch.print_skipped || [])
+// the server's reasons write a dash as " - "; in "<device> – <reason>" one line keeps one dash style
+const dashed = (text) => String(text).replace(/ - /g, ' – ')
 function why(r) {
   if (r.skip) return 'Skipped'
   return rowProblems(r, props.wf, { admin: props.admin }).skipped || 'Not created'
@@ -60,7 +62,7 @@ const itemOf = (id) => props.batch.rows.find((r) => r.op?.item?.id === id)
       <div v-if="skippedLabels.length" class="qres-skipped mt-s" data-testid="quick-labels-skipped">
         <div class="small strong">{{ notPrintedText(skippedLabels.length) }}:</div>
         <div v-for="s in skippedLabels" :key="`${s.id}-${s.code}`" class="qres-skip-row small">
-          <span class="grow">{{ itemOf(s.id)?.op?.item?.name || s.code }}<template v-if="s.error"> – {{ s.error }}</template></span>
+          <span class="grow">{{ itemOf(s.id)?.op?.item?.name || s.code }}<template v-if="s.error"> – {{ dashed(s.error) }}</template></span>
           <button v-if="s.id" class="btn small" type="button" data-testid="quick-print-alone" @click="emit('print-alone', s.id)">Print alone</button>
         </div>
       </div>
