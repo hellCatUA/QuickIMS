@@ -605,7 +605,7 @@ async function printNow(page, printerName) {
       await shot(page, '10-workflow')
       await page.click('.modal-foot button:has-text("Save")')
       await page.waitForSelector('.toast.ok:has-text("Workflow saved")')
-      const print = (await apiOk(page, 'GET', `/api/workflows/${rmaWorkflow.id}`)).options.print
+      const print = (await apiOk(page, 'GET', '/api/workflows')).find((w) => w.id === rmaWorkflow.id).options.print
       assert.equal(print.mode, 'auto')
       assert.equal(print.template_id ?? null, null)
     })
