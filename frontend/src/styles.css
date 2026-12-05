@@ -311,16 +311,27 @@ dl.props dd { margin: 0; overflow-wrap: anywhere; }
   .modal { width: min(560px, 100%); border-radius: 14px; }
   .modal.wide { width: min(900px, 100%); }
 }
-/* --toast-lift: height of a sticky bar at the bottom (lib/ui.js vLiftToasts), so toasts never cover its buttons */
+/* Toasts never cover the buttons of a sticky bar at the bottom or of an open dialog (lib/ui.js vLiftToasts).
+   --toast-lift: height of the tallest sticky bar at the bottom; the toasts go above it. */
 .toasts { position: fixed; z-index: 200; left: 0; right: 0; bottom: calc(var(--nav-h) + 12px + var(--toast-lift, 0px) + env(safe-area-inset-bottom)); display: flex; flex-direction: column; align-items: center; gap: 0.4rem; pointer-events: none; padding: 0 0.75rem; }
 @media (min-width: 960px) { .toasts { bottom: calc(20px + var(--toast-lift, 0px)); left: auto; right: 20px; align-items: flex-end; } }
-/* a modal is open (a bottom sheet on phones): toasts at the top, not over the sheet's text and buttons */
-@media (max-width: 959px) { body.modal-open .toasts { top: calc(12px + env(safe-area-inset-top)); bottom: auto; } }
+/* A dialog is open and the usual place is not clear of it: the bottom or the top of the screen, or the column beside
+   the dialog (--toast-side wide) */
+.toasts[data-spot='bottom'] { bottom: calc(12px + env(safe-area-inset-bottom)); }
+.toasts[data-spot='top'] { top: calc(12px + env(safe-area-inset-top)); bottom: auto; }
+.toasts[data-spot='right'], .toasts[data-spot='left'] { bottom: calc(12px + env(safe-area-inset-bottom)); width: var(--toast-side); padding: 0; }
+.toasts[data-spot='right'] { left: auto; right: 12px; align-items: flex-end; }
+.toasts[data-spot='left'] { left: 12px; right: auto; align-items: flex-start; }
+/* None of these is free (a sheet that fills a phone screen): the toasts at the top, and the dialog makes room below
+   them - shorter at its top, its bottom where it was (--dialog-gap above the bottom of the window) */
+.modal-backdrop.toast-room { align-items: flex-end; padding-top: var(--toast-room, 0px); padding-bottom: var(--dialog-gap, 0px); }
+.modal-backdrop.toast-room .modal { max-height: min(92vh, 100%); }
 .toast { pointer-events: auto; max-width: 480px; width: 100%; background: var(--text); color: var(--bg); padding: 0.65rem 0.9rem; border-radius: var(--radius-sm); box-shadow: var(--shadow-lg); display: flex; gap: 0.6rem; align-items: center; font-weight: 500; }
 .toast.ok { background: var(--success); color: #fff; }
 .toast.err { background: var(--danger); color: #fff; }
 .toast.warn { background: var(--warning); color: #fff; }
-.toast button { margin-left: auto; color: inherit; border-color: currentColor; }
+/* the toast's own colors: a plain .btn background would hide the label (light on white, dark on dark) */
+.toast button { margin-left: auto; color: inherit; border-color: currentColor; background: transparent; flex-shrink: 0; }
 
 /* ---------- scanning ---------- */
 .scan-flash { animation: flash 0.45s ease-out; }

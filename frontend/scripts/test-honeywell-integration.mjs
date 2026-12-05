@@ -45,7 +45,8 @@ class FakeAudioContext {
     return Promise.resolve()
   }
   createOscillator() {
-    const o = { type: 'sine', frequency: { value: 0 }, connect() {}, stop() {}, start: (at) => tones.push({ freq: o.frequency.value, type: o.type, at }) }
+    const o = { type: 'sine', frequency: { value: 0 }, stop() {}, start: (at) => tones.push({ freq: o.frequency.value, type: o.type, at, gain: o.gain }) }
+    o.connect = (g) => (o.gain = g?.gain?.value) // ui.js connects each oscillator to its gain node
     return o
   }
   createGain() {
@@ -151,6 +152,7 @@ const SIM_BASE = {
   replyLatencyMs: null, imageFraming: 'raw', customPitch: true, hostAck: false, respond: true, inStand: false,
   belBeep: true, belWithGoodReadOff: true, menuSoundOnCommand: false, plugins: [], encoding: 'utf-8', suffix: '\r',
   infoPrefixPosition: 'before-text', identity: { productName: 'Xenon Ultra 1960g', serial: '24123B4567', firmware: 'BF000123BAA' },
+  busyWhileArmed: 'queue', infoOrder: 'text-first',
 }
 const ready = () => hw.status === 'ready' && !hw.busy && serial.connected
 const sent = (from) => sim.commands.slice(from).map((c) => c.text)
@@ -159,6 +161,20 @@ const armed = (from) => sim.waitFor((e) => e.type === 'photo' && e.detail.phase 
 const tables = () => ({ active: Object.fromEntries(sim.settings), saved: Object.fromEntries(sim.saved) })
 const trailerName = (s) => ({ '': 'none', '\r\n': 'CRLF', '\r': 'CR' })[s] ?? s
 const label = (v) => (Object.keys(v).length ? JSON.stringify(v).replace(/"/g, '') : 'default')
+// Log lines after `mark` (an entry of hw.log): the log keeps only its last 400 lines, so indexes shift.
+const logSince = (mark) => hw.log.slice(hw.log.indexOf(mark) + 1)
+/** A whole JPEG of ~4 KB with random, byte-stuffed entropy data (CR, LF, status bytes, anything): no end marker inside. */
+function stoppingJpeg(size = 4000) {
+  let x = 7
+  const out = [0xff, 0xd8, 0xff, 0xda, 0x00, 0x08, 1, 1, 0, 0, 0x3f, 0]
+  for (let i = 0; i < size; i++) {
+    const v = ((x = (x * 1103515245 + 12345) >>> 0) >>> 16) & 0xff
+    out.push(v)
+    if (v === 0xff) out.push(0x00)
+  }
+  out.push(0xff, 0xd9)
+  return Uint8Array.from(out)
+}
 
 /** Back to the app's per-variant starting point: port closed, scanner reset with options `o`. */
 async function useVariant(o) {
@@ -259,14 +275,18 @@ await step('serial.js: Permissions Policy, prompt needs a click, cancelled promp
   await assert.rejects(serialMod.writeSerial(Uint8Array.of(0x07)), /Scanner not connected/)
   sim.granted = false
   assert.equal(await serialMod.connectSerial({ prompt: false }), false, 'no permission and no prompt')
-  // the prompt without a click is refused by the browser
+  // the prompt without a click is refused by the browser: plain words, the browser's text in the details
   assert.equal(await serialMod.connectSerial({ prompt: true }), false)
-  assert.match(serial.error, /user gesture/i)
-  // the user closes the port chooser
+  assert.match(serial.error, /click Connect again/i)
+  assert.equal(serial.problem.kind, 'blocked')
+  assert.match(serial.problem.details, /^SecurityError: .*user gesture/i)
+  // the user closes the port chooser (Honeywell devices only): "Show all ports" is offered
   userActive = true
   sim.setOpt('requestPortCancel', true)
   assert.equal(await serialMod.connectSerial(), false)
   assert.equal(serial.error, 'No port selected.')
+  assert.equal(serial.problem.kind, 'not-picked')
+  assert.equal(serial.problem.showAll, true)
   sim.setOpt('requestPortCancel', false)
   assert.equal(await serialMod.connectSerial(), true, serial.error)
   userActive = false
@@ -278,6 +298,274 @@ await step('serial.js: Permissions Policy, prompt needs a click, cancelled promp
   assert.deepEqual(states, [false, true], 'no calls after unsubscribing')
   assert.equal(await serialMod.connectSerial({ prompt: false }), true, 'granted now: no prompt needed')
   await until(ready, 4000, 'ready')
+})
+
+// =================================================================================================
+// Which port: the port picked last opens, not the first one the browser allowed; "Choose
+// another port…" (Honeywell devices only), "Show all ports", "Forget this port"; a replug opens the
+// 'connect' event's port. Buffers, errors in plain words, the dead port after an unplug.
+// =================================================================================================
+const PORT_KEY = 'qims.serial.port'
+const storedPort = () => JSON.parse(localStorage.getItem(PORT_KEY) || 'null')
+
+await step('serial.js: the port picked last opens, not the first allowed one; choose, show all, forget; replug', async () => {
+  await serialMod.disconnectSerial()
+  await until(() => hw.status === 'disconnected' && !serial.connecting, 3000, 'the port to close')
+  // a USB-UART cable allowed earlier, listed by the browser before the scanner; it never answers
+  const cable = sim.addForeignPort({ usbVendorId: 0x10c4, usbProductId: 0xea60, granted: true })
+  try {
+    // pickPort(): the stored ids first, else a Honeywell port, else - nothing stored yet - the only allowed port
+    const scannerIds = { usbVendorId: 0x0c2e, usbProductId: 0x0b61 }
+    const cableIds = { usbVendorId: 0x10c4, usbProductId: 0xea60 }
+    assert.equal(serialMod.pickPort([cable, sim.port], cableIds), cable)
+    assert.equal(serialMod.pickPort([cable, sim.port], scannerIds), sim.port)
+    assert.equal(serialMod.pickPort([cable, sim.port], undefined), sim.port, 'nothing stored: the Honeywell port')
+    assert.equal(serialMod.pickPort([cable], undefined), cable, 'nothing stored, one allowed port (picked with an older QuickIMS)')
+    assert.equal(serialMod.pickPort([cable], { forgotten: true }), null)
+    assert.equal(serialMod.pickPort([cable], scannerIds), null, 'the stored port is not there: not another brand')
+    assert.deepEqual(storedPort(), scannerIds, 'the scanner, picked in the step before')
+
+    // page load: the cable comes first in getPorts(), the scanner opens
+    sim.granted = true
+    assert.deepEqual(await navigator.serial.getPorts(), [cable, sim.port])
+    let e = sim.events.length
+    assert.equal(await serialMod.connectSerial({ prompt: false }), true, serial.error)
+    assert.equal(eventsSince(e, 'foreign-open').length, 0, 'the cable stays closed')
+    assert.equal(eventsSince(e, 'port-open').length, 1)
+    assert.equal(eventsSince(e, 'port-open')[0].detail.bufferSize, 65536, 'opened with 64 KiB buffers')
+    assert.equal(serial.bufferSize, 65536)
+    await until(ready, 4000, 'ready')
+
+    // "Show all ports": the user picks the cable - QuickIMS closes the scanner, opens the cable, remembers it
+    sim.setOpt('pickPort', 0)
+    userActive = true
+    e = sim.events.length
+    const all = serialMod.choosePort({ all: true })
+    userActive = false
+    assert.equal(await all, true, serial.error)
+    assert.deepEqual(eventsSince(e, 'port-request').at(-1).detail.filters, [], 'every serial port listed')
+    assert.equal(eventsSince(e, 'port-close').length, 1, 'the scanner was closed first')
+    assert.equal(eventsSince(e, 'foreign-open').length, 1)
+    assert.equal(serial.info, 'USB 10c4:ea60')
+    assert.deepEqual(storedPort(), cableIds)
+    await until(() => hw.status === 'no-reply' && !hw.busy, 4000, 'no replies from the cable')
+    assert.match(serialMod.wrongPortHint(), /USB 10c4:ea60.*not a Honeywell device.*wrong port/)
+
+    // the next page load opens the cable again: the choice is stored
+    await serialMod.disconnectSerial()
+    e = sim.events.length
+    assert.equal(await serialMod.connectSerial({ prompt: false }), true)
+    assert.equal(eventsSince(e, 'foreign-open').length, 1)
+    assert.equal(eventsSince(e, 'port-open').length, 0)
+    await until(() => hw.status === 'no-reply' && !hw.busy, 4000, 'no replies again')
+
+    // "Choose another port…": the browser lists Honeywell devices only (not the cable); the scanner is picked
+    sim.setOpt('pickPort', 'scanner')
+    userActive = true
+    e = sim.events.length
+    const choosing = serialMod.choosePort()
+    userActive = false
+    assert.equal(await choosing, true, serial.error)
+    const asked = eventsSince(e, 'port-request').at(-1).detail
+    assert.deepEqual(asked.filters, [{ usbVendorId: 0x0c2e }, { usbVendorId: 0x0536 }])
+    assert.deepEqual(asked.listed, [], 'the cable is not in the Honeywell list')
+    assert.equal(asked.scanner, true)
+    assert.equal(eventsSince(e, 'foreign-close').length, 1)
+    await until(ready, 4000, 'ready on the scanner')
+    assert.equal(serial.info, 'USB 0c2e:0b61 (Honeywell)')
+    assert.deepEqual(storedPort(), scannerIds)
+
+    // the Honeywell list closed without a pick: "Show all ports" is offered, the open port stays open
+    sim.setOpt('requestPortCancel', true)
+    userActive = true
+    const cancelled = serialMod.choosePort()
+    userActive = false
+    assert.equal(await cancelled, false)
+    sim.setOpt('requestPortCancel', false)
+    assert.equal(serial.problem?.kind, 'not-picked')
+    assert.equal(serial.problem.showAll, true)
+    assert.equal(serial.connected, true)
+    // picking the open port again changes nothing
+    userActive = true
+    e = sim.events.length
+    const same = serialMod.choosePort()
+    userActive = false
+    assert.equal(await same, true)
+    assert.equal(eventsSince(e, 'port-close').length + eventsSince(e, 'port-open').length, 0, 'no reconnect for the same port')
+    assert.equal(serial.problem, null)
+
+    // unplugged and plugged in again: the 'connect' event's port (a new SerialPort object) opens, not the cable
+    sim.setOpt('newPortOnReconnect', true)
+    const before = sim.port
+    sim.disconnect()
+    await until(() => !serial.connected && hw.status === 'disconnected', 2000, 'unplugged')
+    e = sim.events.length
+    sim.reconnect()
+    await until(ready, 4000, 'ready after plugging in again')
+    assert.notEqual(sim.port, before, 'a new port object')
+    assert.equal(eventsSince(e, 'foreign-open').length, 0)
+    assert.equal(eventsSince(e, 'port-open').length, 1)
+    sim.setOpt('newPortOnReconnect', false)
+
+    // the cable plugged in while nothing is connected: not opened by itself
+    await serialMod.disconnectSerial()
+    e = sim.events.length
+    assert.equal(sim.plugInForeign(0), true)
+    await sleep(30)
+    assert.equal(serial.connected, false)
+    assert.equal(eventsSince(e, 'foreign-open').length, 0)
+
+    // "Forget this port": closed, the permission taken back, nothing opens by itself afterwards
+    assert.equal(await serialMod.connectSerial({ prompt: false }), true)
+    await until(ready, 4000, 'ready')
+    e = sim.events.length
+    assert.deepEqual(await serialMod.forgetSerial(), { port: true, forgotten: true })
+    assert.equal(eventsSince(e, 'port-forget').length, 1)
+    assert.equal(serial.connected, false)
+    assert.equal(hw.status, 'disconnected')
+    assert.deepEqual(storedPort(), { forgotten: true })
+    assert.deepEqual(await navigator.serial.getPorts(), [cable])
+    assert.equal(await serialMod.connectSerial({ prompt: false }), false, 'the cable is not taken instead')
+    assert.equal(eventsSince(e, 'foreign-open').length, 0)
+  } finally {
+    for (const f of sim.foreignPorts) await f.close().catch(() => {})
+    sim.removeForeignPorts()
+    sim.setOpt('pickPort', 'scanner')
+    sim.setOpt('requestPortCancel', false)
+    sim.setOpt('newPortOnReconnect', false)
+    userActive = false
+  }
+  // back to the scanner for the suites (Connect: getPorts() first, then the list - the click's activation lasts)
+  userActive = true
+  assert.equal(await serialMod.connectSerial(), true, serial.error)
+  userActive = false
+  await until(ready, 4000, 'ready')
+})
+
+await step('serial.js: 64 KiB buffers or smaller, open errors in plain words per system, the dead port closed after an unplug', async () => {
+  const netErr = Object.assign(new Error("Failed to execute 'open' on 'SerialPort': Failed to open serial port."), { name: 'NetworkError' })
+  // Linux: the dialout group first (the command, a new login), then another tab or program, then ModemManager
+  const linux = serialMod.describeSerialError(netErr, { platform: 'linux' })
+  assert.equal(linux.kind, 'open-failed')
+  assert.match(linux.steps[0].text, /group dialout/)
+  assert.equal(linux.steps[0].command, 'sudo usermod -aG dialout "$USER"')
+  assert.match(linux.steps[0].after, /log out and back in .*new login/)
+  assert.match(linux.steps[1].text, /Another QuickIMS tab or window, or another program/)
+  assert.match(linux.steps[2].text, /ModemManager/)
+  assert.match(linux.steps.at(-1).text, /about:\/\/device-log/)
+  assert.match(linux.error, /dialout/)
+  assert.equal(linux.details, "NetworkError: Failed to execute 'open' on 'SerialPort': Failed to open serial port.")
+  const windows = serialMod.describeSerialError(netErr, { platform: 'windows' })
+  assert.match(windows.steps[0].text, /another program \(EZConfig/)
+  assert.match(windows.steps[1].text, /Honeywell USB serial driver/)
+  assert.ok(!JSON.stringify(windows).includes('dialout'), 'no Linux advice on Windows')
+  for (const platform of ['mac', 'chromeos']) {
+    const d = serialMod.describeSerialError(netErr, { platform })
+    assert.match(d.steps[0].text, /Another QuickIMS tab or window/)
+    assert.match(d.steps.at(-1).text, /about:\/\/device-log/)
+    assert.ok(!JSON.stringify(d).includes('dialout'), `no Linux advice on ${platform}`)
+  }
+  assert.match(JSON.stringify(serialMod.describeSerialError(netErr, { platform: '' })), /dialout/, 'an unknown system mentions Linux too')
+  const named = (name, message) => Object.assign(new Error(message), { name })
+  assert.equal(serialMod.describeSerialError(named('InvalidStateError', 'The port is already open.')).kind, 'already-open')
+  assert.equal(serialMod.describeSerialError(named('TypeError', 'bad')).kind, 'bad-options')
+  assert.match(serialMod.describeSerialError(named('SecurityError', 'x')).error, /click Connect again/i)
+  assert.equal(serialMod.describeSerialError(named('NotFoundError', 'x')).showAll, false, 'an unfiltered list has no wider one')
+  // the system, from userAgentData or the user agent string
+  assert.equal(serialMod.clientPlatform({ userAgentData: { platform: 'Linux' } }), 'linux')
+  assert.equal(serialMod.clientPlatform({ userAgentData: { platform: 'Chrome OS' } }), 'chromeos')
+  assert.equal(serialMod.clientPlatform({ userAgent: 'Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) Chrome/120.0' }), 'chromeos')
+  assert.equal(serialMod.clientPlatform({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) Chrome/120.0' }), 'linux')
+  assert.equal(serialMod.clientPlatform({ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }), 'windows')
+  assert.equal(serialMod.clientPlatform({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)' }), 'mac')
+  assert.equal(serialMod.clientPlatform({}), '')
+
+  try {
+    // a port the system does not open (no access rights, or in use): connect fails with the help, not a raw text
+    await serialMod.disconnectSerial()
+    assert.ok((await navigator.serial.getPorts()).includes(sim.port), 'the scanner is allowed')
+    sim.setOpt('openError', 'NetworkError')
+    assert.equal(await serialMod.connectSerial({ prompt: false }), false)
+    assert.equal(serial.connected, false)
+    assert.equal(serial.problem?.kind, 'open-failed')
+    assert.equal(serial.problem.details, 'NetworkError: Failed to open serial port.')
+    assert.ok(serial.problem.steps.length >= 3)
+    sim.setOpt('openError', '')
+
+    // buffers: 64 KiB; a browser that cannot set them up gets 16 KiB, then its default (255 bytes)
+    for (const [limit, expected] of [[32768, 16384], [1000, 255], [0, 65536]]) {
+      await serialMod.disconnectSerial()
+      sim.setOpt('maxBufferSize', limit)
+      const e = sim.events.length
+      assert.equal(await serialMod.connectSerial({ prompt: false }), true, serial.error)
+      assert.equal(eventsSince(e, 'port-open').at(-1).detail.bufferSize, expected, `limit ${limit}`)
+      assert.equal(serial.bufferSize, expected)
+      await until(ready, 4000, 'ready')
+    }
+    assert.equal(serial.problem, null, 'no problem left after connecting')
+  } finally {
+    sim.setOpt('openError', '')
+    sim.setOpt('maxBufferSize', 0)
+    if (!serial.connected) await serialMod.connectSerial({ prompt: false })
+  }
+
+  // unplugged: the dead port is closed once (its InvalidStateError is ignored); plugging in reconnects
+  const dead = sim.port
+  let closes = 0
+  dead.close = function (...a) {
+    closes++
+    return Object.getPrototypeOf(this).close.apply(this, a)
+  }
+  try {
+    sim.disconnect()
+    await until(() => !serial.connected, 2000, 'unplugged')
+    await until(() => closes === 1, 2000, 'close() of the dead port')
+    await sleep(40)
+    assert.equal(closes, 1, 'closed once')
+  } finally {
+    delete dead.close
+  }
+  sim.reconnect()
+  await until(ready, 4000, 'ready after plugging in again')
+})
+
+await step('computer sounds: "Already scanned" plays Double blip at Medium, at All and Errors only, not at Off; the others unchanged', async () => {
+  // This device -> Feedback is read through lib/storage.js, which uses window.localStorage
+  window.localStorage = globalThis.localStorage
+  const feedbackOf = (v) => (v ? localStorage.setItem('qims.feedback', JSON.stringify(v)) : localStorage.removeItem('qims.feedback'))
+  const play = (kind, v) => {
+    feedbackOf(v)
+    tones.length = 0
+    ui.feedback[kind]()
+    return tones.map((x) => ({ freq: x.freq, type: x.type, at: x.at, gain: Math.round(x.gain * 10000) / 10000 }))
+  }
+  hwSettings.feedback.mode = 'computer'
+  try {
+    assert.deepEqual(play('double'), [{ freq: 1320, type: 'square', at: 0, gain: 0.06 }, { freq: 1320, type: 'square', at: 0.09, gain: 0.06 }])
+    assert.equal(play('double', { sound: 'errors' }).length, 2, 'Errors only: it plays, like Needs attention')
+    assert.equal(play('ok', { sound: 'errors' }).length, 0)
+    assert.deepEqual(play('double', { sound: 'off' }), [], 'Off: silent')
+    assert.deepEqual(play('double', { double: { volume: 'low' } }).map((x) => x.gain), [0.03, 0.03])
+    assert.deepEqual(play('double', { double: { volume: 'high' } }).map((x) => x.gain), [0.096, 0.096])
+    assert.deepEqual(play('double', { double: { tone: 'thud', volume: 'high' } }).map((x) => [x.freq, x.gain]), [[330, 0.144], [247, 0.144]])
+    assert.deepEqual(play('double', { double: { tone: 'none' } }), [])
+    // ok / warn / error / read as before
+    assert.deepEqual(play('ok').map((x) => [x.freq, x.type, x.gain]), [[1760, 'square', 0.06], [2349, 'square', 0.06]])
+    assert.deepEqual(play('warn').map((x) => [x.freq, x.type, x.gain]), [[880, 'triangle', 0.09]])
+    assert.deepEqual(play('error').map((x) => [x.freq, x.type, x.gain]), [[220, 'sawtooth', 0.08], [180, 'sawtooth', 0.08]])
+    assert.deepEqual(play('read').map((x) => [x.freq, x.type, x.gain]), [[2600, 'square', 0.05]])
+    // the Test of This device plays it on the computer also in the scanner modes
+    hwSettings.feedback.mode = 'scanner'
+    feedbackOf(null)
+    tones.length = 0
+    ui.testComputerSound('double')
+    assert.deepEqual(tones.map((x) => x.freq), [1320, 1320])
+  } finally {
+    hwSettings.feedback.mode = 'computer'
+    feedbackOf(null)
+    delete window.localStorage
+    tones.length = 0
+  }
 })
 
 // =================================================================================================
@@ -489,9 +777,9 @@ async function suite(variant) {
     sim.scan('AFTER-LATE-1')
     await t.take(['AFTER-LATE-1'])
     // a reply nobody waits for (written past the command queue) is dropped, never a scan
-    const l0 = hw.log.length
+    const l0 = hw.log.at(-1)
     await serialMod.writeSerial(H.menuCommand('BEPLVL?', '!'))
-    await until(() => hw.log.slice(l0).some((l) => /stray reply/i.test(l.text)), 2000, 'the stray reply to be logged')
+    await until(() => logSince(l0).some((l) => /stray reply/i.test(l.text)), 2000, 'the stray reply to be logged')
     // without the Honeywell layer, the built-in line splitter turns lines into scans
     serialMod.setSerialSink(null)
     sim.scan('SPLITTER-1')
@@ -631,10 +919,10 @@ async function suite(variant) {
 
   await s(`capturePhoto: sizes, rotation, picture bytes as shipped, in-stand sensor, BMP/TIFF`, async () => {
     const cases = [
-      [{ size: 'full' }, 'IMGSNP1P0T1L1B;IMGSHP6F80J', 64, 48],
-      [{ size: 'half', quality: 50 }, 'IMGSNP1P0T1L1B;IMGSHP6F50J2S', 32, 24],
-      [{ size: 'third', lights: false, beep: false }, 'IMGSNP1P0T0L0B;IMGSHP6F80J3S', 22, 16],
-      [{ rotate: 90, autoContrast: true, sharpen: true, protocol: '2' }, 'IMGSNP1P0T1L1B;IMGSHP6F80J1ir1H14E2P', 48, 64],
+      [{ size: 'full' }, 'IMGSNP1P0T1L1B;IMGSHP6F80J2P', 64, 48],
+      [{ size: 'half', quality: 50 }, 'IMGSNP1P0T1L1B;IMGSHP6F50J2S2P', 32, 24],
+      [{ size: 'third', lights: false, beep: false }, 'IMGSNP1P0T0L0B;IMGSHP6F80J3S2P', 22, 16],
+      [{ rotate: 90, autoContrast: true, sharpen: true, protocol: '0' }, 'IMGSNP1P0T1L1B;IMGSHP6F80J1ir1H14E0P', 48, 64],
     ]
     for (const [opts, body, w, h] of cases) {
       const e0 = sim.events.length
@@ -642,7 +930,9 @@ async function suite(variant) {
       const c0 = sim.commands.length
       const p = await H.capturePhoto({ waitForTrigger: false, ...opts })
       assert.equal(p.command, body)
-      assert.ok(sent(c0).includes(body + '.'), JSON.stringify(sent(c0)))
+      // the default command names its transfer protocol and ends with '!' (the volatile table)
+      assert.ok(sent(c0).includes(body + '!'), JSON.stringify(sent(c0)))
+      assert.equal(p.components, 1, 'a grayscale JPEG')
       const shipped = eventsSince(e0, 'photo').find((e) => e.detail.phase === 'shipped')
       assert.ok(shipped, 'the scanner shipped a picture')
       assert.deepEqual([p.format, p.width, p.height, p.bytes], ['jpeg', w, h, shipped.detail.bytes])
@@ -679,14 +969,24 @@ async function suite(variant) {
     assert.deepEqual([...r.image.image.subarray(0, 4)], [0x49, 0x49, 0x2a, 0x00])
     // the Lab's photo command options: storage character and SYN M CR prefix (spec 3.7)
     for (const [extra, bytes] of [
-      [{ storage: '!', prefix: false }, 'IMGSNP1P0T1L1B;IMGSHP6F50J2S!'],
-      [{ storage: '' }, '\x16M\rIMGSNP1P0T1L1B;IMGSHP6F50J2S'],
+      [{ storage: '!', prefix: false }, 'IMGSNP1P0T1L1B;IMGSHP6F50J2S2P!'],
+      [{ storage: '' }, '\x16M\rIMGSNP1P0T1L1B;IMGSHP6F50J2S2P'],
+      [{ storage: '.', protocol: '' }, '\x16M\rIMGSNP1P0T1L1B;IMGSHP6F50J2S.'], // the commands of QuickIMS before 2P and '!'
     ]) {
       const x0 = sim.txLog.length
       const q = await H.capturePhoto({ waitForTrigger: false, size: 'half', quality: 50, ...extra })
       assert.deepEqual([q.format, q.width], ['jpeg', 32], JSON.stringify(extra))
       assert.ok(sim.txLog.slice(x0).some((x) => x.text === bytes), `sent ${JSON.stringify(bytes)}`)
     }
+    // a picture that is still arriving at the time-out is not cut off (it ends after 4 s without data), and no
+    // part of it becomes a scan
+    sim.setOpt('chunkSize', 64)
+    sim.setOpt('chunkGapMs', 40)
+    const slow = await H.capturePhoto({ waitForTrigger: false, immediateTimeoutMs: 150 })
+    assert.equal(slow.format, 'jpeg', 'the whole picture, after its time-out')
+    assert.ok(slow.ms > 150, `took ${slow.ms} ms`)
+    sim.setOpt('chunkSize', o.chunkSize)
+    sim.setOpt('chunkGapMs', o.chunkGapMs)
     // a protocol the scanner refuses (Hmodem, not simulated): refused at once, sensor restored
     const t1 = Date.now()
     await assert.rejects(H.capturePhoto({ waitForTrigger: false, protocol: '3' }), (e) => e.code === 'refused')
@@ -710,7 +1010,10 @@ async function suite(variant) {
     assert.ok(p.command.startsWith('IMGSNP1P1T'))
     assert.deepEqual([hw.photo.capturing, hw.photo.waiting], [false, false])
     assert.equal(sim.settings.get('TRGSSW'), '1')
-    // cancelled while waiting for the trigger
+    // canceled while waiting for the trigger. The scanner still waits and, by default in the simulator, handles
+    // nothing else until the trigger is pulled (busyWhileArmed 'queue'; the guide does not say): the in-stand
+    // sensor cannot be put back yet, and QuickIMS keeps that restore.
+    sim.setOpt('busyWhileArmed', 'queue')
     e0 = sim.events.length
     const cancelled = H.capturePhoto({ waitForTrigger: true, timeoutMs: 5000 })
     await armed(e0)
@@ -719,25 +1022,65 @@ async function suite(variant) {
     assert.equal(c.cancelled, true)
     assert.equal(c.blob, null)
     assert.equal(hw.photo.capturing, false)
-    await until(() => sim.settings.get('TRGSSW') === '1' && !hw.busy, 2000, 'in-stand sensor restored after the cancel')
-    // the scanner still waits: a trigger pull now ships a picture nobody asked for
-    const l0 = hw.log.length
+    assert.equal(hw.photo.arriving, false, 'no picture had begun: the Photo tab says the scanner may still be waiting')
+    assert.equal(sim.settings.get('TRGSSW'), '0', 'the scanner was busy: the sensor is still off')
+    assert.deepEqual([hw.restores.TRGSSW?.value, hw.values.TRGSSW], ['1', undefined], 'the restore waits')
+    // the trigger pull ships a picture nobody asked for: dropped; then the restore goes through
+    const l0 = hw.log.at(-1)
     sim.pullTrigger()
     await sim.flush()
-    await until(() => hw.log.slice(l0).some((l) => /picture/i.test(l.text)), 2000, 'the late picture to be dropped')
+    await until(() => logSince(l0).some((l) => /picture/i.test(l.text)), 2000, 'the late picture to be dropped')
+    await until(() => !hw.restores.TRGSSW && sim.settings.get('TRGSSW') === '1' && !hw.busy, 4000, 'in-stand sensor restored after the trigger pull')
     sim.scan('AFTER-PHOTO-1')
     await t.take(['AFTER-PHOTO-1'])
     assert.equal((await H.command('BEPLVL?', { storage: '!' })).status, 'ack', 'commands work after the late picture')
-    // nobody pulls the trigger: "No picture received" after the time-out, the sensor restored
+    // a scanner that answers while it waits: restored right after the cancel; one that loses what it gets
+    // meanwhile: the restore is sent again after the late picture
+    for (const mode of ['answer', 'drop']) {
+      sim.setOpt('busyWhileArmed', mode)
+      e0 = sim.events.length
+      const w = H.capturePhoto({ waitForTrigger: true, timeoutMs: 5000 })
+      await armed(e0)
+      H.cancelCapture()
+      assert.equal((await w).cancelled, true, mode)
+      if (mode === 'answer') {
+        await until(() => sim.settings.get('TRGSSW') === '1' && !hw.busy, 2000, 'restored at once')
+        assert.deepEqual(Object.keys(hw.restores), [])
+      } else assert.equal(hw.restores.TRGSSW?.value, '1', mode)
+      sim.pullTrigger()
+      await sim.flush()
+      await until(() => !hw.restores.TRGSSW && sim.settings.get('TRGSSW') === '1' && !hw.busy, 4000, `${mode}: restored`)
+      await sleep(40)
+    }
+    // the trigger is pulled while the restore still waits for its answer: the late picture is no answer to TRGSSW1!
+    // (its bytes hold status bytes followed by '.' or '!'). A scanner that handles the restore after the picture
+    // ('queue') confirms it then; one that lost it ('drop') gets it again.
+    for (const mode of ['queue', 'drop']) {
+      sim.setOpt('busyWhileArmed', mode)
+      e0 = sim.events.length
+      const x0 = sim.txLog.length
+      const w = H.capturePhoto({ waitForTrigger: true, timeoutMs: 5000 })
+      await armed(e0)
+      H.cancelCapture()
+      await until(() => sim.txLog.slice(x0).some((x) => x.text.includes('TRGSSW1!')), 3000, `${mode}: the restore is sent`)
+      sim.pullTrigger()
+      assert.equal((await w).cancelled, true, mode)
+      await until(() => !hw.restores.TRGSSW && sim.settings.get('TRGSSW') === '1' && hw.values.TRGSSW === '1' && !hw.busy, 6000,
+        () => `${mode}: restored after a trigger pull during the restore (scanner ${sim.settings.get('TRGSSW')}, QuickIMS ${hw.values.TRGSSW}, pending ${JSON.stringify(hw.restores)})`)
+      await sleep(40)
+    }
+    sim.setOpt('busyWhileArmed', 'queue')
+    // nobody pulls the trigger: "No picture received" after the time-out; the restore waits for the scanner
     e0 = sim.events.length
     await assert.rejects(H.capturePhoto({ waitForTrigger: true, timeoutMs: 250 }), (e) => e.code === 'timeout' && e.message === 'No picture received')
     assert.equal(eventsSince(e0, 'photo')[0]?.detail.phase, 'armed')
-    assert.equal(sim.settings.get('TRGSSW'), '1')
+    assert.equal(hw.restores.TRGSSW?.value, '1')
     sim.pullTrigger() // the picture comes after all and is dropped
     await sim.flush()
-    await sleep(40)
+    await until(() => !hw.restores.TRGSSW && sim.settings.get('TRGSSW') === '1' && !hw.busy, 4000, 'restored after the late picture')
     sim.scan('AFTER-PHOTO-2')
     await t.take(['AFTER-PHOTO-2'])
+    sim.setOpt('busyWhileArmed', o.busyWhileArmed)
     // cancelled while the in-stand sensor is being turned off: it is still restored
     sim.setOpt('replyLatencyMs', 120)
     hw.values.TRGSSW = '1'
@@ -752,6 +1095,66 @@ async function suite(variant) {
     await sleep(20)
     assert.equal(sim.settings.get('TRGSSW'), '1', 'in-stand sensor restored after a cancel during the preparation')
     assert.ok(!sent(c0).some((x) => x.startsWith('IMGSNP')), 'no photo command after the cancel')
+  })
+
+  // A transfer that stops for longer than the photo's stall time (4 s) and then goes on: the photo fails as
+  // incomplete, and the rest of the picture is dropped when it comes, never turned into scans. The simulated scanner
+  // answers what it got meanwhile (the in-stand sensor restore) after the picture. Run with the variants that change
+  // how a picture arrives (it takes 5 s).
+  if (!Object.keys(variant).length || variant.chunkSize || variant.imageFraming) {
+    await s(`capturePhoto: a picture that stops longer than its stall time and then comes after all is dropped, never scans`, async (t) => {
+      sim.setOpt('imageStall', { after: 300, ms: 4700 })
+      const l0 = hw.log.at(-1)
+      const e0 = sim.events.length
+      await assert.rejects(H.capturePhoto({ waitForTrigger: false, immediateTimeoutMs: 1000 }), (e) => e.code === 'incomplete')
+      sim.setOpt('imageStall', null)
+      await until(() => eventsSince(e0, 'image-stall').length === 1, 1000, 'the picture to stall')
+      await until(() => logSince(l0).some((l) => /Dropped a JPEG picture/.test(l.text)), 8000, 'the rest of the picture to be dropped')
+      await until(() => !hw.restores.TRGSSW && sim.settings.get('TRGSSW') === '1' && hw.values.TRGSSW === '1' && !hw.busy, 8000,
+        () => `the in-stand sensor back on (scanner ${sim.settings.get('TRGSSW')}, QuickIMS ${hw.values.TRGSSW}, pending ${JSON.stringify(hw.restores)})`)
+      sim.scan('AFTER-STALL')
+      await t.take(['AFTER-STALL'])
+      assert.equal((await H.command('BEPLVL?', { storage: '!' })).status, 'ack', 'commands work after the picture')
+    })
+  }
+
+  // The pause after a picture that stopped before its end (the photo timed out; its rest may still come for 30 s): the
+  // router holds text back there, as the rest may start with text-like bytes. A scan that arrives in several USB packets
+  // while a command starts (a restore retry, a setting) stays one scan, as in normal mode: the held text is a partial
+  // line, which the command waits for. It came as 'ABC' + 'DEF' before.
+  await s(`a scan in USB packets in the pause after a stopped picture is not cut in two by a command`, async (t) => {
+    const l0 = hw.log.at(-1)
+    // the photo command gets 2 KB of a JPEG and then nothing more (the router's image path, as capturePhoto uses it)
+    const pic = stoppingJpeg()
+    sim.setOpt('respond', false) // the simulated scanner keeps quiet: the bytes come from the port itself
+    const x0 = sim.txLog.length
+    const photo = H.command('IMGSNP1P0T1L1B;IMGSHP6F80J2P', { storage: '!', kind: 'image', firstTag: 'IMGSNP', timeoutMs: 300, stallMs: 300 })
+    await until(() => sim.txLog.slice(x0).some((x) => x.text.includes('IMGSHP')), 1000, 'the photo command')
+    sim.port._deliver(pic.subarray(0, 2048))
+    const res = await photo
+    sim.setOpt('respond', true)
+    assert.equal(res.status, 'timeout')
+    assert.ok(logSince(l0).some((l) => /still arriving at the time-out/.test(l.text)), 'the rest of the picture is to be dropped')
+    await sleep(450) // the picture has stopped: nothing of it for junkIdleMs
+    // a scan in three packets 30 ms apart; a command starts after the first
+    sim.setOpt('chunkSize', 3)
+    sim.setOpt('chunkGapMs', 30)
+    const rx0 = serial.rxBytes
+    sim.scan('ABCDEF')
+    sim.setOpt('chunkSize', o.chunkSize)
+    sim.setOpt('chunkGapMs', o.chunkGapMs)
+    await until(() => serial.rxBytes >= rx0 + 3, 1000, 'the first packet of the scan')
+    assert.ok(serial.rxBytes < rx0 + 6, 'the command starts before the rest of the scan')
+    const c0 = sim.commands.length
+    const r = await H.command('BEPLVL?', { storage: '!' })
+    assert.equal(r.status, 'ack', 'the command in the pause gets its reply')
+    assert.deepEqual(sent(c0), ['BEPLVL?!'])
+    await t.take(['ABCDEF'])
+    // the rest of the picture after all: dropped, never scans; scans right away after it
+    sim.port._deliver(pic.subarray(2048))
+    await until(() => logSince(l0).some((l) => /Dropped a JPEG picture/.test(l.text)), 3000, 'the picture to be dropped')
+    sim.scan('AFTER-PAUSE')
+    await t.take(['AFTER-PAUSE'])
   })
 
   await s(`sound tests: beginSoundTest / beginErrorToneTest, restore, auto restore, pagehide`, async (t) => {
@@ -818,11 +1221,11 @@ async function suite(variant) {
     assert.deepEqual([sim.settings.get('DFM_EN'), sim.settings.get('DFMDEC')], ['1', '1'])
     assert.equal((await H.applySettings({ DFMDEC: '0' }, { temporary: true })).status, 'ack')
     // restored automatically
-    const l0 = hw.log.length
+    const mark = hw.log.at(-1) // the log keeps its last 400 lines: find the new ones by the last old line
     await H.beginErrorToneTest({ autoRestoreMs: 80 })
     assert.equal(sim.settings.get('DFM_EN'), '2')
     await until(() => sim.settings.get('DFM_EN') === '1', 2000, 'the automatic restore')
-    assert.ok(hw.log.slice(l0).some((l) => /restored automatically/.test(l.text)))
+    assert.ok(logSince(mark).some((l) => /restored automatically/.test(l.text)))
     // leaving the page restores every test that is still active
     await H.beginSoundTest({ BEPLVL: '1' })
     await H.beginErrorToneTest()
@@ -832,6 +1235,20 @@ async function suite(variant) {
     c0 = sim.commands.length
     await H.restoreAllTests()
     assert.deepEqual(sent(c0), [], 'nothing left to restore')
+    // the scanner does not answer the end of the error test: QuickIMS keeps it, tries again, scans work again
+    const stuck = await H.beginErrorToneTest()
+    sim.setOpt('respond', false)
+    const r = await stuck.restore()
+    assert.notEqual(r.status, 'ack')
+    assert.equal(stuck.state, 'failed', 'not reported as ended')
+    assert.equal(hw.restores.DFM_EN?.value, '1')
+    assert.equal(sim.settings.get('DFM_EN'), '2', 'scans are still rejected')
+    sim.setOpt('respond', true)
+    await until(() => !hw.restores.DFM_EN && sim.settings.get('DFM_EN') === '1' && !hw.busy, 6000, 'the retry')
+    sim.scan('AFTER-RETRY-1')
+    await t.take(['AFTER-RETRY-1'])
+    assert.equal((await stuck.restore()).status, 'ack')
+    assert.equal(stuck.state, 'restored')
   })
 
   await s(`Lab: every probe with a scripted tester, automatic probes, report`, async () => {
@@ -855,6 +1272,8 @@ async function suite(variant) {
       errorTone: () => assert.deepEqual([hw.caps.errorToneTest, hw.caps.errorToneDataSent], [true, false]),
       photo: () => assert.deepEqual([hw.caps.photo.format, hw.caps.photo.width, hw.caps.photo.height], ['jpeg', 32, 24]),
       trigger: () => assert.equal(hw.caps.trigger, true),
+      // the guide lists '>' without an example reply; the simulator does not know it (ENQ), and commands work after it
+      triggerQuery: () => assert.deepEqual([hw.caps.triggerQuery.status, hw.caps.triggerQuery.mode, hw.caps.triggerQuery.after], ['enq', null, 'ack']),
     }
     assert.deepEqual(H.PROBES.map((p) => p.id), Object.keys(expectCaps), 'every probe is covered')
     for (const p of H.PROBES) {
@@ -867,6 +1286,12 @@ async function suite(variant) {
       assert.equal(asked.length > 0, p.kind === 'ask', `${p.id} asks questions only when it is an 'ask' probe`)
       expectCaps[p.id]()
       if (p.id === 'trigger') assert.match(r.summary, /It read: LAB-TRIGGER-1/)
+      if (p.id === 'photo') {
+        // the simulator's half-size picture is a few hundred bytes: never "0 KB"; the color depth comes from the JPEG
+        assert.match(r.summary, /^JPEG 32 × 24 \(grayscale\), \d+ (bytes|KB) in \d+ ms$/)
+        assert.doesNotMatch(r.summary, /\b0 KB\b/)
+        assert.equal(hw.caps.photo.components, 1)
+      }
     }
     assert.equal(H.labState.running, null)
     assert.deepEqual(tables(), before, 'every probe restored what it changed')
@@ -993,6 +1418,38 @@ async function suite(variant) {
     tones.length = 0
     assert.equal(H.previewValues({ ...hw.values, BEPLVL: '0' }, 'good'), false)
     assert.deepEqual(tones, [], 'volume off: silent')
+    // Beep on BEL not read yet: the computer plays as well (a scanner with it off ignores the BELs)
+    hwSettings.feedback.mode = 'scanner'
+    sim.settings.set('BELBEP', '0')
+    sim.saved.set('BELBEP', '0')
+    delete hw.values.BELBEP
+    tones.length = 0
+    ui.feedback.ok()
+    assert.deepEqual(tones.map((x) => x.freq), [1760, 2349], 'unknown: the computer plays too')
+    // "Ask the scanner for its settings on connect" off: a scanner mode still reads Beep on BEL at connect
+    await serialMod.disconnectSerial()
+    hwSettings.autoHello = false
+    const c0 = sim.commands.length
+    assert.equal(await serialMod.connectSerial({ prompt: false }), true)
+    await until(ready, 4000, 'ready')
+    assert.deepEqual(sent(c0), ['BEPLVL?!', 'BELBEP?!'])
+    assert.equal(hw.values.BELBEP, '0')
+    tones.length = 0
+    const x0 = sim.txLog.length
+    ui.feedback.error()
+    assert.ok(tones.length > 0, 'Beep on BEL off: the computer plays')
+    await sleep(40)
+    assert.ok(!sim.txLog.slice(x0).some((x) => x.bytes.includes(0x07)), 'and no BEL is sent')
+    // reads: the camera's read sound stays on the computer in the scanner modes; the scanner's own read does not
+    sim.settings.set('BELBEP', '1')
+    hw.values.BELBEP = '1'
+    tones.length = 0
+    ui.feedback.read('camera')
+    assert.deepEqual(tones.map((x) => x.freq), [2600])
+    tones.length = 0
+    ui.feedback.read('serial')
+    assert.deepEqual(tones, [])
+    hwSettings.autoHello = true
     // back to the computer speaker and Beep on BEL off
     assert.equal(await H.setFeedbackMode('computer'), null)
     assert.equal((await H.applySettings({ BELBEP: '0' })).status, 'ack')
@@ -1155,6 +1612,9 @@ const VARIANTS = [
   { echoStorage: false, itemSeparator: '\r\n', trailer: '\r' },
   // Honeywell SDK-style picture packets, 64-byte USB chunks with gaps, prefix after the info text
   { imageFraming: 'syn-fe-packet', chunkSize: 64, chunkGapMs: 1, echoPrefix: true, infoPrefixPosition: 'before-echo' },
+  // info replies with the echo first (REVINF + text + ACK + '.', the order of the Hyperion 1300g); a scanner that
+  // answers commands while a photo waits for its trigger
+  { infoOrder: 'echo-first', echoPrefix: true, trailer: '\r\n', busyWhileArmed: 'answer' },
 ]
 // HONEYWELL_VARIANTS=0,3 runs only those variants (indexes into VARIANTS).
 const only = (process.env.HONEYWELL_VARIANTS || '').split(',').filter(Boolean).map(Number)

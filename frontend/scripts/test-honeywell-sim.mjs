@@ -515,6 +515,11 @@ test('maintenance: TSTMNU, REVINF text then echo, PLGINF', async () => {
   p.sim.setOpt('infoPrefixPosition', 'before-text')
   p.sim.setOpt('identity', { text: 'custom line\r\n' })
   assert.equal(await p.send(M('REVINF.')), '\x16M\rcustom line\r\nREVINF' + A + '.')
+  // the echo first, then the text, then the status (the order of the Hyperion 1300g)
+  p.sim.setOpt('infoOrder', 'echo-first')
+  assert.equal(await p.send(M('REVINF.')), '\x16M\rREVINFcustom line\r\n' + A + '.')
+  assert.equal(await p.send(M('PLGINF!')), '\x16M\rPLGINF' + A + '!', 'no apps: nothing between the echo and its status')
+  assert.equal(await p.send(M('BEPLVL?!')), '\x16M\rBEPLVL3' + A + '!', 'other replies are not changed')
   // Test Menu: a scanned programming code is applied and its content is sent to the host
   assert.equal(sim.scanMenuCode('BEPLVL2'), true)
   await sim.flush()
@@ -583,7 +588,7 @@ test('photo: IMGSNP...;IMGSHP... ships a greyscale JPEG in each framing', async 
 })
 
 test('photo: 1T waits for pullTrigger(); separate IMGSNP and IMGSHP; cancel and time-out', async () => {
-  const { sim, send, take } = rig()
+  const { sim, send, take } = rig({ busyWhileArmed: 'answer' })
   sim.feed(M('IMGSNP1P1T1L1B;IMGSHP6F50J.'))
   await sim.flush()
   await wait(30)
@@ -627,6 +632,48 @@ test('photo: 1T waits for pullTrigger(); separate IMGSNP and IMGSHP; cancel and 
   // a hardware trigger press without a pending photo just takes the picture that IMGSHP ships later
   assert.equal(t.sim.pullTrigger(), false)
   assert.equal(t.sim.state().lastImage, 'trigger')
+})
+
+test('photo: while 1T waits, later input waits for the trigger (queue, the default) or is lost (drop)', async () => {
+  // the guide does not say whether the scanner answers anything while it waits for the trigger (PDF 235)
+  const q = rig({ initial: { BELBEP: 1 } })
+  assert.equal(q.sim.opts.busyWhileArmed, 'queue')
+  q.sim.feed(M('IMGSNP1P1T1L1B;IMGSHP6F50J2P!'))
+  await q.sim.flush()
+  assert.equal(q.sim.state().photoPending, true)
+  assert.equal(await q.send(M('TRGSSW1!')), '', 'no answer while the photo waits')
+  q.sim.feed('\x07')
+  await q.sim.flush()
+  assert.equal(q.sim.events.filter((e) => e.type === 'bel').length, 0, 'a BEL waits as well')
+  assert.equal(q.sim.settings.get('TRGSSW'), '1')
+  q.sim.settings.set('TRGSSW', '0')
+  assert.equal(q.sim.pullTrigger(), true)
+  await q.sim.flush()
+  const out = bin(q.take())
+  const echo = 'IMGSNP1P1T1L1B' + A + ';IMGSHP6F50J2P' + A + '!'
+  assert.equal(str(out.subarray(0, echo.length)), echo)
+  const eoi = jpegInfo(out, echo.length).eoi
+  assert.equal(str(out.subarray(eoi)), 'TRGSSW1' + A + '!', 'the waiting command is answered after the picture')
+  assert.equal(q.sim.settings.get('TRGSSW'), '1')
+  assert.equal(q.sim.events.filter((e) => e.type === 'bel').length, 1, 'then the BEL')
+  assert.equal(await q.send(M('BEPLVL?!')), 'BEPLVL3' + A + '!')
+  // drop: lost
+  const d = rig({ busyWhileArmed: 'drop' })
+  d.sim.feed(M('IMGSNP1P1T;IMGSHP6F.'))
+  await d.sim.flush()
+  assert.equal(await d.send(M('BEPLVL0!')), '')
+  assert.ok(d.sim.events.some((e) => e.type === 'junk' && /busy/.test(e.detail.reason)))
+  d.sim.pullTrigger()
+  await d.sim.flush()
+  assert.ok(!d.take().includes('BEPLVL'), 'never answered')
+  assert.equal(d.sim.settings.get('BEPLVL'), '3')
+  // a time-out of the scanner itself ends the wait in every mode; then the waiting input is handled
+  const t = rig({ photoTriggerTimeoutMs: 40 })
+  t.sim.feed(M('IMGSNP1P1T;IMGSHP.'))
+  t.sim.feed(M('BEPLVL?!'))
+  await t.sim.waitFor((e) => e.type === 'photo' && e.detail.phase === 'cancelled')
+  await t.sim.flush()
+  assert.equal(t.take(), 'IMGSNP1P1T' + N + ';IMGSHP' + N + '.BEPLVL3' + A + '!')
 })
 
 test('photo: formats and modifiers (BMP 8/1 bit, TIFF, raw, pixel ship, rotation, NAKs, in-stand sensor)', async () => {

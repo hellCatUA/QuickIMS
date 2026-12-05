@@ -36,7 +36,7 @@ onMounted(async () => {
   }
 })
 
-async function onScanned({ value }) {
+async function onScanned({ value, source = 'manual' }) {
   message.value = ''
   const res = await lookupCode(value).catch(() => null)
   const l = res?.matches.find((m) => m.entity_type === 'location')
@@ -48,7 +48,7 @@ async function onScanned({ value }) {
   const type = res?.matches.find((m) => m.entity_type === 'item_type')
   if (item) {
     ask.value = { target: { type: 'item', id: item.id }, label: item.item.name, qty: 1 }
-    return feedback.read()
+    return feedback.read(source)
   }
   if (type) {
     if (!loc.value) {
@@ -56,11 +56,11 @@ async function onScanned({ value }) {
       return (message.value = 'Scan the location first - the product code does not say which stock to change')
     }
     ask.value = { target: { code: value }, label: find.type(type.id)?.name || value, qty: 1 }
-    return feedback.read()
+    return feedback.read(source)
   }
   if (res?.offline) {
     ask.value = { target: { code: value }, label: value, qty: 1 }
-    return feedback.read()
+    return feedback.read(source)
   }
   feedback.error()
   message.value = `${value} is not in QuickIMS`
@@ -77,8 +77,9 @@ function confirm() {
     location: loc.value ? { id: loc.value.id } : null, note: note.value || null,
   }, a.label, `${verb.value} ${a.qty}`)
 }
-function typed(v) {
-  if (v.trim()) onScanned({ value: v.trim() })
+// v: the field's text; source: where a scan came from ('keyboard', 'camera', 'serial'), none for Enter (typed)
+function typed(v, source = 'manual') {
+  if (v.trim()) onScanned({ value: v.trim(), source })
   manual.value = ''
 }
 </script>

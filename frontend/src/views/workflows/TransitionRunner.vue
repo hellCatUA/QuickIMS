@@ -1,7 +1,9 @@
 <script setup>
 // Status/location/hand-over changes for scanned items: Install, RMA, Ship, Check out, Check in…
 // Setup: where to (if asked), who receives (check out), batch questions (e.g. parcel tracking
-// number). Then scan items one after another.
+// number). Then scan items one after another. After a change is applied the item's label can print by itself
+// (the workflow's "Print label after the change", design F4): Automatically on this device's label printer - with the
+// workflow's template, else Automatic, so an item that became RMA prints the RMA label - or Ask (the print dialog).
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import Icon from '@/components/Icon.vue'
@@ -10,15 +12,17 @@ import Modal from '@/components/Modal.vue'
 import PrintDialog from '@/components/PrintDialog.vue'
 import ScanField from '@/components/ScanField.vue'
 import StatusChip from '@/components/StatusChip.vue'
-import { get } from '@/lib/api'
+import { get, net } from '@/lib/api'
 import { lookupCode, resolveOne } from '@/lib/lookup'
+import { printLabels, printsDirectly, toastPrintError } from '@/lib/printing'
 import { onScan } from '@/lib/scanner/bus'
-import { find } from '@/lib/store'
+import { doubleScan } from '@/lib/scanner/session'
+import { devicePrinter, find } from '@/lib/store'
 import { detectTracking } from '@/lib/tracking'
 import { feedback, toast } from '@/lib/ui'
 import OpLog from './OpLog.vue'
 import PromptFields from './PromptFields.vue'
-import { applyPrompts, defaultsFor, missingRequired, recentPeople, rememberPerson, useOpLog } from './common'
+import { applyPrompts, defaultsFor, missingRequired, outcomeSound, recentPeople, rememberPerson, targetKey, useOpLog } from './common'
 
 const props = defineProps({ wf: { type: Object, required: true } })
 const route = useRoute()
@@ -30,12 +34,13 @@ const assignee = ref('')
 const dueDate = ref('')
 const note = ref('')
 const batch = ref(defaultsFor(o.value.prompts.filter((p) => p.scope === 'batch')))
-const pending = ref(null) // {ref, label} waiting for item questions
+const pending = ref(null) // {ref, label, key} waiting for item questions
 const itemValues = ref({})
 const manual = ref('')
 const message = ref('')
 const printFor = ref(null)
-const { rows, run, stateOf, counts } = useOpLog()
+// The run's session (design F5): an item changed in this run is not sent again; Change starts a new run.
+const { rows, run, stateOf, counts, repeatOf, clearRun } = useOpLog()
 
 const batchPrompts = computed(() => o.value.prompts.filter((p) => p.scope === 'batch'))
 const itemPrompts = computed(() => o.value.prompts.filter((p) => p.scope === 'item'))
@@ -72,8 +77,13 @@ function start() {
   if (assignee.value.trim()) rememberPerson(assignee.value.trim())
   step.value = 'scan'
 }
+function change() {
+  clearRun()
+  message.value = ''
+  step.value = 'setup'
+}
 
-async function onScanned({ value }) {
+async function onScanned({ value, source = 'manual' }) {
   message.value = ''
   if (step.value === 'setup') {
     const res = await lookupCode(value).catch(() => null)
@@ -118,18 +128,25 @@ async function onScanned({ value }) {
     feedback.error()
     return (message.value = `${value} is not an item in QuickIMS`)
   }
-  if (itemPrompts.value.length) {
-    pending.value = { ref: ref_, label }
-    itemValues.value = defaultsFor(itemPrompts.value)
-    return feedback.read()
+  // the same item again in this run (offline and not known here: the same code): not sent again
+  const key = targetKey(hit, value)
+  const again = repeatOf(key)
+  if (again) {
+    doubleScan('workflows', source, outcomeSound(again.state))
+    return (message.value = `Already done in this run: ${hit?.item ? `${hit.item.name} (${hit.item.code})` : value}`)
   }
-  submit(ref_, label, {})
+  if (itemPrompts.value.length) {
+    pending.value = { ref: ref_, label, key }
+    itemValues.value = defaultsFor(itemPrompts.value)
+    return feedback.read(source)
+  }
+  submit(ref_, label, {}, key)
 }
 let off = null
 onMounted(() => (off = onScan(onScanned)))
 onBeforeUnmount(() => off?.())
 
-function submit(ref_, label, itemAnswers) {
+function submit(ref_, label, itemAnswers, key = '') {
   const payload = {
     workflow_id: props.wf.id, target: ref_, status_id: o.value.status_id || null,
     location_mode: o.value.location.mode === 'clear' ? 'clear' : o.value.location.mode === 'keep' ? 'keep' : 'set',
@@ -140,17 +157,32 @@ function submit(ref_, label, itemAnswers) {
   applyPrompts(batchPrompts.value, batch.value, payload)
   applyPrompts(itemPrompts.value, itemAnswers, payload)
   const sub = [targetStatus.value?.name, location.value && payload.location_mode === 'set' ? `→ ${location.value.name}` : '', payload.assignee?.name ? `→ ${payload.assignee.name}` : ''].filter(Boolean).join(' ')
-  run('transition', payload, label, sub)
+  run('transition', payload, label, sub, { keys: key ? [key] : [] }).then(printAfter)
+}
+/** The label after a change (the workflow's print option): printed on this device's printer, or the print dialog. A change
+ * waiting in the queue prints nothing now; its row gets the print button once it is applied. */
+function printAfter(row) {
+  const p = o.value.print || {}
+  if (!p.mode || p.mode === 'none') return
+  if (row.status === 'queued') return toast('The label can be printed once the change is sent')
+  const item = row.status === 'applied' ? row.result?.item : null
+  if (!item) return
+  const printer = devicePrinter()
+  if (p.mode === 'auto' && printsDirectly(printer) && net.online) {
+    printLabels({ printer, targets: [{ type: 'item', id: item.id }], template_id: p.template_id || null, copies: p.copies || 1 })
+      .catch((e) => toastPrintError(e, 'Label not printed'))
+  } else printFor.value = item // Ask, or no printer that prints by itself here
 }
 function confirmItem() {
   const missing = missingRequired(itemPrompts.value, itemValues.value)
   if (missing.length) return toast(`Fill in: ${missing.join(', ')}`, 'err')
   const p = pending.value
   pending.value = null
-  submit(p.ref, p.label, itemValues.value)
+  submit(p.ref, p.label, itemValues.value, p.key)
 }
-function typed(v) {
-  if (v.trim()) onScanned({ value: v.trim() })
+// v: the field's text; source: where a scan came from ('keyboard', 'camera', 'serial'), none for Enter (typed)
+function typed(v, source = 'manual') {
+  if (v.trim()) onScanned({ value: v.trim(), source })
   manual.value = ''
 }
 </script>
@@ -185,7 +217,7 @@ function typed(v) {
           <span v-if="location && o.location.mode !== 'keep'" class="chip"><Icon name="map-marker" size="sm" /> {{ location.path || location.name }}</span>
           <span v-if="assignee" class="chip"><Icon name="account" size="sm" /> {{ assignee }}</span>
           <span v-for="p in batchPrompts.filter((x) => batch[x.key])" :key="p.key" class="chip">{{ p.label }}: {{ batch[p.key] }}</span>
-          <button class="btn ghost small" type="button" @click="step = 'setup'">Change</button>
+          <button class="btn ghost small" type="button" @click="change">Change</button>
         </div>
         <div class="field mb0">
           <ScanField v-model="manual" placeholder="Scan items (QuickIMS label or serial number)" @scan="typed" @enter="typed" />
@@ -203,6 +235,7 @@ function typed(v) {
       </template>
     </Modal>
     <LocationPicker v-if="pickLoc" @pick="location = $event; pickLoc = false" @close="pickLoc = false" />
-    <PrintDialog v-if="printFor" :targets="[{ type: 'item', id: printFor.id }]" @close="printFor = null" />
+    <PrintDialog v-if="printFor" :targets="[{ type: 'item', id: printFor.id }]"
+      :default-template="o.print?.template_id ?? null" :default-copies="o.print?.copies || 1" @close="printFor = null" />
   </div>
 </template>

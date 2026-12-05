@@ -1,0 +1,1528 @@
+{
+ "about": "Shared test vectors for the template renderers: backend/app/services/templating.py (pytest tests/test_templating.py) and frontend/src/lib/fields/template.js (node scripts/test-fields.mjs). cases: render t with base and the optional ctx merged over base (top-level keys replace) in its mode. Cases whose id starts with legacy- were rendered by the renderer of the v2 base commit and must never change. checks: the messages of check(t, mode). refs: the paths refs(t) returns.",
+ "base": {
+  "id": 51,
+  "code": "7K3M9QX",
+  "qr": "7K3M9QX",
+  "name": "Ubiquiti U6-Lite access point",
+  "type": "Access point",
+  "category": "Network / Wi-Fi",
+  "status": "Received",
+  "location": "Shelf A-3",
+  "location_path": "Main warehouse / Rack A / Shelf A-3",
+  "location_code": "L-4KD2QH",
+  "quantity": 1,
+  "unit": "pcs",
+  "assignee": "",
+  "notes": "",
+  "f": {
+   "manufacturer": "Ubiquiti",
+   "model": "U6-Lite",
+   "serial": "SN123456789",
+   "pre": "",
+   "site": "",
+   "flag": true,
+   "off": false,
+   "ports": [
+    "a",
+    "b"
+   ],
+   "count": 5,
+   "ratio": 2.5,
+   "zero": 0,
+   "none": null,
+   "city": "straße",
+   "kyiv": "Київ",
+   "note": "{{code}}",
+   "tiny": 1e-05,
+   "mixed": [
+    true,
+    null,
+    1.5,
+    "x"
+   ],
+   "nested": [
+    [
+     "x",
+     "y"
+    ]
+   ],
+   "spaced": "  padded  "
+  },
+  "ident": {
+   "serial": "SN123456789",
+   "mac": "00:11:22:AA:BB:CC"
+  },
+  "date": "2026-11-30",
+  "org": "QuickIMS"
+ },
+ "cases": [
+  {
+   "id": "legacy-path",
+   "t": "{{code}}",
+   "mode": "label",
+   "out": "7K3M9QX"
+  },
+  {
+   "id": "legacy-path-spaces",
+   "t": "{{ code }}",
+   "mode": "label",
+   "out": "7K3M9QX"
+  },
+  {
+   "id": "legacy-path-tabs",
+   "t": "{{\tcode\t}}",
+   "mode": "label",
+   "out": "7K3M9QX"
+  },
+  {
+   "id": "legacy-path-newline",
+   "t": "{{\ncode}}",
+   "mode": "label",
+   "out": "7K3M9QX"
+  },
+  {
+   "id": "legacy-path-gs",
+   "t": "{{\u001dcode}}",
+   "mode": "label",
+   "out": "7K3M9QX"
+  },
+  {
+   "id": "legacy-triple-braces",
+   "t": "{{{f.serial}}}",
+   "mode": "label",
+   "out": "{SN123456789}"
+  },
+  {
+   "id": "legacy-not-a-token",
+   "t": "{{ not a token }}",
+   "mode": "label",
+   "out": "{{ not a token }}"
+  },
+  {
+   "id": "legacy-pipe-literal",
+   "t": "{{f.serial|upr}}",
+   "mode": "label",
+   "out": "{{f.serial|upr}}"
+  },
+  {
+   "id": "legacy-pipe-literal-2",
+   "t": "{{f.a|b}}",
+   "mode": "label",
+   "out": "{{f.a|b}}"
+  },
+  {
+   "id": "legacy-seeded-name",
+   "t": "{{f.manufacturer}} {{f.model}}",
+   "mode": "label",
+   "out": "Ubiquiti U6-Lite"
+  },
+  {
+   "id": "legacy-empty-middle",
+   "t": "{{f.manufacturer}} {{f.x}} {{f.model}}",
+   "mode": "label",
+   "out": "Ubiquiti  U6-Lite"
+  },
+  {
+   "id": "legacy-literal-separator",
+   "t": "{{f.pre}}-{{f.serial}}",
+   "mode": "label",
+   "out": "-SN123456789"
+  },
+  {
+   "id": "legacy-tab-between",
+   "t": "{{f.manufacturer}}\t{{f.model}}",
+   "mode": "label",
+   "out": "Ubiquiti\tU6-Lite"
+  },
+  {
+   "id": "legacy-type",
+   "t": "{{type}}",
+   "mode": "label",
+   "out": "Access point"
+  },
+  {
+   "id": "legacy-status",
+   "t": "{{status}}",
+   "mode": "label",
+   "out": "Received"
+  },
+  {
+   "id": "legacy-location",
+   "t": "{{location}}",
+   "mode": "label",
+   "out": "Shelf A-3"
+  },
+  {
+   "id": "legacy-location-path",
+   "t": "{{location_path}}",
+   "mode": "label",
+   "out": "Main warehouse / Rack A / Shelf A-3"
+  },
+  {
+   "id": "legacy-location-code",
+   "t": "{{location_code}}",
+   "mode": "label",
+   "out": "L-4KD2QH"
+  },
+  {
+   "id": "legacy-category",
+   "t": "{{category}}",
+   "mode": "label",
+   "out": "Network / Wi-Fi"
+  },
+  {
+   "id": "legacy-quantity-unit",
+   "t": "{{quantity}} {{unit}}",
+   "mode": "label",
+   "out": "1 pcs"
+  },
+  {
+   "id": "legacy-bool-true",
+   "t": "{{f.flag}}",
+   "mode": "label",
+   "out": "Yes"
+  },
+  {
+   "id": "legacy-bool-false",
+   "t": "{{f.off}}",
+   "mode": "label",
+   "out": "No"
+  },
+  {
+   "id": "legacy-list",
+   "t": "{{f.ports}}",
+   "mode": "label",
+   "out": "a, b"
+  },
+  {
+   "id": "legacy-int",
+   "t": "{{f.count}}",
+   "mode": "label",
+   "out": "5"
+  },
+  {
+   "id": "legacy-float",
+   "t": "{{f.ratio}}",
+   "mode": "label",
+   "out": "2.5"
+  },
+  {
+   "id": "legacy-zero",
+   "t": "{{f.zero}}",
+   "mode": "label",
+   "out": "0"
+  },
+  {
+   "id": "legacy-null",
+   "t": "{{f.none}}",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "legacy-small-float",
+   "t": "{{f.tiny}}",
+   "mode": "label",
+   "out": "1e-05"
+  },
+  {
+   "id": "legacy-mixed-list",
+   "t": "{{f.mixed}}",
+   "mode": "label",
+   "out": "True, None, 1.5, x"
+  },
+  {
+   "id": "legacy-nested-list",
+   "t": "{{f.nested}}",
+   "mode": "label",
+   "out": "['x', 'y']"
+  },
+  {
+   "id": "legacy-missing",
+   "t": "{{f.missing}}",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "legacy-missing-deep",
+   "t": "{{missing.deep.path}}",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "legacy-into-string",
+   "t": "{{f.serial.x}}",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "legacy-into-list",
+   "t": "{{f.ports.0}}",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "legacy-trim",
+   "t": "  {{code}}  ",
+   "mode": "label",
+   "out": "7K3M9QX"
+  },
+  {
+   "id": "legacy-value-not-trimmed-inside",
+   "t": "[{{f.spaced}}]",
+   "mode": "label",
+   "out": "[  padded  ]"
+  },
+  {
+   "id": "legacy-plain-text",
+   "t": "Hello",
+   "mode": "label",
+   "out": "Hello"
+  },
+  {
+   "id": "legacy-empty",
+   "t": "",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "legacy-only-spaces",
+   "t": "   ",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "legacy-twice",
+   "t": "{{code}}{{code}}",
+   "mode": "label",
+   "out": "7K3M9QX7K3M9QX"
+  },
+  {
+   "id": "legacy-multi-line",
+   "t": "{{name}}\n{{code}}",
+   "mode": "label",
+   "out": "Ubiquiti U6-Lite access point\n7K3M9QX"
+  },
+  {
+   "id": "legacy-case-sensitive",
+   "t": "{{CODE}}",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "legacy-unbalanced",
+   "t": "{{f.serial}",
+   "mode": "label",
+   "out": "{{f.serial}"
+  },
+  {
+   "id": "legacy-empty-braces",
+   "t": "{{}}",
+   "mode": "label",
+   "out": "{{}}"
+  },
+  {
+   "id": "legacy-dash-path",
+   "t": "{{f-x}}",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "legacy-ident-serial",
+   "t": "{{ident.serial}}",
+   "mode": "label",
+   "out": "SN123456789"
+  },
+  {
+   "id": "legacy-ident-mac",
+   "t": "{{ident.mac}}",
+   "mode": "label",
+   "out": "00:11:22:AA:BB:CC"
+  },
+  {
+   "id": "legacy-ident-missing",
+   "t": "{{ident.imei}}",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "legacy-qr",
+   "t": "{{qr}}",
+   "mode": "label",
+   "out": "7K3M9QX"
+  },
+  {
+   "id": "legacy-cyrillic",
+   "t": "Склад {{f.kyiv}}",
+   "mode": "label",
+   "out": "Склад Київ"
+  },
+  {
+   "id": "legacy-unicode-value",
+   "t": "{{f.city}}",
+   "mode": "label",
+   "out": "straße"
+  },
+  {
+   "id": "legacy-spaces-both",
+   "t": "{{ f.serial }}",
+   "mode": "label",
+   "out": "SN123456789"
+  },
+  {
+   "id": "legacy-closing-extra",
+   "t": "{{f.serial}}}}",
+   "mode": "label",
+   "out": "SN123456789}}"
+  },
+  {
+   "id": "legacy-quadruple",
+   "t": "{{{{code}}}}",
+   "mode": "label",
+   "out": "{{7K3M9QX}}"
+  },
+  {
+   "id": "legacy-no-recursion",
+   "t": "{{f.note}}",
+   "mode": "label",
+   "out": "{{code}}"
+  },
+  {
+   "id": "legacy-date-org",
+   "t": "{{date}} {{org}}",
+   "mode": "label",
+   "out": "2026-11-30 QuickIMS"
+  },
+  {
+   "id": "legacy-proto-1",
+   "t": "{{f.constructor}}",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "legacy-proto-2",
+   "t": "{{__proto__}}",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "legacy-proto-3",
+   "t": "{{toString}}",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "legacy-empty-segment",
+   "t": "{{f..serial}}",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "legacy-leading-dot",
+   "t": "{{.code}}",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "legacy-trailing-dot",
+   "t": "{{code.}}",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "legacy-strip-separators",
+   "t": "\u001d{{code}}\u001c",
+   "mode": "label",
+   "out": "7K3M9QX"
+  },
+  {
+   "id": "legacy-bom-kept",
+   "t": "﻿{{code}}",
+   "mode": "label",
+   "out": "﻿7K3M9QX"
+  },
+  {
+   "id": "legacy-strip-unicode-spaces",
+   "t": " {{code}}　",
+   "mode": "label",
+   "out": "7K3M9QX"
+  },
+  {
+   "id": "legacy-quantity-float",
+   "t": "{{quantity}}",
+   "mode": "label",
+   "ctx": {
+    "quantity": 2.5
+   },
+   "out": "2.5"
+  },
+  {
+   "id": "legacy-nested-dicts",
+   "t": "{{a.b.c}}",
+   "mode": "label",
+   "ctx": {
+    "a": {
+     "b": {
+      "c": "deep"
+     }
+    }
+   },
+   "out": "deep"
+  },
+  {
+   "id": "v2-name-seeded",
+   "t": "{{f.manufacturer}} {{f.model}}",
+   "mode": "name",
+   "out": "Ubiquiti U6-Lite"
+  },
+  {
+   "id": "v2-name-empty-middle",
+   "t": "{{f.manufacturer}} {{f.x}} {{f.model}}",
+   "mode": "name",
+   "out": "Ubiquiti U6-Lite"
+  },
+  {
+   "id": "v2-name-literal-separator",
+   "t": "{{f.pre}}-{{f.serial}}",
+   "mode": "name",
+   "out": "-SN123456789"
+  },
+  {
+   "id": "v2-name-collapse",
+   "t": "  {{f.manufacturer}}\t\t{{f.model}}  \n",
+   "mode": "name",
+   "out": "Ubiquiti U6-Lite"
+  },
+  {
+   "id": "v2-name-collapse-unicode",
+   "t": "{{f.manufacturer}} 　{{f.model}}",
+   "mode": "name",
+   "out": "Ubiquiti U6-Lite"
+  },
+  {
+   "id": "v2-label-keeps-inner-space",
+   "t": "{{f.manufacturer}} {{f.model}}",
+   "mode": "label",
+   "out": "Ubiquiti U6-Lite"
+  },
+  {
+   "id": "v2-name-cyrillic",
+   "t": "Склад  {{f.kyiv}}",
+   "mode": "name",
+   "out": "Склад Київ"
+  },
+  {
+   "id": "v2-name-short-prefix",
+   "t": "{{category.short|after:\"-\"}}{{ident.serial|required}}",
+   "mode": "name",
+   "out": "AP-SN123456789",
+   "ctx": {
+    "type": {
+     "_": "Access point",
+     "name": "Access point"
+    },
+    "category": {
+     "_": "Network / Wi-Fi",
+     "name": "Wi-Fi",
+     "path": "Network / Wi-Fi",
+     "short": "AP"
+    },
+    "status": {
+     "_": "Received",
+     "name": "Received"
+    },
+    "location": {
+     "_": "Shelf A-3",
+     "name": "Shelf A-3",
+     "path": "Main warehouse / Rack A / Shelf A-3",
+     "code": "L-4KD2QH"
+    }
+   }
+  },
+  {
+   "id": "v2-name-short-prefix-none",
+   "t": "{{category.short|after:\"-\"}}{{ident.serial|required}}",
+   "mode": "name",
+   "out": "SN123456789",
+   "ctx": {
+    "type": {
+     "_": "Access point",
+     "name": "Access point"
+    },
+    "category": {
+     "_": "Network / Wi-Fi",
+     "name": "Wi-Fi",
+     "path": "Network / Wi-Fi",
+     "short": ""
+    },
+    "status": {
+     "_": "Received",
+     "name": "Received"
+    },
+    "location": {
+     "_": "Shelf A-3",
+     "name": "Shelf A-3",
+     "path": "Main warehouse / Rack A / Shelf A-3",
+     "code": "L-4KD2QH"
+    }
+   }
+  },
+  {
+   "id": "v2-name-required-empty",
+   "t": "{{category.short|after:\"-\"}}{{ident.serial|required}}",
+   "mode": "name",
+   "out": "",
+   "ctx": {
+    "type": {
+     "_": "Access point",
+     "name": "Access point"
+    },
+    "category": {
+     "_": "Network / Wi-Fi",
+     "name": "Wi-Fi",
+     "path": "Network / Wi-Fi",
+     "short": "AP"
+    },
+    "status": {
+     "_": "Received",
+     "name": "Received"
+    },
+    "location": {
+     "_": "Shelf A-3",
+     "name": "Shelf A-3",
+     "path": "Main warehouse / Rack A / Shelf A-3",
+     "code": "L-4KD2QH"
+    },
+    "ident": {}
+   }
+  },
+  {
+   "id": "v2-name-fixed-or",
+   "t": "{{f.site|or:\"WH1\"|after:\"-\"}}{{ident.serial}}",
+   "mode": "name",
+   "out": "WH1-SN123456789"
+  },
+  {
+   "id": "v2-name-asked",
+   "t": "{{input.prefix|after:\"-\"}}{{ident.serial|required}}",
+   "mode": "name",
+   "out": "LOT7-SN123456789",
+   "ctx": {
+    "ident_new": {
+     "serial": "SN987654321",
+     "tracking": "1Z999AA10123456784"
+    },
+    "input": {
+     "prefix": "LOT7"
+    }
+   }
+  },
+  {
+   "id": "v2-name-asked-missing",
+   "t": "{{input.prefix|after:\"-\"}}{{ident.serial|required}}",
+   "mode": "name",
+   "out": "SN123456789",
+   "ctx": {
+    "input": {}
+   }
+  },
+  {
+   "id": "v2-name-text-prefix",
+   "t": "WH1-{{ident.serial|required}}",
+   "mode": "name",
+   "out": "WH1-SN123456789"
+  },
+  {
+   "id": "v2-name-date",
+   "t": "{{date}}",
+   "mode": "name",
+   "out": "2026-11-30"
+  },
+  {
+   "id": "v2-or-path-upper-before",
+   "t": "{{ident.serial|or:f.serial|upper|before:\"S/N \"}}",
+   "mode": "label",
+   "out": "S/N SN123456789"
+  },
+  {
+   "id": "v2-or-path-used",
+   "t": "{{ident.imei|or:f.serial|before:\"S/N \"}}",
+   "mode": "label",
+   "out": "S/N SN123456789"
+  },
+  {
+   "id": "v2-ident-new",
+   "t": "{{ident_new.tracking|before:\"To vendor \"}}",
+   "mode": "label",
+   "out": "To vendor 1Z999AA10123456784",
+   "ctx": {
+    "ident_new": {
+     "serial": "SN987654321",
+     "tracking": "1Z999AA10123456784"
+    },
+    "input": {
+     "prefix": "LOT7"
+    }
+   }
+  },
+  {
+   "id": "v2-ident-new-missing",
+   "t": "{{ident_new.tracking|before:\"To vendor \"}}",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "v2-upper-eszett",
+   "t": "{{f.city|upper}}",
+   "mode": "label",
+   "out": "STRASSE"
+  },
+  {
+   "id": "v2-upper-cyrillic",
+   "t": "{{f.kyiv|upper}}",
+   "mode": "label",
+   "out": "КИЇВ"
+  },
+  {
+   "id": "v2-lower-greek-final-sigma",
+   "t": "{{f.greek|lower}}",
+   "mode": "label",
+   "out": "οδος",
+   "ctx": {
+    "f": {
+     "manufacturer": "Ubiquiti",
+     "model": "U6-Lite",
+     "serial": "SN123456789",
+     "pre": "",
+     "site": "",
+     "flag": true,
+     "off": false,
+     "ports": [
+      "a",
+      "b"
+     ],
+     "count": 5,
+     "ratio": 2.5,
+     "zero": 0,
+     "none": null,
+     "city": "straße",
+     "kyiv": "Київ",
+     "note": "{{code}}",
+     "tiny": 1e-05,
+     "mixed": [
+      true,
+      null,
+      1.5,
+      "x"
+     ],
+     "nested": [
+      [
+       "x",
+       "y"
+      ]
+     ],
+     "spaced": "  padded  ",
+     "greek": "ΟΔΟΣ"
+    }
+   }
+  },
+  {
+   "id": "v2-lower",
+   "t": "{{f.manufacturer|lower}}",
+   "mode": "label",
+   "out": "ubiquiti"
+  },
+  {
+   "id": "v2-upper",
+   "t": "{{f.manufacturer|upper}}",
+   "mode": "label",
+   "out": "UBIQUITI"
+  },
+  {
+   "id": "v2-spaces-around-pipes",
+   "t": "{{ f.city | upper }}",
+   "mode": "label",
+   "out": "STRASSE"
+  },
+  {
+   "id": "v2-newline-before-pipe",
+   "t": "{{f.model\n|upper}}",
+   "mode": "label",
+   "out": "U6-LITE"
+  },
+  {
+   "id": "v2-trailing-newline",
+   "t": "{{f.model|upper\n}}",
+   "mode": "label",
+   "out": "U6-LITE"
+  },
+  {
+   "id": "v2-or-text",
+   "t": "{{f.missing|or:\"n/a\"}}",
+   "mode": "label",
+   "out": "n/a"
+  },
+  {
+   "id": "v2-or-path",
+   "t": "{{f.missing|or:f.model}}",
+   "mode": "label",
+   "out": "U6-Lite"
+  },
+  {
+   "id": "v2-or-path-empty",
+   "t": "x{{f.missing|or:f.alsomissing}}",
+   "mode": "label",
+   "out": "x"
+  },
+  {
+   "id": "v2-or-twice",
+   "t": "{{f.missing|or:f.missing2|or:\"z\"}}",
+   "mode": "label",
+   "out": "z"
+  },
+  {
+   "id": "v2-or-dash-path",
+   "t": "{{f.missing|or:location_code}}",
+   "mode": "label",
+   "out": "L-4KD2QH"
+  },
+  {
+   "id": "v2-or-zero-not-empty",
+   "t": "{{f.zero|or:\"none\"}}",
+   "mode": "label",
+   "out": "0"
+  },
+  {
+   "id": "v2-or-false-not-empty",
+   "t": "{{f.off|or:\"none\"}}",
+   "mode": "label",
+   "out": "No"
+  },
+  {
+   "id": "v2-or-null-empty",
+   "t": "{{f.none|or:\"none\"}}",
+   "mode": "label",
+   "out": "none"
+  },
+  {
+   "id": "v2-or-then-required",
+   "t": "{{f.missing|or:\"x\"|required}}",
+   "mode": "label",
+   "out": "x"
+  },
+  {
+   "id": "v2-required-then-or",
+   "t": "a {{f.missing|required|or:\"x\"}}",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "v2-required-whole-template",
+   "t": "{{f.manufacturer}} {{f.missing|required}}",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "v2-required-present",
+   "t": "{{f.model|required}} tail",
+   "mode": "label",
+   "out": "U6-Lite tail"
+  },
+  {
+   "id": "v2-before-empty",
+   "t": "[{{f.missing|before:\"S/N \"}}]",
+   "mode": "label",
+   "out": "[]"
+  },
+  {
+   "id": "v2-before-after",
+   "t": "{{f.model|before:\"M: \"|after:\" ✓\"}}",
+   "mode": "label",
+   "out": "M: U6-Lite ✓"
+  },
+  {
+   "id": "v2-after-before-order",
+   "t": "{{f.model|after:\"-\"|before:\"[\"}}",
+   "mode": "label",
+   "out": "[U6-Lite-"
+  },
+  {
+   "id": "v2-escaped-quote",
+   "t": "{{f.model|before:\"a\\\"b\"}}",
+   "mode": "label",
+   "out": "a\"bU6-Lite"
+  },
+  {
+   "id": "v2-escaped-backslash",
+   "t": "{{f.model|before:\"c:\\\\d \"}}",
+   "mode": "label",
+   "out": "c:\\d U6-Lite"
+  },
+  {
+   "id": "v2-pipe-in-quotes",
+   "t": "{{f.model|before:\"a|b \"}}",
+   "mode": "label",
+   "out": "a|b U6-Lite"
+  },
+  {
+   "id": "v2-list-upper",
+   "t": "{{f.ports|upper}}",
+   "mode": "label",
+   "out": "A, B"
+  },
+  {
+   "id": "v2-bool-lower",
+   "t": "{{f.flag|lower}}",
+   "mode": "label",
+   "out": "yes"
+  },
+  {
+   "id": "v2-number-before",
+   "t": "{{f.ratio|before:\"x\"}}",
+   "mode": "label",
+   "out": "x2.5"
+  },
+  {
+   "id": "v2-brace-in-quotes-not-a-token",
+   "t": "{{f.serial|before:\"{\"}}",
+   "mode": "label",
+   "out": "{{f.serial|before:\"{\"}}"
+  },
+  {
+   "id": "v2-dict-f",
+   "t": "{{f}}",
+   "mode": "label",
+   "out": ""
+  },
+  {
+   "id": "v2-dict-ident",
+   "t": "[{{ident}}]",
+   "mode": "label",
+   "out": "[]"
+  },
+  {
+   "id": "v2-dict-no-underscore",
+   "t": "[{{category}}]",
+   "mode": "label",
+   "out": "[]",
+   "ctx": {
+    "category": {
+     "name": "Wi-Fi"
+    }
+   }
+  },
+  {
+   "id": "v2-category",
+   "t": "{{category}}",
+   "mode": "label",
+   "out": "Network / Wi-Fi",
+   "ctx": {
+    "type": {
+     "_": "Access point",
+     "name": "Access point"
+    },
+    "category": {
+     "_": "Network / Wi-Fi",
+     "name": "Wi-Fi",
+     "path": "Network / Wi-Fi",
+     "short": "AP"
+    },
+    "status": {
+     "_": "Received",
+     "name": "Received"
+    },
+    "location": {
+     "_": "Shelf A-3",
+     "name": "Shelf A-3",
+     "path": "Main warehouse / Rack A / Shelf A-3",
+     "code": "L-4KD2QH"
+    }
+   }
+  },
+  {
+   "id": "v2-category-short",
+   "t": "{{category.short}}",
+   "mode": "label",
+   "out": "AP",
+   "ctx": {
+    "type": {
+     "_": "Access point",
+     "name": "Access point"
+    },
+    "category": {
+     "_": "Network / Wi-Fi",
+     "name": "Wi-Fi",
+     "path": "Network / Wi-Fi",
+     "short": "AP"
+    },
+    "status": {
+     "_": "Received",
+     "name": "Received"
+    },
+    "location": {
+     "_": "Shelf A-3",
+     "name": "Shelf A-3",
+     "path": "Main warehouse / Rack A / Shelf A-3",
+     "code": "L-4KD2QH"
+    }
+   }
+  },
+  {
+   "id": "v2-category-name",
+   "t": "{{category.name}}",
+   "mode": "label",
+   "out": "Wi-Fi",
+   "ctx": {
+    "type": {
+     "_": "Access point",
+     "name": "Access point"
+    },
+    "category": {
+     "_": "Network / Wi-Fi",
+     "name": "Wi-Fi",
+     "path": "Network / Wi-Fi",
+     "short": "AP"
+    },
+    "status": {
+     "_": "Received",
+     "name": "Received"
+    },
+    "location": {
+     "_": "Shelf A-3",
+     "name": "Shelf A-3",
+     "path": "Main warehouse / Rack A / Shelf A-3",
+     "code": "L-4KD2QH"
+    }
+   }
+  },
+  {
+   "id": "v2-category-path",
+   "t": "{{category.path}}",
+   "mode": "label",
+   "out": "Network / Wi-Fi",
+   "ctx": {
+    "type": {
+     "_": "Access point",
+     "name": "Access point"
+    },
+    "category": {
+     "_": "Network / Wi-Fi",
+     "name": "Wi-Fi",
+     "path": "Network / Wi-Fi",
+     "short": "AP"
+    },
+    "status": {
+     "_": "Received",
+     "name": "Received"
+    },
+    "location": {
+     "_": "Shelf A-3",
+     "name": "Shelf A-3",
+     "path": "Main warehouse / Rack A / Shelf A-3",
+     "code": "L-4KD2QH"
+    }
+   }
+  },
+  {
+   "id": "v2-type",
+   "t": "{{type}}",
+   "mode": "label",
+   "out": "Access point",
+   "ctx": {
+    "type": {
+     "_": "Access point",
+     "name": "Access point"
+    },
+    "category": {
+     "_": "Network / Wi-Fi",
+     "name": "Wi-Fi",
+     "path": "Network / Wi-Fi",
+     "short": "AP"
+    },
+    "status": {
+     "_": "Received",
+     "name": "Received"
+    },
+    "location": {
+     "_": "Shelf A-3",
+     "name": "Shelf A-3",
+     "path": "Main warehouse / Rack A / Shelf A-3",
+     "code": "L-4KD2QH"
+    }
+   }
+  },
+  {
+   "id": "v2-type-name",
+   "t": "{{type.name}}",
+   "mode": "label",
+   "out": "Access point",
+   "ctx": {
+    "type": {
+     "_": "Access point",
+     "name": "Access point"
+    },
+    "category": {
+     "_": "Network / Wi-Fi",
+     "name": "Wi-Fi",
+     "path": "Network / Wi-Fi",
+     "short": "AP"
+    },
+    "status": {
+     "_": "Received",
+     "name": "Received"
+    },
+    "location": {
+     "_": "Shelf A-3",
+     "name": "Shelf A-3",
+     "path": "Main warehouse / Rack A / Shelf A-3",
+     "code": "L-4KD2QH"
+    }
+   }
+  },
+  {
+   "id": "v2-status",
+   "t": "{{status}}",
+   "mode": "label",
+   "out": "Received",
+   "ctx": {
+    "type": {
+     "_": "Access point",
+     "name": "Access point"
+    },
+    "category": {
+     "_": "Network / Wi-Fi",
+     "name": "Wi-Fi",
+     "path": "Network / Wi-Fi",
+     "short": "AP"
+    },
+    "status": {
+     "_": "Received",
+     "name": "Received"
+    },
+    "location": {
+     "_": "Shelf A-3",
+     "name": "Shelf A-3",
+     "path": "Main warehouse / Rack A / Shelf A-3",
+     "code": "L-4KD2QH"
+    }
+   }
+  },
+  {
+   "id": "v2-location",
+   "t": "{{location}}",
+   "mode": "label",
+   "out": "Shelf A-3",
+   "ctx": {
+    "type": {
+     "_": "Access point",
+     "name": "Access point"
+    },
+    "category": {
+     "_": "Network / Wi-Fi",
+     "name": "Wi-Fi",
+     "path": "Network / Wi-Fi",
+     "short": "AP"
+    },
+    "status": {
+     "_": "Received",
+     "name": "Received"
+    },
+    "location": {
+     "_": "Shelf A-3",
+     "name": "Shelf A-3",
+     "path": "Main warehouse / Rack A / Shelf A-3",
+     "code": "L-4KD2QH"
+    }
+   }
+  },
+  {
+   "id": "v2-location-path",
+   "t": "{{location_path}}",
+   "mode": "label",
+   "out": "Main warehouse / Rack A / Shelf A-3",
+   "ctx": {
+    "type": {
+     "_": "Access point",
+     "name": "Access point"
+    },
+    "category": {
+     "_": "Network / Wi-Fi",
+     "name": "Wi-Fi",
+     "path": "Network / Wi-Fi",
+     "short": "AP"
+    },
+    "status": {
+     "_": "Received",
+     "name": "Received"
+    },
+    "location": {
+     "_": "Shelf A-3",
+     "name": "Shelf A-3",
+     "path": "Main warehouse / Rack A / Shelf A-3",
+     "code": "L-4KD2QH"
+    }
+   }
+  },
+  {
+   "id": "v2-location-code",
+   "t": "{{location.code}}",
+   "mode": "label",
+   "out": "L-4KD2QH",
+   "ctx": {
+    "type": {
+     "_": "Access point",
+     "name": "Access point"
+    },
+    "category": {
+     "_": "Network / Wi-Fi",
+     "name": "Wi-Fi",
+     "path": "Network / Wi-Fi",
+     "short": "AP"
+    },
+    "status": {
+     "_": "Received",
+     "name": "Received"
+    },
+    "location": {
+     "_": "Shelf A-3",
+     "name": "Shelf A-3",
+     "path": "Main warehouse / Rack A / Shelf A-3",
+     "code": "L-4KD2QH"
+    }
+   }
+  },
+  {
+   "id": "v2-nested-underscore",
+   "t": "{{type}}",
+   "mode": "label",
+   "out": "Inner",
+   "ctx": {
+    "type": {
+     "_": {
+      "_": "Inner"
+     }
+    }
+   }
+  },
+  {
+   "id": "v2-bad-unknown",
+   "t": "{{f.serial|upr}}",
+   "mode": "label",
+   "out": "{{f.serial|upr}}"
+  },
+  {
+   "id": "v2-bad-missing-text",
+   "t": "{{f.model|before:abc}}",
+   "mode": "label",
+   "out": "{{f.model|before:abc}}"
+  },
+  {
+   "id": "v2-bad-unterminated",
+   "t": "x {{f.model|before:\"abc}} y",
+   "mode": "label",
+   "out": "x {{f.model|before:\"abc}} y"
+  },
+  {
+   "id": "v2-bad-escape",
+   "t": "{{f.model|before:\"a\\nb\"}}",
+   "mode": "label",
+   "out": "{{f.model|before:\"a\\nb\"}}"
+  },
+  {
+   "id": "v2-bad-empty-filter",
+   "t": "{{f.model|}}",
+   "mode": "label",
+   "out": "{{f.model|}}"
+  },
+  {
+   "id": "v2-bad-case-sensitive",
+   "t": "{{f.model|UPPER}}",
+   "mode": "name",
+   "out": "{{f.model|UPPER}}"
+  }
+ ],
+ "checks": [
+  {
+   "t": "{{f.serial|upr}}",
+   "mode": "label",
+   "messages": [
+    "Unknown filter “upr” in {{f.serial|upr}}"
+   ]
+  },
+  {
+   "t": "{{f.a|upr}} {{f.a|upr}}",
+   "mode": "label",
+   "messages": [
+    "Unknown filter “upr” in {{f.a|upr}}"
+   ]
+  },
+  {
+   "t": "{{f.a|before:}}",
+   "mode": "label",
+   "messages": [
+    "Missing text after “before:” in {{f.a|before:}}"
+   ]
+  },
+  {
+   "t": "{{f.a|before}}",
+   "mode": "label",
+   "messages": [
+    "Missing text after “before:” in {{f.a|before}}"
+   ]
+  },
+  {
+   "t": "{{f.a|after:abc}}",
+   "mode": "label",
+   "messages": [
+    "Missing text after “after:” in {{f.a|after:abc}}"
+   ]
+  },
+  {
+   "t": "{{f.a|before: \"x\"}}",
+   "mode": "label",
+   "messages": [
+    "Missing text after “before:” in {{f.a|before: \"x\"}}"
+   ]
+  },
+  {
+   "t": "{{f.a|before:\"abc}}",
+   "mode": "label",
+   "messages": [
+    "Missing closing quote after “before:” in {{f.a|before:\"abc}}"
+   ]
+  },
+  {
+   "t": "{{f.a|before:\"a\\nb\"}}",
+   "mode": "label",
+   "messages": [
+    "Unknown escape “\\n” in {{f.a|before:\"a\\nb\"}}"
+   ]
+  },
+  {
+   "t": "{{f.a|or:}}",
+   "mode": "label",
+   "messages": [
+    "Missing field or text after “or:” in {{f.a|or:}}"
+   ]
+  },
+  {
+   "t": "{{f.a|or}}",
+   "mode": "label",
+   "messages": [
+    "Missing field or text after “or:” in {{f.a|or}}"
+   ]
+  },
+  {
+   "t": "{{f.a|or: \"x\"}}",
+   "mode": "label",
+   "messages": [
+    "Missing field or text after “or:” in {{f.a|or: \"x\"}}"
+   ]
+  },
+  {
+   "t": "{{f.a|or:\"x}}",
+   "mode": "label",
+   "messages": [
+    "Missing closing quote after “or:” in {{f.a|or:\"x}}"
+   ]
+  },
+  {
+   "t": "{{f.a|}}",
+   "mode": "label",
+   "messages": [
+    "Missing filter after “|” in {{f.a|}}"
+   ]
+  },
+  {
+   "t": "{{f.a||upper}}",
+   "mode": "label",
+   "messages": [
+    "Missing filter after “|” in {{f.a||upper}}"
+   ]
+  },
+  {
+   "t": "{{f.a|upper x}}",
+   "mode": "label",
+   "messages": [
+    "Unexpected “x” in {{f.a|upper x}}"
+   ]
+  },
+  {
+   "t": "{{f.a|upper:x}}",
+   "mode": "label",
+   "messages": [
+    "Unexpected “:x” in {{f.a|upper:x}}"
+   ]
+  },
+  {
+   "t": "{{f.a|before:\"x\"y}}",
+   "mode": "label",
+   "messages": [
+    "Unexpected “y” in {{f.a|before:\"x\"y}}"
+   ]
+  },
+  {
+   "t": "{{f.a|UPPER}}",
+   "mode": "label",
+   "messages": [
+    "Unknown filter “UPPER” in {{f.a|UPPER}}"
+   ]
+  },
+  {
+   "t": "{{f.a|\"x\"}}",
+   "mode": "label",
+   "messages": [
+    "Unknown filter “\"x\"” in {{f.a|\"x\"}}"
+   ]
+  },
+  {
+   "t": "{{f.a|:x}}",
+   "mode": "label",
+   "messages": [
+    "Unknown filter “:” in {{f.a|:x}}"
+   ]
+  },
+  {
+   "t": "{{f.a|upper|required|or:f.b|before:\"S/N \"|after:\" \"}}",
+   "mode": "label",
+   "messages": []
+  },
+  {
+   "t": "",
+   "mode": "label",
+   "messages": []
+  },
+  {
+   "t": "{{code}} {{ not a token }} {{f.serial}",
+   "mode": "label",
+   "messages": []
+  },
+  {
+   "t": "{{input.Prefix}}",
+   "mode": "label",
+   "messages": []
+  },
+  {
+   "t": "{{input.Prefix}}",
+   "mode": "name",
+   "messages": [
+    "Use a-z, 0-9 and _ after “input.” in {{input.Prefix}}"
+   ]
+  },
+  {
+   "t": "{{input.}}",
+   "mode": "name",
+   "messages": [
+    "Use a-z, 0-9 and _ after “input.” in {{input.}}"
+   ]
+  },
+  {
+   "t": "{{input.a.b}}",
+   "mode": "name",
+   "messages": [
+    "Use a-z, 0-9 and _ after “input.” in {{input.a.b}}"
+   ]
+  },
+  {
+   "t": "{{f.x|or:input.Bad}}",
+   "mode": "name",
+   "messages": [
+    "Use a-z, 0-9 and _ after “input.” in {{f.x|or:input.Bad}}"
+   ]
+  },
+  {
+   "t": "{{input.a}}{{input.b}}{{input.c}}{{input.d}}",
+   "mode": "name",
+   "messages": [
+    "At most 3 values can be asked when scanning"
+   ]
+  },
+  {
+   "t": "{{input.a}}{{input.a}}{{input.b}}{{f.x|or:input.c}}",
+   "mode": "name",
+   "messages": []
+  },
+  {
+   "t": "{{input.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}}",
+   "mode": "name",
+   "messages": []
+  },
+  {
+   "t": "{{input.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}}",
+   "mode": "name",
+   "messages": [
+    "Use a-z, 0-9 and _ after “input.” in {{input.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}}"
+   ]
+  },
+  {
+   "t": "{{input}}",
+   "mode": "name",
+   "messages": []
+  },
+  {
+   "t": "{{f.serial|upr}} {{input.Prefix}}",
+   "mode": "name",
+   "messages": [
+    "Unknown filter “upr” in {{f.serial|upr}}",
+    "Use a-z, 0-9 and _ after “input.” in {{input.Prefix}}"
+   ]
+  }
+ ],
+ "refs": [
+  {
+   "t": "{{f.manufacturer}} {{f.model}}",
+   "refs": [
+    "f.manufacturer",
+    "f.model"
+   ]
+  },
+  {
+   "t": "{{f.site|or:\"WH1\"|after:\"-\"}}{{ident.serial}}",
+   "refs": [
+    "f.site",
+    "ident.serial"
+   ]
+  },
+  {
+   "t": "{{ident.serial|or:f.serial|upper}}",
+   "refs": [
+    "ident.serial",
+    "f.serial"
+   ]
+  },
+  {
+   "t": "{{f.a|upr}} {{code}} {{ code }}",
+   "refs": [
+    "code"
+   ]
+  },
+  {
+   "t": "{{ not a token }}",
+   "refs": []
+  },
+  {
+   "t": "",
+   "refs": []
+  },
+  {
+   "t": "{{input.prefix|after:\"-\"}}{{ident.serial|required}}",
+   "refs": [
+    "input.prefix",
+    "ident.serial"
+   ]
+  },
+  {
+   "t": "{{f.a|or:f.b}}{{f.b|or:f.a}}",
+   "refs": [
+    "f.a",
+    "f.b"
+   ]
+  },
+  {
+   "t": "{{{f.serial}}}",
+   "refs": [
+    "f.serial"
+   ]
+  }
+ ]
+}

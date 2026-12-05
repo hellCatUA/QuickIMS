@@ -52,13 +52,13 @@ const DATA_ACTIONS = [
   {
     id: 'clearSuffixes', testid: 'data-clear-suffix', icon: 'content-cut', button: 'Remove all suffixes', danger: true,
     title: 'Remove all suffixes?',
-    message: 'Without a suffix QuickIMS can only end a scan after a short pause (see Idle flush on the Connection tab), which is slower and can split or join codes. To go back, use "Add CR suffix". Saved on the scanner (SUFCA2, User Guide p. 126).',
+    message: 'Without a suffix QuickIMS can only end a scan after a short pause (see "End a scan without CR after (ms)" on the Connection tab), which is slower and can split or join codes. To go back, use "Add CR suffix". Saved on the scanner (SUFCA2, User Guide p. 126).',
     confirm: 'Remove suffixes',
   },
   {
     id: 'aimIdOn', testid: 'data-aim-on', icon: 'identifier', button: 'AIM ID prefix on',
     title: 'Send the AIM ID before every scan?',
-    message: 'The AIM ID (for example ]C1, ]d2, ]Q3) tells QuickIMS the symbology, which helps to recognise GS1 data. QuickIMS removes it from the scanned text. This clears every other prefix programmed on the scanner and is saved on the scanner (User Guide p. 124).',
+    message: 'The AIM ID (for example ]C1, ]d2, ]Q3) tells QuickIMS the symbology, which helps to recognize GS1 data. QuickIMS removes it from the scanned text. This clears every other prefix programmed on the scanner and is saved on the scanner (User Guide p. 124).',
     confirm: 'Turn on',
   },
   {
@@ -131,7 +131,10 @@ async function discard() {
 
     <section class="card">
       <div class="card-head"><Icon name="text-box" /><h2>Data format</h2></div>
-      <p class="small muted">These commands change the scanner's prefix or suffix and are sent right away (after you confirm). The scanner cannot report which prefix or suffix it has, so the result of the last command is shown.</p>
+      <p class="small muted" data-testid="codes-data-format-help">
+        These commands change the scanner's prefix or suffix and are sent right away (after you confirm). QuickIMS does not read the
+        prefix or suffix back (the User Guide shows no example for it), so the result of the last command is shown.
+      </p>
       <div class="action-list">
         <div v-for="a in DATA_ACTIONS" :key="a.id" class="action-row">
           <button class="btn small" :class="{ danger: a.danger }" type="button" :data-testid="a.testid" :disabled="!canSend" @click="runDataAction(a)">

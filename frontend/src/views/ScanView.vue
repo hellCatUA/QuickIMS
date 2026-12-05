@@ -9,9 +9,11 @@ import PrintDialog from '@/components/PrintDialog.vue'
 import ScanField from '@/components/ScanField.vue'
 import ScanResult from '@/components/ScanResult.vue'
 import { post } from '@/lib/api'
+import { normalizeCode } from '@/lib/codes'
 import { lookupCode, resolveOne } from '@/lib/lookup'
 import { submitOp } from '@/lib/offline/queue'
 import { onScan } from '@/lib/scanner/bus'
+import { doubleScan } from '@/lib/scanner/session'
 import { can, store } from '@/lib/store'
 import { readLocal, writeLocal } from '@/lib/storage'
 import { feedback, toast, toastError } from '@/lib/ui'
@@ -34,15 +36,28 @@ const printTargets = ref(null)
 
 watch(camera, (v) => writeLocal('qims.scan.camera', v ? '1' : '0'))
 
-async function handle(value) {
-  busy.value = true
+// The results on this page are its scanning session (design F5): a code scanned again (the same normalized text) moves
+// its result to the top, marked "Scanned again", and is looked up afresh. Its sound is "Already scanned" only when This
+// device → Feedback → "Play it in: Scan page" is ticked (off by default); else the result's sound, as before.
+const outcome = (res) => (res.matches.length ? 'ok' : res.tracking.length || res.reserved_code ? 'warn' : 'error')
+async function handle(value, source = '') {
+  const norm = normalizeCode(value)
+  const prev = results.value.find((r) => r.norm === norm)
+  if (prev) {
+    prev.again = (prev.again || 1) + 1
+    results.value = [prev, ...results.value.filter((r) => r !== prev)]
+  }
+  busy.value = !prev
   try {
     const res = await lookupCode(value)
-    results.value.unshift({ key: Date.now() + Math.random(), res })
-    if (results.value.length > 20) results.value.pop()
-    if (res.matches.length) feedback.ok()
-    else if (res.tracking.length || res.reserved_code) feedback.warn()
-    else feedback.error()
+    if (prev) {
+      prev.res = res
+      doubleScan('scan', source, outcome(res))
+    } else {
+      results.value.unshift({ key: Date.now() + Math.random(), norm, res, again: 0 })
+      if (results.value.length > 20) results.value.pop()
+      feedback[outcome(res)]()
+    }
     feedback.flash(resultBox.value, !!res.matches.length)
   } catch (e) {
     feedback.error()
@@ -54,7 +69,7 @@ async function handle(value) {
 
 let off = null
 onMounted(() => {
-  off = onScan(({ value }) => handle(value))
+  off = onScan(({ value, source }) => handle(value, source))
   if (route.query.code) handle(String(route.query.code))
 })
 onBeforeUnmount(() => off?.())
@@ -65,8 +80,8 @@ watch(
   },
 )
 
-function submitManual(v) {
-  if (v.trim()) handle(v.trim())
+function submitManual(v, source = 'manual') {
+  if (v.trim()) handle(v.trim(), source)
   manual.value = ''
 }
 
@@ -133,6 +148,7 @@ async function setStatus(item, statusId) {
     <div ref="resultBox">
       <div v-if="busy" class="skeleton mb" style="height: 3rem"></div>
       <div v-for="(r, idx) in results" :key="r.key" :style="idx ? 'opacity: 0.75' : ''">
+        <div v-if="r.again" class="scanned-again"><span class="chip info" data-testid="scan-again">Scanned again</span></div>
         <ScanResult :result="r.res" @create-item="createItem(r.res)" @attach="attachFor = r.res.text" @create-location="newLocationFor = r.res.internal_candidate; newLoc = { name: '', location_type_id: store.locationTypes[0]?.id, parent: null }" />
         <div v-if="idx === 0 && r.res.matches.length === 1 && r.res.matches[0].entity_type === 'item' && can.edit()" class="btn-row" style="margin: -0.5rem 0 1rem">
           <button class="btn small" type="button" @click="moveItem = r.res.matches[0].item"><Icon name="swap-horizontal" size="sm" /> Move</button>
@@ -171,3 +187,7 @@ async function setStatus(item, statusId) {
     <PrintDialog v-if="printTargets" :targets="printTargets" @close="printTargets = null" />
   </div>
 </template>
+
+<style scoped>
+.scanned-again { margin: 0 0 0.35rem; }
+</style>

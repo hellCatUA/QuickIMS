@@ -5,7 +5,7 @@
 // (BELBEP1, optionally BEPBEP0) are saved on the scanner when the user turns them on.
 import { computed, ref } from 'vue'
 import Icon from '@/components/Icon.vue'
-import { FEEDBACK_MODES, applySettings, hw, hwSettings, setFeedbackMode, setOwnGoodReadBeep } from '@/lib/scanner/honeywell'
+import { FEEDBACK_MODES, applySettings, hw, hwSettings, setFeedbackMode, setOwnGoodReadBeep, testScannerFeedback } from '@/lib/scanner/honeywell'
 import { confirmDialog, feedback, toast, toastError } from '@/lib/ui'
 import { problemsOf, useDraft } from './scannerPage'
 
@@ -18,7 +18,14 @@ const EVENTS = [
   { id: 'ok', label: 'Scan accepted', help: 'Success' },
   { id: 'warn', label: 'Needs attention', help: 'Warning' },
   { id: 'error', label: 'Scan rejected', help: 'Error' },
-  { id: 'read', label: 'Every scan', help: 'Extra beeps on every scan, besides the scanner\'s own good-read beep' },
+  { id: 'read', label: 'Every scan', help: 'Extra beeps on every code the scanner reads, besides its own good-read beep' },
+  { id: 'double', label: 'Already scanned', help: 'Scanned again in the same session' },
+]
+// "Already scanned" has a pause of its own (feedback.gapsMs.double; 0 = the shared one): a fast trill differs from the
+// other patterns in rhythm as well as in count.
+const OWN_GAPS = [
+  { ms: 0, label: 'Same as the others' },
+  { ms: 50, label: 'Fast (50 ms)' },
 ]
 const working = ref(false)
 const scannerMode = computed(() => hwSettings.feedback.mode !== 'computer')
@@ -29,12 +36,15 @@ const belLab = computed(() => {
   return { cls: '', text: 'Lab: not tested yet' }
 })
 const ownBeepOff = computed(() => (hw.saved.BEPBEP ?? hw.values.BEPBEP) === '0')
+// A code that did not come from the COM scanner gets the computer's read sound in every mode (feedback.js routeFeedback):
+// the scanner mode's help names every such source, as docs/scanners.md does (test-honeywell.mjs compares them).
 const modeHelp = computed(
   () =>
     ({
       computer: 'QuickIMS plays its confirmations on this computer only.',
-      scanner: 'The scanner beeps for QuickIMS; the computer stays quiet. Without a ready scanner, or with Beep on BEL off, the computer speaker is used.',
-      both: 'The scanner beeps and the computer plays its sounds.',
+      scanner:
+        'The scanner beeps for QuickIMS; the computer stays quiet, except for the read sound of a code from anywhere but the COM scanner: the camera, a keyboard-mode scanner, or typed into a scan field (also in workflows and under This device). Without a ready scanner, or while Beep on BEL is off, the computer speaker is used (both while QuickIMS has not read Beep on BEL yet). This device → Feedback → Computer sounds does not change these beeps.',
+      both: 'The scanner beeps and the computer plays its sounds. This device → Feedback → Computer sounds applies to the computer only, not to the scanner beeps.',
     })[hwSettings.feedback.mode] || '',
 )
 const beepsText = (n) => (n === 0 ? 'No beep' : `${n} ${n === 1 ? 'beep' : 'beeps'}`)
@@ -73,6 +83,11 @@ async function turnOnBel() {
 function setPattern(kind, value) {
   hwSettings.feedback.patterns[kind] = Math.max(0, Math.min(5, Math.round(Number(value)) || 0))
 }
+const ownGap = (kind) => Math.max(0, Math.round(Number(hwSettings.feedback.gapsMs?.[kind]) || 0))
+function setOwnGap(kind, value) {
+  const n = Math.round(Number(value))
+  hwSettings.feedback.gapsMs = { ...(hwSettings.feedback.gapsMs || {}), [kind]: Number.isFinite(n) && n >= 0 && n <= 1000 ? n : 0 }
+}
 function setGap(e) {
   const n = Math.round(Number(e.target.value))
   if (Number.isFinite(n) && n >= 50 && n <= 1000) hwSettings.feedback.gapMs = n
@@ -85,6 +100,12 @@ function test(kind) {
   }
   // Exactly what QuickIMS does for this event (scanner beeps and/or computer sound, per the mode).
   feedback[kind]()
+}
+
+// The event's beeps on the scanner only (its own pause), whatever the computer would play.
+async function onScanner(kind) {
+  if (bel.value === '0') toast('Beep on BEL is off on the scanner, so it cannot beep for QuickIMS. Turn it on first.', 'warn')
+  if (!(await testScannerFeedback(kind))) toast('Not played on the scanner - is it connected and ready?', 'warn')
 }
 
 async function onOwnBeep(e) {
@@ -158,7 +179,7 @@ async function onOwnBeep(e) {
 
     <div class="label">Beeps per event</div>
     <p class="help small muted" style="margin: 0 0 0.5rem">
-      <template v-if="scannerMode">How many times the scanner beeps. "Test" plays the event the way QuickIMS will.</template>
+      <template v-if="scannerMode">How many times the scanner beeps. "Test" plays the event the way QuickIMS will; "On scanner" plays its beeps on the scanner only.</template>
       <template v-else>Used when the scanner plays the confirmations (choose a scanner mode above). "Test" plays the event the way QuickIMS does now.</template>
     </p>
     <div class="form-grid two">
@@ -176,6 +197,24 @@ async function onOwnBeep(e) {
           <button class="btn small" type="button" :data-testid="`confirm-test-${ev.id}`" :title="`Test: ${ev.label}`" @click="test(ev.id)">
             <Icon name="play" size="sm" /> Test
           </button>
+          <button
+            v-if="scannerMode"
+            class="btn small"
+            type="button"
+            :data-testid="`confirm-scanner-${ev.id}`"
+            :title="`${ev.label}: the beeps on the scanner only`"
+            :disabled="!editable || !hwSettings.feedback.patterns[ev.id]"
+            @click="onScanner(ev.id)"
+          >
+            <Icon name="barcode-scan" size="sm" /> On scanner
+          </button>
+        </div>
+        <div v-if="ev.id === 'double'" class="input-group own-gap">
+          <label :for="`hw-confirm-gap-${ev.id}`" class="small">Pause</label>
+          <select :id="`hw-confirm-gap-${ev.id}`" :data-testid="`confirm-gap-${ev.id}`" :value="ownGap(ev.id)" @change="setOwnGap(ev.id, $event.target.value)">
+            <option v-for="g in OWN_GAPS" :key="g.ms" :value="g.ms">{{ g.label }}</option>
+            <option v-if="!OWN_GAPS.some((g) => g.ms === ownGap(ev.id))" :value="ownGap(ev.id)">{{ ownGap(ev.id) }} ms</option>
+          </select>
         </div>
       </div>
     </div>
@@ -199,3 +238,8 @@ async function onOwnBeep(e) {
     </div>
   </section>
 </template>
+
+<style scoped>
+.own-gap { margin-top: 0.4rem; align-items: center; }
+.own-gap label { margin: 0; font-weight: 500; }
+</style>

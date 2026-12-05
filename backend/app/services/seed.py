@@ -13,7 +13,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..labels.presets import PRESETS
-from ..models import Category, ItemType, LabelTemplate, LocationType, Status, Workflow
+from ..models import Category, ItemType, LabelTemplate, LocationType, ScanRule, Status, Workflow
+from .scan_rules import GS1_SERIAL_RULE
 from .workflows import normalize_options
 
 log = logging.getLogger("quickims.seed")
@@ -171,6 +172,9 @@ def seed_if_empty(db: Session, preset: str = "lifecycle") -> bool:
         {"mode": "remove", "location": {"mode": "ask", "sticky": True}, "item_type_ids": []},
         "Take consumables out of stock.")
     db.add_all(wf)
+    # A device label with GS1 AI 21 is a device with that serial number (design F3a). Only fresh
+    # databases get it: installs upgraded from earlier versions keep routing scans as before.
+    db.add(ScanRule(**copy.deepcopy(GS1_SERIAL_RULE), sort_order=0))
     db.commit()
     log.info("Seeded starter data (preset '%s')", preset)
     return True

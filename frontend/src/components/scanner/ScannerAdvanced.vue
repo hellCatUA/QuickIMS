@@ -45,7 +45,7 @@ const STATUS_TEXT = {
   timeout: 'no reply',
   disconnected: 'scanner disconnected',
   error: 'could not be sent',
-  cancelled: 'cancelled',
+  cancelled: 'canceled',
   mixed: 'partly accepted',
 }
 const statusText = (s) => STATUS_TEXT[s] || s

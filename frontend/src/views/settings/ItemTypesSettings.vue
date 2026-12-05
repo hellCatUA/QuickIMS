@@ -1,6 +1,8 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import FieldDefsEditor from '@/components/FieldDefsEditor.vue'
+import NameRuleCard from '@/components/fields/NameRuleCard.vue'
 import Icon from '@/components/Icon.vue'
 import IconPicker from '@/components/IconPicker.vue'
 import Modal from '@/components/Modal.vue'
@@ -10,24 +12,55 @@ import { del, post, put } from '@/lib/api'
 import { categoryPath, loadBootstrap, store } from '@/lib/store'
 import { confirmDialog, toast, toastError } from '@/lib/ui'
 
+const route = useRoute()
+const router = useRouter()
 const edit = ref(null)
 const errors = ref({})
+const nameCard = ref(null)
+// opened from an item's ⚙ or "Set it up": no autofocus on Name, whose focus would scroll the sheet back to its top (and
+// open the keyboard on a phone) after the editor has scrolled to the Auto-name card
+const toNameCard = ref(false)
 const newCode = ref('')
 const showArchived = ref(false)
 const list = computed(() => store.itemTypes.filter((t) => showArchived.value || !t.is_archived))
 
-function open(t) {
+function open(t, { nameCard: toCard = false } = {}) {
   errors.value = {}
+  toNameCard.value = toCard
   edit.value = t
-    ? JSON.parse(JSON.stringify(t))
+    ? { naming: { inputs: [] }, ...JSON.parse(JSON.stringify(t)) }
     : { name: '', description: '', icon: '', color: '', category_id: null, tracking: 'unit', unit: 'pcs', fields: [], default_status_id: null,
-        label_template_id: null, code_prefix: '', code_mode: 'random', code_length: 7, name_template: '', min_quantity: null, sort_order: 0, is_archived: false, identifiers: [] }
+        label_template_id: null, code_prefix: '', code_mode: 'random', code_length: 7, name_template: '', naming: { inputs: [] }, min_quantity: null,
+        sort_order: 0, is_archived: false, identifiers: [] }
+}
+// ?type=<id>&focus=name (the Name field's ⚙ and "Set it up"): that type's editor, scrolled to its Auto-name card
+async function openFromQuery() {
+  const id = Number(route.query.type)
+  if (!id) return
+  const focus = route.query.focus
+  router.replace({ query: {} })
+  const t = store.itemTypes.find((x) => x.id === id)
+  if (!t) return
+  open(t, { nameCard: focus === 'name' })
+  if (focus !== 'name') return
+  await nextTick()
+  nameCard.value?.highlight?.()
+}
+onMounted(openFromQuery)
+watch(() => route.query.type, (v) => v && openFromQuery())
+
+// a scan while the product barcode field has focus goes into it (the Auto-name card takes the scan bus)
+function onScanInto({ key, value }) {
+  if (key !== 'type-gtin' || !value) return
+  newCode.value = value
+  addCode()
 }
 async function save() {
+  errors.value = {}
   try {
     const { id, identifiers, ...body } = edit.value
     const saved = id ? await put(`/api/item-types/${id}`, body) : await post('/api/item-types', body)
-    edit.value = { ...edit.value, id: saved.id, identifiers: saved.identifiers }
+    edit.value = { ...edit.value, id: saved.id, identifiers: saved.identifiers, name_template: saved.name_template, naming: saved.naming }
     await loadBootstrap()
     toast('Saved', 'ok')
   } catch (e) {
@@ -88,7 +121,7 @@ const example = computed(() => {
 
     <Modal v-if="edit" wide :title="edit.id ? `Item type: ${edit.name}` : 'New item type'" @close="edit = null">
       <div class="form-grid three">
-        <div class="field"><label>Name</label><input v-model="edit.name" autofocus /></div>
+        <div class="field"><label>Name</label><input v-model="edit.name" :autofocus="!toNameCard" /></div>
         <div class="field"><label>Icon</label><IconPicker v-model="edit.icon" :color="edit.color" /></div>
         <div class="field"><label>Color</label><input v-model="edit.color" type="color" class="color-input" /></div>
         <div class="field"><label>Category</label>
@@ -116,13 +149,21 @@ const example = computed(() => {
         </div>
         <p class="small muted mb0">Example: <span class="code-tag">{{ example }}</span></p>
       </fieldset>
-      <div class="field"><label>Automatic name</label><input v-model="edit.name_template" class="mono" placeholder="{{f.manufacturer}} {{f.model}}" /><span class="help">Used when an item is saved without a name. <code v-pre>{{f.key}}</code> = field, <code v-pre>{{ident.serial}}</code> = code.</span></div>
+      <NameRuleCard
+        ref="nameCard"
+        :key="edit.id ?? 'new'"
+        v-model="edit.name_template"
+        v-model:naming="edit.naming"
+        :type="edit"
+        :error="errors.name_template || ''"
+        @scan-into="onScanInto"
+      />
       <h3>Fields</h3>
-      <FieldDefsEditor v-model="edit.fields" :errors="errors" />
+      <FieldDefsEditor v-model="edit.fields" :errors="errors" allow-unique />
       <h3 class="mt">Product barcodes (EAN / UPC)</h3>
       <p class="small muted">Scanning one of these codes (e.g. on the box) selects this type while receiving.</p>
       <div class="row wrap mb"><span v-for="i in edit.identifiers || []" :key="i.id" class="chip">{{ i.value }} <a href="#" @click.prevent="removeCode(i)">×</a></span></div>
-      <div class="input-group"><ScanField v-model="newCode" code-mode placeholder="Scan or type the product barcode" @scan="addCode" @enter="addCode" /><button class="btn" type="button" @click="addCode">Add</button></div>
+      <div class="input-group" data-scan-key="type-gtin"><ScanField v-model="newCode" code-mode placeholder="Scan or type the product barcode" @scan="addCode" @enter="addCode" /><button class="btn" type="button" @click="addCode">Add</button></div>
       <label class="check mt"><input v-model="edit.is_archived" type="checkbox" /> Archived (cannot be used for new items)</label>
       <template #footer>
         <button class="btn" type="button" @click="edit = null">Close</button>

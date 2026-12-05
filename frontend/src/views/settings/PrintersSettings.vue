@@ -398,6 +398,7 @@ async function remove(p) {
         </div>
         <div class="field"><label for="pr-tpl">Default template</label>
           <select id="pr-tpl" v-model="edit.default_template_id"><option :value="null">Per item/location type</option><option v-for="t in store.templates" :key="t.id" :value="t.id">{{ t.name }}</option></select>
+          <span class="help" data-testid="printer-template-help">Used for direct prints when the item's status and category choose no template and this device has no default.</span>
         </div>
       </div>
       <div v-if="edit.kind === 'escpos_sdk'" class="notice info small">

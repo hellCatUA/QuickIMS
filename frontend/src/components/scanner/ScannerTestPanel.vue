@@ -3,7 +3,7 @@
 // the on-screen code (content QIMS-SOUND-TEST) and tells whether it sounded right. While the panel
 // is open it captures every scan, so scans do not open other pages.
 // The parent applies and restores the values; this panel only shows the steps and emits:
-// keep (save to scanner), pick(presetId) (try another), restart (error test only), close.
+// keep (save to scanner), pick(presetId) (try another), restart and retry-restore (error test only), close.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Icon from '@/components/Icon.vue'
 import Modal from '@/components/Modal.vue'
@@ -17,9 +17,11 @@ const props = defineProps({
   summary: { type: String, default: '' }, // the sound under test, e.g. '2 beeps · 2700 Hz · normal'
   busy: { type: Boolean, default: false },
   endsAt: { type: Number, default: 0 }, // error test: when the scanner leaves the error-sound mode
+  // error test: 'active' | 'restoring' | 'restored' | 'failed' (the scanner did not confirm the end of the test)
+  restoreState: { type: String, default: '' },
   round: { type: Number, default: 0 }, // changes whenever another sound was put on the scanner
 })
-const emit = defineEmits(['keep', 'pick', 'restart', 'close'])
+const emit = defineEmits(['keep', 'pick', 'restart', 'retry-restore', 'close'])
 
 const scans = ref([])
 const picking = ref(false)
@@ -45,6 +47,9 @@ watch(
 const isError = computed(() => props.kind === 'error')
 const secondsLeft = computed(() => Math.max(0, Math.ceil((props.endsAt - now.value) / 1000)))
 const expired = computed(() => isError.value && props.endsAt > 0 && secondsLeft.value === 0)
+// "back to normal" only once the scanner confirmed the end of the test
+const ended = computed(() => expired.value && props.restoreState === 'restored')
+const notUndone = computed(() => isError.value && props.restoreState === 'failed')
 const scanned = computed(() => scans.value.length > 0)
 // Good read: ask after the scan. Error test: a rejected scan is not sent, so ask right away.
 const asking = computed(() => !picking.value && (isError.value || scanned.value))
@@ -85,10 +90,21 @@ const shortLabel = (p) => p.label.split(' — ')[0]
               <span class="chip warn"><Icon name="timer-outline" size="sm" /> {{ secondsLeft }} s</span>
               Scans are rejected with the error sound during this time.
             </div>
-            <div v-else class="small" data-testid="test-status">
+            <div v-else-if="notUndone" class="notice warn small mb0" data-testid="test-status">
+              <Icon name="alert-outline" size="sm" />
+              <div>
+                <strong>Not ended:</strong> the scanner did not confirm the end of the test, so it may still reject every scan with
+                the error sound. QuickIMS keeps trying; unplugging the scanner and plugging it in again also ends it.
+                <div class="btn-row" style="margin-top: 0.4rem">
+                  <button class="btn small" type="button" data-testid="test-retry-restore" :disabled="busy" @click="emit('retry-restore')"><Icon name="refresh" size="sm" /> Try again now</button>
+                </div>
+              </div>
+            </div>
+            <div v-else-if="ended" class="small" data-testid="test-status">
               <span class="chip">Ended</span> The scanner is back to normal.
               <button class="btn small" type="button" data-testid="test-restart" :disabled="busy" @click="emit('restart')"><Icon name="refresh" size="sm" /> Start again</button>
             </div>
+            <div v-else class="small muted" data-testid="test-status"><Icon name="sync" size="sm" class="spin" /> Ending the test…</div>
             <div v-if="scanned" class="notice info small mb0" data-testid="test-leak">
               <Icon name="information-outline" size="sm" />
               <span>
